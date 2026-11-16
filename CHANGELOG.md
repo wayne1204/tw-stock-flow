@@ -2,6 +2,11 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.5.1 — 2026-11-17
+
+- Show how many stocks sit under the 130% margin call line in the 維持率 tile, with the ex-ETF balance beside 融資餘額
+- Click a session on the home chart to read every tile as of that day
+
 ## v1.5.0 — 2026-11-11: 大盤今日 home page
 
 - Add a 大盤今日 home page with the latest session and a half-year K + chip chart; 修正波段 moves to `drawdown.html`
