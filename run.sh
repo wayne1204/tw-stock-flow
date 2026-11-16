@@ -19,7 +19,7 @@
 #                     where `wrangler login` has been run.
 #
 # Deploy uploads only the files in web/ the pages load (plus data/stocks/*.js once
-# pipeline/fetch_stocks.py has run, and data/market-backtest.js once
+# pipeline/fetch_stocks.py has run, with data/margin-call.js, and data/market-backtest.js once
 # pipeline/build_market_backtest.js has), staged into a temp dir.
 # wrangler also compiles ./functions (the account API, see README) from the
 # repo root, where this script runs; its D1 binding and GOOGLE_CLIENT_ID are
@@ -64,6 +64,8 @@ deploy() {
   # fetch_stocks.py" notice instead.
   if [[ -s web/data/stocks/index.js ]]; then
     files+=($(cd web && echo data/stocks/*.js))
+    # index.html's 維持率 < 130% tile shows — without it
+    if [[ -s web/data/margin-call.js ]]; then files+=(data/margin-call.js); fi
     # backtest.html shows its own "run build_market_backtest.js" notice without it
     if [[ -s web/data/market-backtest.js ]]; then files+=(data/market-backtest.js); fi
   else

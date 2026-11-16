@@ -9,6 +9,8 @@ web/data/raw/
 web/data/stocks/
 # Built from them by pipeline/build_market_backtest.js
 web/data/market-backtest.js
+# Tallied from them by fetch_stocks.py (the home page's 維持率 < 130% tile)
+web/data/margin-call.js
 
 # Build artifacts of the fetcher
 fetch.log

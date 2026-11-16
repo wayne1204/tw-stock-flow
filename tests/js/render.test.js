@@ -29,7 +29,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * to svg, and a canvas/layout stub prepended so it runs before any page
  * script — including the one that calls echarts.init().
  */
-function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html") {
+function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html", marginCallJs = "") {
   let html = read(page);
 
   // ECharts measures text via canvas even under the SVG renderer, and jsdom
@@ -90,6 +90,9 @@ function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html")
     `<script>${echartsSrc}</script>`);
   html = html.replace('<script src="data/taiex-daily.js"></script>',
     `<script>${dataJs}</script>`);
+  // index.html's optional per-stock tally: the caller's copy, else none.
+  html = html.replace('<script src="data/margin-call.js"></script>',
+    `<script>${marginCallJs}</script>`);
   // Every other local script (detect.js, common.js, market-chart.js).
   html = html.replace(/<script src="((?!https?:)[^"]+)"><\/script>/g,
     (_, src) => `<script>${read(src)}</script>`);

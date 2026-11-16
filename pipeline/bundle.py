@@ -24,6 +24,8 @@ VENDOR = os.path.join(ROOT, "vendor")
 
 CDN_RE = re.compile(r'<script src="(https://cdn\.jsdelivr\.net/[^"]+)"></script>')
 LOCAL_RE = re.compile(r'<script src="((?!https?:)[^"]+)"></script>')
+# Scripts a page runs without (it shows — instead): dropped when not built.
+OPTIONAL = {"data/margin-call.js"}
 
 
 def read(path):
@@ -84,6 +86,10 @@ def build(page, out_name):
     # 2. Every local <script src=...>
     for tag, rel in [(mm.group(0), mm.group(1)) for mm in LOCAL_RE.finditer(html)]:
         path = os.path.join(WEB, rel)
+        if not os.path.exists(path) and rel in OPTIONAL:
+            html = html.replace(tag, "", 1)
+            print(f"  skipped {rel} (not built; optional)")
+            continue
         if not os.path.exists(path):
             raise SystemExit(f"ERROR: {rel} referenced by {page} but not found")
         body = read(path)

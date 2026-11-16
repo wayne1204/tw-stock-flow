@@ -32,7 +32,8 @@ module.exports = {
     const listed = (run.match(/local files=\(([^)]*)\)/) || [, ""])[1].split(/\s+/);
     for (const page of PAGES) {
       const srcs = [...read(path.join("web", page)).matchAll(/<script src="([^"]+)"/g)].map(m => m[1])
-        .filter(src => !/^https?:/.test(src) && !src.startsWith("data/stocks/") && src !== "data/market-backtest.js");
+        .filter(src => !/^https?:/.test(src) && !src.startsWith("data/stocks/") && src !== "data/market-backtest.js"
+          && src !== "data/margin-call.js");
       const missing = srcs.filter(src => !listed.includes(src));
       t.ok(`run.sh deploys every local script ${page} loads`, missing.length === 0,
         missing.length ? `missing: ${missing.join(", ")}` : srcs.join(", "));
@@ -40,6 +41,8 @@ module.exports = {
     t.ok("run.sh deploys the TAIEX data stock.html loads lazily", listed.includes("data/taiex-daily.js"));
     t.ok("run.sh deploys the market summary once it is built",
       run.includes("files+=(data/market-backtest.js)"));
+    t.ok("run.sh deploys the margin-call tally once it is built",
+      run.includes("files+=(data/margin-call.js)"));
     t.ok("run.sh stamps every staged page",
       run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/backtest.html"'));
     for (const page of PAGES) {

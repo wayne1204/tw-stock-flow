@@ -21,14 +21,14 @@ function liveData() {
 const asJs = (meta, data) =>
   `window.TAIEX_META=${JSON.stringify(meta)};\nwindow.TAIEX_DATA=${JSON.stringify(data)};\n`;
 
-async function boot(dataJs) {
+async function boot(dataJs, marginCallJs = "") {
   const { JSDOM, VirtualConsole } = require("jsdom");
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push("jsdomError: " + (e.stack || e.message)));
   vc.on("error", (...a) => errors.push("console.error: " + a.join(" ")));
   vc.on("warn", (...a) => errors.push("console.warn: " + a.join(" ")));
-  const dom = new JSDOM(buildHtml(dataJs, "index.html"), {
+  const dom = new JSDOM(buildHtml(dataJs, "index.html", marginCallJs), {
     runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     url: "http://localhost/index.html"
   });
@@ -59,7 +59,9 @@ module.exports = {
 
     // ── Live data ────────────────────────────────────────────────────────
     {
-      const { dom, doc, window, errors } = await boot(asJs(META, D));
+      const MC = { threshold: 130, days: [["2000-01-01", 1, 9], [last.date, 37, 1850]] };
+      const { dom, doc, window, errors } = await boot(asJs(META, D),
+        `window.MARGIN_CALL=${JSON.stringify(MC)};`);
       try {
         t.ok("no uncaught errors or console errors/warnings", errors.length === 0,
           errors.slice(0, 3).join(" || ") || "clean");
@@ -69,13 +71,17 @@ module.exports = {
           doc.querySelector('.tabs a[aria-current="page"]').getAttribute("href"), "index.html");
 
         const groups = ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length);
-        t.eq("tile groups: index 3, 法人 4, 融資 3, 期貨 2", groups, [3, 4, 3, 2]);
+        t.eq("tile groups: index 3, 法人 4, 融資 4, 期貨 2", groups, [3, 4, 4, 2]);
         t.ok("every tile has a value", [...doc.querySelectorAll(".kpi .v")].every(v => v.textContent.trim()));
 
         t.eq("加權指數 tile shows the latest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
         const fx = tileText(doc, "外資");
         t.eq("外資 tile shows the latest net", fx.v, (last.foreignNetYi > 0 ? "+" : "") + fmt(last.foreignNetYi, 1) + " 億");
         t.ok("外資 tile is coloured by sign", fx.cls.includes(last.foreignNetYi >= 0 ? "pos" : "neg"), fx.cls);
+        const mc = tileText(doc, "維持率低於 130% 檔數");
+        t.eq("維持率 < 130% tile shows the newest count", mc && mc.v, "37 檔");
+        t.ok("…with its share and the change from the session before",
+          mc.n.includes("占 1,850 檔 2.0%") && mc.n.includes("較前日 +36") && !mc.n.includes("資料日"), mc.n);
         const futLast = [...D].reverse().find(r => r.foreignTxNetOI !== null && r.foreignTxNetOI !== undefined);
         t.ok("live data carries foreign futures net OI", !!futLast, futLast && futLast.date);
         t.eq("期貨 tile shows the latest foreign net OI",
@@ -122,12 +128,21 @@ module.exports = {
       cut[n].marginRatio = null;
       cut[n].foreignTxNetOI = null;
       const { dom, doc, errors } = await boot(asJs(META, cut));
+      const lagged = await boot(asJs(META, cut), `window.MARGIN_CALL=${JSON.stringify(
+        { threshold: 130, days: [[cut[n - 1].date, 5, 100]] })};`);
+      try {
+        t.ok("維持率 < 130% tile dates a tally older than the index",
+          tileText(lagged.doc, "維持率低於 130% 檔數").n.includes("資料日"),
+          tileText(lagged.doc, "維持率低於 130% 檔數").n);
+      } finally { lagged.dom.window.close(); }
       try {
         const prevDate = cut[n - 1].date.slice(5).replace("-", "/");
         t.ok("維持率 tile names the earlier session it shows",
           tileText(doc, "融資維持率").n.includes(`資料日 ${prevDate}`), tileText(doc, "融資維持率").n);
         t.ok("期貨 tile names the earlier session it shows",
           tileText(doc, "外資台指期淨未平倉").n.includes(`資料日 ${prevDate}`));
+        t.eq("維持率 < 130% tile without its file shows —",
+          tileText(doc, "維持率低於 130% 檔數").v, "—");
         t.ok("加權指數 tile carries no lag note", !tileText(doc, "加權指數").n.includes("資料日"));
         t.ok("no errors with lagging fields", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
       } finally { dom.window.close(); }

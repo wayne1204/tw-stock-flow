@@ -33,6 +33,14 @@ class Base(unittest.TestCase):
         p = patch.object(fetch_data.SESSION, "get", side_effect=_no_network)
         p.start()
         self.addCleanup(p.stop)
+        # Never let a test overwrite the real home-page tally.
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        self.mc_js = os.path.join(d, "margin-call.js")
+        p = patch.object(fs, "MARGIN_CALL_JS", self.mc_js)
+        p.start()
+        self.addCleanup(p.stop)
 
 
 class TestT86(Base):
@@ -398,6 +406,39 @@ class TestMarginOnly(Base):
 
     def test_flag(self):
         self.assertTrue(fs.parse_args(["--margin-only"]).margin_only)
+
+    def test_writes_the_margin_call_tally(self):
+        import shutil
+        import tempfile
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        with patch.object(fs, "OUT_DIR", out):
+            fs.write_stock(self.build("2327", self.MARGIN[:2] + [{}]))
+            with patch.object(fs, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
+                 patch.object(fs, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+                 patch("sys.stdout"):
+                fs.margin_only()
+        with open(self.mc_js, encoding="utf-8") as f:
+            self.assertTrue(f.read().startswith("window.MARGIN_CALL="))
+
+
+class TestMarginCallTally(unittest.TestCase):
+    """Counts, per session, the stocks with a ratio and those under the call line."""
+
+    def test_counts_below_the_line_among_stocks_with_a_ratio(self):
+        t = fs.MarginCallTally()
+        t.add({"daily": [{"date": "2026-11-03", "marginRatio": 129.99},
+                         {"date": "2026-11-04", "marginRatio": 130.0}]})
+        t.add({"daily": [{"date": "2026-11-03", "marginRatio": None},
+                         {"date": "2026-11-04", "marginRatio": 95.0}]})
+        t.add({"daily": []})
+        import tempfile
+        with tempfile.NamedTemporaryFile("r", suffix=".js", encoding="utf-8") as f:
+            out = t.write(f.name)
+            body = f.read()
+        self.assertEqual(out["threshold"], 130)
+        self.assertEqual(out["days"], [["2026-11-03", 1, 1], ["2026-11-04", 1, 2]])
+        self.assertIn('"days":[["2026-11-03",1,1]', body)
 
 
 class TestWatchlist(Base):

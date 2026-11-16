@@ -265,6 +265,9 @@
       <strong>排除 ETF</strong>：ETF 部分由每日融資張數變化推估後自總額扣除，2022 年前無此資料。</p>
       <p><strong>外資台指期淨未平倉</strong> = 外資及陸資在臺股期貨（大台）的多方未平倉口數減空方未平倉口數；
       正值為淨多單、負值為淨空單。期交所僅提供近 3 年資料，更早的交易日在圖上為空白。</p>
+      <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
+      分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
+      與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
       <p>各卡片顯示該項目最新一筆資料；若晚於最新交易日公布（例如維持率），卡片會標出資料日期。
       歷次修正波段的比較請見 <a href="drawdown.html">修正波段</a>。</p>
       <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
@@ -278,6 +281,8 @@
 </div>
 
 <script src="data/taiex-daily.js"></script>
+<!-- Optional: written by fetch_stocks.py; the tile shows — without it. -->
+<script src="data/margin-call.js"></script>
 <script src="js/common.js"></script>
 <script src="js/market-chart.js"></script>
 <script>
@@ -328,6 +333,23 @@
     }]
   ];
 
+  // Stocks whose own (estimated) maintenance ratio is under the call line,
+  // from fetch_stocks.py. Dated against the index like every other tile.
+  function marginCallTile(){
+    const mc = window.MARGIN_CALL;
+    const days = mc && Array.isArray(mc.days) ? mc.days : [];
+    const label = `維持率低於 ${mc && mc.threshold || MARGIN_CALL}% 檔數`;
+    if(!days.length) return tile(label, '—', '尚無個股資料', '', true);
+    const [d, below, n] = days[days.length-1];
+    const p = days.length > 1 ? days[days.length-2] : null;
+    const chg = p ? below - p[1] : null;
+    const lagNote = d !== latestDate ? ` <span class="lag">· 資料日 ${fd(d).slice(5)}</span>` : '';
+    return tile(label, `${nf(below,0)} 檔`,
+      `占 ${nf(n,0)} 檔 ${nf(below/n*100,1)}%` +
+      (chg===null ? '' : ` · 較前日 <span class="${cls(chg)}">${sgn(chg,0)}</span>`) + lagNote,
+      '', true);
+  }
+
   function renderTiles(){
     // ── 指數與量能
     const c = latest, pc = prev(c, r=>r.close);
@@ -369,7 +391,8 @@
         (mxChg===null ? '' : `較前日 <span class="${cls(mxChg)}">${sgnYi(mxChg,1)}</span>`) + lag(mx), '', true),
       tile('融資維持率', ra ? nf(ra.v,1)+'%' : '—',
         (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` + lag(ra),
-        ra && ra.v < MARGIN_CALL ? 'neg' : '', true)
+        ra && ra.v < MARGIN_CALL ? 'neg' : '', true),
+      marginCallTile()
     ].join('');
 
     // ── 期貨

@@ -88,6 +88,11 @@ DJ_BROKER_DAY_URL = DJ_BASE + "/z/zc/zco/zco.djhtm?a={code}&e={d}&f={d}"
 
 LOTS = 1000  # shares per lot (張)
 
+# Brokers call margin below this maintenance ratio (%); the home page counts
+# the stocks under it, written to MARGIN_CALL_JS.
+MARGIN_CALL = 130
+MARGIN_CALL_JS = os.path.join(fd.DATA_DIR, "margin-call.js")
+
 # Ordinary stocks (4 digits) and ETFs (00xx, 00xxx, 00xxxR ...). Excludes
 # preferred shares (2881A), TDRs (91xxxx), ETNs (020xxx) and REIT certificates
 # (01xxxT), which have no shareholder or institutional coverage worth a page.
@@ -776,6 +781,46 @@ def patch_margin(s, rows):
     return (last["marginBalance"], last["marginChange"], last["marginRatio"]) != before
 
 
+class MarginCallTally:
+    """
+    Per session: how many built stocks have an estimated maintenance ratio,
+    and how many of those are under MARGIN_CALL. Fed one stock at a time, so a
+    full build never holds every stock in memory.
+    """
+
+    def __init__(self):
+        self.days = {}
+
+    def add(self, s):
+        for r in s.get("daily") or []:
+            v = r.get("marginRatio")
+            if v is None:
+                continue
+            t = self.days.setdefault(r["date"], [0, 0])
+            t[1] += 1
+            if v < MARGIN_CALL:
+                t[0] += 1
+
+    def write(self, path=None):
+        """window.MARGIN_CALL = {threshold, days: [[date, below, withRatio], ...]}."""
+        path = path or MARGIN_CALL_JS
+        out = {"generatedAt": datetime.now().isoformat(timespec="seconds"),
+               "threshold": MARGIN_CALL,
+               "days": [[d, *self.days[d]] for d in sorted(self.days)]}
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("window.MARGIN_CALL=" + json.dumps(out, ensure_ascii=False,
+                                                       separators=(",", ":")) + ";\n")
+        return out
+
+
+def margin_call_line(mc):
+    if not mc["days"]:
+        return f"  {os.path.basename(MARGIN_CALL_JS)}: no session with a ratio yet"
+    d, below, n = mc["days"][-1]
+    return (f"  {os.path.basename(MARGIN_CALL_JS)}: {d} {below} of {n} stock(s) "
+            f"under {MARGIN_CALL}%")
+
+
 def margin_only():
     """
     Patch the newest session's margin into every built stock file, without
@@ -812,9 +857,14 @@ def margin_only():
             s["generatedAt"] = datetime.now().isoformat(timespec="seconds")
             write_stock(s)
             patched += 1
+    tally = MarginCallTally()
+    for s in stocks:
+        tally.add(s)
+    mc = tally.write()
     print(f"  patched {patched} of {len(stocks)} stock(s)"
           + (f" · not published yet: {', '.join(unpublished)}" if unpublished else "")
           + f" · {time.time() - t0:.0f} s")
+    print(margin_call_line(mc))
 
 
 def write_index(watchlist, tracked=None):
@@ -954,6 +1004,9 @@ def main():
     def reference(d, code):
         return None if code in otc else fetch_reference_day(d.replace("-", ""), args.rebuild).get(code)
 
+    # Only a whole-market build can count the market; a partial one leaves the
+    # last tally alone.
+    tally = None if explicit or args.watchlist_only else MarginCallTally()
     built = failed = 0
     for i, code in enumerate(codes, 1):
         try:
@@ -971,6 +1024,8 @@ def main():
             continue
         write_stock(s)
         built += 1
+        if tally:
+            tally.add(s)
         if s["tracked"]:
             d = s["daily"]
             cov = lambda k: sum(1 for r in d if r[k] is not None)  # noqa: E731
@@ -982,6 +1037,8 @@ def main():
             print(f"  {i}/{len(codes)} stocks  {(time.time() - t0) / 60:.1f} min", flush=True)
 
     entries = write_index(watchlist, tracked)
+    if tally:
+        print(margin_call_line(tally.write()))
     st = fd._stats
     print(f"  built {built}, failed {failed} · index: {len(entries)} stock(s) · "
           f"{st['requests']} requests / {st['cache_hits']} cache hits / "
