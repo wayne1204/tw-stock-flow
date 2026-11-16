@@ -32,6 +32,10 @@
     const closes = rows.map(r=>gap(r.close));
     const turn   = rows.map(r=>gap(r.turnoverYi));
     let desk = 'foreign';          // which desk the two flow panels show
+    let marked = null;             // session picked via opts.onPick, drawn as a rule
+    const markedLine = () => marked === null ? {data:[]} : {silent:true, symbol:'none',
+      data:[{xAxis: dates[marked]}], lineStyle:{color:COLORS.pointer, width:1.5, type:'solid'},
+      label:{show:false}};
     let chartType = 'candle';
 
     // TWSE publishes three institutional desks. Only one is plotted at a time:
@@ -300,7 +304,8 @@
       : {start: 0, end: 100};
 
     function mainSeries(){
-      const common = { name:'加權指數', xAxisIndex:0, yAxisIndex:0, markArea: markAreaFor(true) };
+      const common = { name:'加權指數', xAxisIndex:0, yAxisIndex:0, markArea: markAreaFor(true),
+                       markLine: markedLine() };
       if(chartType === 'candle'){
         return { ...common, type:'candlestick', data:ohlc,
           itemStyle:{                       // 台股慣例：紅漲綠跌
@@ -524,8 +529,28 @@
       }, 150);
     });
 
+    // opts.onPick(i): a click anywhere inside a panel picks the session under
+    // it, so a thin bar or line needs no precise hit.
+    if(opts.onPick){
+      chart.getZr().on('click', e => {
+        const px = [e.offsetX, e.offsetY];
+        for(let g = 0; g < NAMES.length; g++){
+          if(!chart.containPixel({gridIndex:g}, px)) continue;
+          const v = chart.convertFromPixel({xAxisIndex:g}, e.offsetX);
+          const i = typeof v === 'number' ? Math.round(v) : dates.indexOf(v);
+          if(i >= 0 && i < N) opts.onPick(i);
+          return;
+        }
+      });
+    }
+    // Draw (or with null, clear) the picked-session rule on the index panel.
+    function mark(i){
+      marked = i;
+      chart.setOption({series:[{markLine: markedLine()}]});
+    }
+
     return {
-      chart, render, setView, latest, rows, dates, N,
+      chart, render, setView, latest, rows, dates, N, mark,
       view: () => zoomRange,
       mrows: () => mrows,
       etf: () => etf,

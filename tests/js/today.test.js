@@ -71,17 +71,23 @@ module.exports = {
           doc.querySelector('.tabs a[aria-current="page"]').getAttribute("href"), "index.html");
 
         const groups = ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length);
-        t.eq("tile groups: index 3, 法人 4, 融資 4, 期貨 2", groups, [3, 4, 4, 2]);
+        t.eq("tile groups: index 3, 法人 4, 融資 2, 期貨 2", groups, [3, 4, 2, 2]);
         t.ok("every tile has a value", [...doc.querySelectorAll(".kpi .v")].every(v => v.textContent.trim()));
 
         t.eq("加權指數 tile shows the latest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
         const fx = tileText(doc, "外資");
         t.eq("外資 tile shows the latest net", fx.v, (last.foreignNetYi > 0 ? "+" : "") + fmt(last.foreignNetYi, 1) + " 億");
         t.ok("外資 tile is coloured by sign", fx.cls.includes(last.foreignNetYi >= 0 ? "pos" : "neg"), fx.cls);
-        const mc = tileText(doc, "維持率低於 130% 檔數");
-        t.eq("維持率 < 130% tile shows the newest count", mc && mc.v, "37 檔");
-        t.ok("…with its share and the change from the session before",
-          mc.n.includes("占 1,850 檔 2.0%") && mc.n.includes("較前日 +36") && !mc.n.includes("資料日"), mc.n);
+        const ratioOf = [...D].reverse().find(r => r.marginRatio !== null && r.marginRatio !== undefined);
+        const mc = tileText(doc, "融資維持率（低於 130% 檔數）");
+        t.eq("維持率 tile shows the ratio and the count under 130%", mc && mc.v,
+          `${fmt(ratioOf.marginRatio, 1)}% (37 / 1,850)`);
+        t.ok("…with the count's change from the session before",
+          mc.n.includes("檔數較前日 +36") && (ratioOf.date !== last.date || !mc.n.includes("資料日")), mc.n);
+        const balOf = [...D].reverse().find(r => r.marginBalanceYi !== null && r.marginBalanceYi !== undefined);
+        const bl = tileText(doc, "融資餘額（排除 ETF）");
+        t.eq("融資餘額 tile shows the balance and the ex-ETF one in brackets", bl && bl.v,
+          `${fmt(balOf.marginBalanceYi, 0)} 億 (${fmt(balOf.marginBalanceExEtfYi, 0)})`);
         const futLast = [...D].reverse().find(r => r.foreignTxNetOI !== null && r.foreignTxNetOI !== undefined);
         t.ok("live data carries foreign futures net OI", !!futLast, futLast && futLast.date);
         t.eq("期貨 tile shows the latest foreign net OI",
@@ -117,6 +123,24 @@ module.exports = {
         doc.querySelector("#seg-chart button[data-v='line']").click();
         t.eq("chart type toggles to a line", chart.getOption().series[0].type, "line");
         t.eq("…and keeps the six-month view", chart.getOption().dataZoom[0].startValue, dz.startValue);
+
+        // ── Clicking a session reads the tiles as of that day ──
+        const pick = D.length - 30;
+        const g0 = chart.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+        const px = chart.convertToPixel({ xAxisIndex: 0 }, pick);
+        chart.getZr().trigger("click", { offsetX: px, offsetY: g0.y + g0.height / 2 });
+        t.eq("clicked session's close fills the 加權指數 tile",
+          tileText(doc, "加權指數").v, fmt(D[pick].close, 2));
+        t.ok("meta line names the clicked session", doc.getElementById("meta").textContent
+          .startsWith(D[pick].date.replace(/-/g, "/")), doc.getElementById("meta").textContent);
+        const btn = doc.getElementById("btn-latest");
+        t.ok("回到最新 button appears", !btn.hidden);
+        const ml = chart.getOption().series[0].markLine;
+        t.ok("chart marks the clicked session", ml && ml.data.length === 1, JSON.stringify(ml && ml.data));
+        btn.click();
+        t.eq("回到最新 restores the newest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
+        t.ok("…hides the button and clears the mark",
+          btn.hidden && !chart.getOption().series[0].markLine.data.length);
         t.ok("no errors after interacting", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
       } finally { dom.window.close(); }
     }
@@ -131,18 +155,19 @@ module.exports = {
       const lagged = await boot(asJs(META, cut), `window.MARGIN_CALL=${JSON.stringify(
         { threshold: 130, days: [[cut[n - 1].date, 5, 100]] })};`);
       try {
-        t.ok("維持率 < 130% tile dates a tally older than the index",
-          tileText(lagged.doc, "維持率低於 130% 檔數").n.includes("資料日"),
-          tileText(lagged.doc, "維持率低於 130% 檔數").n);
+        t.ok("維持率 tile shows a tally from the ratio's own session",
+          tileText(lagged.doc, "融資維持率（低於 130% 檔數）").v.endsWith("(5 / 100)"),
+          tileText(lagged.doc, "融資維持率（低於 130% 檔數）").v);
       } finally { lagged.dom.window.close(); }
       try {
         const prevDate = cut[n - 1].date.slice(5).replace("-", "/");
         t.ok("維持率 tile names the earlier session it shows",
-          tileText(doc, "融資維持率").n.includes(`資料日 ${prevDate}`), tileText(doc, "融資維持率").n);
+          tileText(doc, "融資維持率（低於 130% 檔數）").n.includes(`資料日 ${prevDate}`),
+          tileText(doc, "融資維持率（低於 130% 檔數）").n);
         t.ok("期貨 tile names the earlier session it shows",
           tileText(doc, "外資台指期淨未平倉").n.includes(`資料日 ${prevDate}`));
-        t.eq("維持率 < 130% tile without its file shows —",
-          tileText(doc, "維持率低於 130% 檔數").v, "—");
+        t.ok("維持率 tile without the tally shows just the ratio",
+          !tileText(doc, "融資維持率（低於 130% 檔數）").v.includes("("));
         t.ok("加權指數 tile carries no lag note", !tileText(doc, "加權指數").n.includes("資料日"));
         t.ok("no errors with lagging fields", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
       } finally { dom.window.close(); }

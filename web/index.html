@@ -147,6 +147,7 @@
   .group h2{font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.04em;margin:0 0 7px 2px}
   .group .kpis{margin-bottom:0;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
   .kpi .v.sm{font-size:20px}
+  .kpi .v .paren{font-size:.65em;font-weight:500;color:var(--ink-3);letter-spacing:0}
   .kpi .lag{color:var(--tag-ink)}
   .kpi a{color:var(--ink-2)}
   .kpi a:hover{color:var(--ink)}
@@ -197,6 +198,7 @@
     </div>
     <div class="controls">
       <div>
+        <button class="btn" id="btn-latest" hidden>回到最新交易日</button>
         <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
       </div>
     </div>
@@ -268,6 +270,7 @@
       <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
       分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
       與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
+      <p>點選圖上任一交易日，卡片即改為顯示該日的數據；按「回到最新交易日」返回。</p>
       <p>各卡片顯示該項目最新一筆資料；若晚於最新交易日公布（例如維持率），卡片會標出資料日期。
       歷次修正波段的比較請見 <a href="drawdown.html">修正波段</a>。</p>
       <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
@@ -299,13 +302,22 @@
   // The newest session with a value for `key` (or for f(row)). Chip data is
   // published hours after the close and on its own schedule, so each tile
   // reads its own latest figure and says so when it lags the index.
+  // Tiles read as of session `at`: the newest one, or the one clicked on the
+  // chart, so every "latest" below means latest on or before it.
+  let at = N-1;
   function lastOf(f){
     if(typeof f === 'string'){ const k = f; f = r => r[k]; }
-    for(let i=N-1;i>=0;i--) if(has(f(rows[i]))) return {i, r:rows[i], v:f(rows[i])};
+    for(let i=at;i>=0;i--) if(has(f(rows[i]))) return {i, r:rows[i], v:f(rows[i])};
     return null;
   }
-  const latest = lastOf('close');
-  const latestDate = latest ? latest.r.date : rows[N-1].date;
+  let latest, latestDate;
+  function setAt(i){
+    at = i;
+    latest = lastOf('close');
+    latestDate = latest ? latest.r.date : rows[at].date;
+  }
+  setAt(N-1);
+  const newest = at;
   const cls = v => !has(v) ? '' : v>0 ? 'pos' : v<0 ? 'neg' : '';
   const lag = hit => hit && hit.r.date !== latestDate
     ? ` <span class="lag">· 資料日 ${fd(hit.r.date).slice(5)}</span>` : '';
@@ -334,21 +346,21 @@
   ];
 
   // Stocks whose own (estimated) maintenance ratio is under the call line,
-  // from fetch_stocks.py. Dated against the index like every other tile.
-  function marginCallTile(){
+  // from fetch_stocks.py: the [date, below, withRatio] of the newest session on
+  // or before the tiles' day, and
+  // the change from the session before, or null without the file.
+  function marginCall(){
     const mc = window.MARGIN_CALL;
-    const days = mc && Array.isArray(mc.days) ? mc.days : [];
-    const label = `維持率低於 ${mc && mc.threshold || MARGIN_CALL}% 檔數`;
-    if(!days.length) return tile(label, '—', '尚無個股資料', '', true);
-    const [d, below, n] = days[days.length-1];
-    const p = days.length > 1 ? days[days.length-2] : null;
-    const chg = p ? below - p[1] : null;
-    const lagNote = d !== latestDate ? ` <span class="lag">· 資料日 ${fd(d).slice(5)}</span>` : '';
-    return tile(label, `${nf(below,0)} 檔`,
-      `占 ${nf(n,0)} 檔 ${nf(below/n*100,1)}%` +
-      (chg===null ? '' : ` · 較前日 <span class="${cls(chg)}">${sgn(chg,0)}</span>`) + lagNote,
-      '', true);
+    const all = mc && Array.isArray(mc.days) ? mc.days : [];
+    let k = all.length - 1;
+    while(k >= 0 && all[k][0] > latestDate) k--;
+    if(k < 0) return null;
+    const [date, below, n] = all[k];
+    const p = k > 0 ? all[k-1] : null;
+    return { date, below, n, chg: p ? below - p[1] : null };
   }
+  // A secondary figure in a tile's value, in brackets and muted.
+  const paren = v => ` <span class="paren">(${v})</span>`;
 
   function renderTiles(){
     // ── 指數與量能
@@ -358,7 +370,8 @@
     const t = lastOf('turnoverYi');
     const avg5 = t && t.i >= 5 ? sumBack(r=>r.turnoverYi, t.i-1, 5) / 5 : null;
     let peak = -Infinity, peakAt = null;
-    for(const r of rows) if(has(r.close) && r.close > peak){ peak = r.close; peakAt = r.date; }
+    for(let i=0;i<=at;i++){ const r = rows[i];
+      if(has(r.close) && r.close > peak){ peak = r.close; peakAt = r.date; } }
     const dd = c && peak > 0 ? (c.v - peak) / peak * 100 : null;
     document.getElementById('t-index').innerHTML = [
       tile('加權指數', c ? nf(c.v,2) : '—',
@@ -384,15 +397,21 @@
     const mx = lastOf('marginBalanceExEtfYi'), pmx = prev(mx, r=>r.marginBalanceExEtfYi);
     const mxChg = mx && pmx!==null ? mx.v - pmx : null;
     const ra = lastOf('marginRatio'), rx = lastOf('marginRatioExEtf');
+    const tally = marginCall();
+    // The tally is dated on its own when it is not the ratio's session.
+    const mcLag = tally && tally.date !== (ra ? ra.r.date : latestDate)
+      ? ` <span class="lag">· 檔數資料日 ${fd(tally.date).slice(5)}</span>` : '';
     document.getElementById('t-margin').innerHTML = [
-      tile('融資餘額', m ? yi(m.v,0) : '—',
-        (mChg===null ? '' : `較前日 <span class="${cls(mChg)}">${sgnYi(mChg,1)}</span>`) + lag(m), '', true),
-      tile('融資餘額（排除 ETF）', mx ? yi(mx.v,0) : '—',
-        (mxChg===null ? '' : `較前日 <span class="${cls(mxChg)}">${sgnYi(mxChg,1)}</span>`) + lag(mx), '', true),
-      tile('融資維持率', ra ? nf(ra.v,1)+'%' : '—',
-        (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` + lag(ra),
-        ra && ra.v < MARGIN_CALL ? 'neg' : '', true),
-      marginCallTile()
+      tile('融資餘額（排除 ETF）',
+        m ? yi(m.v,0) + (mx ? paren(nf(mx.v,0)) : '') : '—',
+        (mChg===null ? '' : `較前日 <span class="${cls(mChg)}">${sgnYi(mChg,1)}</span>`) +
+        (mxChg===null ? '' : paren(`<span class="${cls(mxChg)}">${sgn(mxChg,1)}</span>`)) + lag(m), '', true),
+      tile(`融資維持率（低於 ${MARGIN_CALL}% 檔數）`,
+        (ra ? `<span class="${ra.v < MARGIN_CALL ? 'neg' : ''}">${nf(ra.v,1)}%</span>` : '—') +
+        (tally ? paren(`${nf(tally.below,0)} / ${nf(tally.n,0)}`) : ''),
+        (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` +
+        (tally && tally.chg!==null ? ` · 檔數較前日 <span class="${cls(tally.chg)}">${sgn(tally.chg,0)}</span>` : '') +
+        lag(ra) + mcLag, '', true)
     ].join('');
 
     // ── 期貨
@@ -410,18 +429,38 @@
     ].join('');
   }
 
-  document.getElementById('meta').textContent =
-    `${fd(latestDate)} 收盤 · ` +
-    (META.generatedAt ? `更新於 ${META.generatedAt.replace('T',' ')}` : `${N} 個交易日`);
+  const backBtn = document.getElementById('btn-latest');
+  function renderMeta(){
+    document.getElementById('meta').textContent =
+      `${fd(latestDate)} 收盤` + (at !== newest ? '（點選的交易日）' : '') + ' · ' +
+      (META.generatedAt ? `更新於 ${META.generatedAt.replace('T',' ')}` : `${N} 個交易日`);
+    backBtn.hidden = at === newest;
+  }
+  renderMeta();
 
   // Reveal before the chart initialises: ECharts measures its container once,
   // and a hidden one measures 0x0.
   document.getElementById('app').hidden = false;
   renderTiles();
 
+  // Clicking a session on the chart reads the tiles as of that day; the
+  // button (or clicking the newest bar) goes back.
+  function show(i){
+    setAt(i);
+    renderMeta();
+    renderTiles();
+    mc.mark(at === newest ? null : at);
+  }
   const mc = window.MarketChart.create({
-    el: document.getElementById('chart'), rows, futures: true
+    el: document.getElementById('chart'), rows, futures: true,
+    onPick: i => {
+      show(i);
+      // Bring the tiles back into view only when they have scrolled off.
+      const g = document.querySelector('.groups');
+      if(g.getBoundingClientRect().bottom < 0) g.scrollIntoView({behavior:'smooth'});
+    }
   });
+  backBtn.addEventListener('click', ()=>show(newest));
   // Opens on the last six months: recent enough to read the day's bars,
   // long enough to see the trend they sit in.
   mc.setView(mc.latest(6));
