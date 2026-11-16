@@ -1,0 +1,235 @@
+/**
+ * 籌碼排行 (screener.html): every stock's newest-session chips in one sortable
+ * table, from the rows pipeline/screener.py writes (window.SCREENER).
+ *
+ * Plain script, no module system: the page opens straight from file://.
+ */
+(function(){
+  "use strict";
+
+  const D = window.SCREENER;
+  if(!D || !Array.isArray(D.rows) || !D.rows.length){
+    const e = document.getElementById('error');
+    e.innerHTML = '<strong>找不到籌碼排行資料。</strong><br>請先執行 <code>python3 pipeline/fetch_stocks.py</code>' +
+      '（或已有個股資料時執行 <code>python3 pipeline/screener.py</code>）產生 <code>data/screener.js</code>。';
+    e.hidden = false;
+    document.getElementById('meta').textContent = '';
+    return;
+  }
+
+  const { has, nf, sgn, cls, fd, esc, segHandler, initTheme, staleNote } = window.TWF;
+
+  // Rows arrive as arrays under a shared header; name the fields once.
+  const ROWS = D.rows.map(a => {
+    const r = {};
+    D.cols.forEach((c, i) => { r[c] = a[i]; });
+    r.etf = /^00/.test(r.code);
+    // 成交值 in 億: close × lots × 1000 ÷ 1e8
+    r.value = has(r.close) && has(r.volume) ? r.close * r.volume / 1e5 : null;
+    r.volRatio = has(r.volume) && r.avgVol20 ? r.volume / r.avgVol20 : null;
+    r.search = (r.code + ' ' + r.name).toUpperCase();
+    return r;
+  });
+
+  // ── Units ─────────────────────────────────────────────────
+  // Net buying is reported in lots, which says little across stocks of
+  // different size and price. The flow columns can be read three ways.
+  const FLOW = new Set(['f1','f5','f20','t1','t5','t20','mf5']);
+  const UNITS = {
+    lots: { of: v => v,                                   d: 0, tail: '' },
+    amt:  { of: (v, r) => has(r.close) ? v * r.close / 1e5 : null, d: 2, tail: '' },
+    vol:  { of: (v, r) => r.avgVol20 ? v / r.avgVol20 * 100 : null, d: 1, tail: '%' }
+  };
+  const UNIT_NAME = { lots: '張', amt: '億', vol: '佔均量 %' };
+
+  const state = { unit: 'lots', market: 'all', type: 'stock', minValue: 0.5, q: '',
+                  preset: null, key: null, dir: -1, shown: 100 };
+  const PAGE = 100;
+
+  // The number a column sorts and shows by, in the current unit.
+  const val = (r, key) => {
+    const v = r[key];
+    if(!has(v)) return null;
+    return FLOW.has(key) ? UNITS[state.unit].of(v, r) : v;
+  };
+
+  // ── Columns ───────────────────────────────────────────────
+  const flow = (key, label) => ({ key, label, fmt: (v) => sgn(v, UNITS[state.unit].d) + UNITS[state.unit].tail, signed: true });
+  const streak = (key) => ({ key, label: '連續', signed: true,
+    fmt: v => v > 0 ? `連買 ${v}` : v < 0 ? `連賣 ${-v}` : '—' });
+  const GROUPS = [
+    { label: '行情', cols: [
+      { key: 'close', label: '收盤', fmt: v => nf(v, 2) },
+      { key: 'chgPct', label: '漲跌 %', fmt: v => sgn(v, 2), signed: true },
+      { key: 'value', label: '成交值（億）', fmt: v => nf(v, v < 10 ? 2 : 1) },
+      { key: 'volRatio', label: '量比', fmt: v => nf(v, 2) } ] },
+    { label: '外資', flow: true, cols: [ flow('f1', '今日'), flow('f5', '5 日'), flow('f20', '20 日'), streak('fStreak') ] },
+    { label: '投信', flow: true, cols: [ flow('t1', '今日'), flow('t5', '5 日'), flow('t20', '20 日'), streak('tStreak') ] },
+    { label: '主力', flow: true, cols: [ flow('mf5', '5 日') ] },
+    { label: '融資', cols: [
+      { key: 'mChg5Pct', label: '5 日 %', fmt: v => sgn(v, 1), signed: true },
+      { key: 'mRatio', label: '維持率 %', fmt: v => nf(v, 1), css: v => v < 130 ? 'neg' : '' } ] },
+    { label: '集保（週）', cols: [
+      { key: 'big400Pct', label: '大戶持股 %', fmt: v => nf(v, 2) },
+      { key: 'big400Chg', label: '大戶週增減', fmt: v => sgn(v, 2), signed: true },
+      { key: 'hChgPct', label: '股東人數 %', fmt: v => sgn(v, 2), signed: true } ] }
+  ];
+  const COLS = GROUPS.flatMap(g => g.cols.map((c, i) => ({ ...c, edge: i === 0 })));
+
+  // ── Presets ───────────────────────────────────────────────
+  // A preset is a sort plus the side of zero it is about: 外資連買 lists only
+  // stocks foreign investors are buying, longest run first.
+  const pos = k => r => r[k] > 0, neg = k => r => r[k] < 0;
+  const PRESETS = [
+    { group: '外資', items: [
+      { id: 'f-buy',  label: '連買', key: 'fStreak', dir: -1, keep: pos('fStreak'), tie: 'f5' },
+      { id: 'f-sell', label: '連賣', key: 'fStreak', dir: 1,  keep: neg('fStreak'), tie: 'f5' },
+      { id: 'f5-buy', label: '5 日買超', key: 'f5', dir: -1, keep: pos('f5') },
+      { id: 'f5-sell', label: '5 日賣超', key: 'f5', dir: 1, keep: neg('f5') } ] },
+    { group: '投信', items: [
+      { id: 't-buy',  label: '連買', key: 'tStreak', dir: -1, keep: pos('tStreak'), tie: 't5' },
+      { id: 't-sell', label: '連賣', key: 'tStreak', dir: 1,  keep: neg('tStreak'), tie: 't5' },
+      { id: 't5-buy', label: '5 日買超', key: 't5', dir: -1, keep: pos('t5') },
+      { id: 't5-sell', label: '5 日賣超', key: 't5', dir: 1, keep: neg('t5') } ] },
+    { group: '主力', items: [
+      { id: 'mf-buy', label: '5 日買超', key: 'mf5', dir: -1, keep: pos('mf5') },
+      { id: 'mf-sell', label: '5 日賣超', key: 'mf5', dir: 1, keep: neg('mf5') } ] },
+    { group: '融資', items: [
+      { id: 'm-up', label: '增加', key: 'mChg5Pct', dir: -1, keep: pos('mChg5Pct') },
+      { id: 'm-down', label: '減少', key: 'mChg5Pct', dir: 1, keep: neg('mChg5Pct') },
+      { id: 'm-ratio', label: '維持率低', key: 'mRatio', dir: 1 } ] },
+    { group: '集保', items: [
+      { id: 'big-up', label: '大戶增持', key: 'big400Chg', dir: -1, keep: pos('big400Chg') },
+      { id: 'holders-down', label: '股東人數減少', key: 'hChgPct', dir: 1, keep: neg('hChgPct') } ] },
+    { group: '量', items: [
+      { id: 'vol', label: '爆量', key: 'volRatio', dir: -1 } ] }
+  ];
+  const PRESET = Object.fromEntries(PRESETS.flatMap(g => g.items.map(p => [p.id, p])));
+  const DEFAULT_PRESET = 'f-buy';
+
+  const presetBox = document.getElementById('presets');
+  presetBox.innerHTML = PRESETS.map(g =>
+    `<div><span class="ctrl-label">${g.group}</span><div class="seg" role="group" aria-label="${g.group}排行">` +
+    g.items.map(p => `<button data-preset="${p.id}" aria-pressed="false">${p.label}</button>`).join('') +
+    '</div></div>').join('');
+
+  // ── Filter + sort ─────────────────────────────────────────
+  function visibleRows(){
+    const p = state.preset ? PRESET[state.preset] : null;
+    const q = state.q.trim().toUpperCase();
+    const rows = ROWS.filter(r =>
+      (state.market === 'all' || (state.market === 'tpex') === !!r.otc) &&
+      (state.type === 'all' || (state.type === 'etf') === r.etf) &&
+      (!state.minValue || (has(r.value) && r.value >= state.minValue)) &&
+      (!q || r.search.includes(q)) &&
+      (!p || !p.keep || p.keep(r)) &&
+      has(val(r, state.key)));
+    const tie = p && p.tie;
+    return rows.sort((a, b) =>
+      (val(a, state.key) - val(b, state.key)) * state.dir ||
+      (tie ? (val(a, tie) - val(b, tie)) * state.dir : 0) ||
+      (a.code < b.code ? -1 : 1));
+  }
+
+  // ── Render ────────────────────────────────────────────────
+  const table = document.getElementById('t');
+  const thead = table.querySelector('thead'), tbody = table.querySelector('tbody');
+  const moreBtn = document.getElementById('btn-more');
+
+  function renderHead(){
+    const unit = UNIT_NAME[state.unit];
+    thead.innerHTML =
+      '<tr class="grp"><th class="stk" rowspan="2">股票</th>' +
+      GROUPS.map(g => `<th colspan="${g.cols.length}">${g.label}${g.flow ? `（${unit}）` : ''}</th>`).join('') + '</tr><tr>' +
+      COLS.map(c => `<th data-key="${c.key}" class="${c.edge ? 'edge' : ''}" tabindex="0"` +
+        (c.key === state.key ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '') +
+        `>${c.label}</th>`).join('') + '</tr>';
+  }
+
+  function cell(r, c){
+    const v = val(r, c.key);
+    const k = !has(v) ? '' : c.css ? c.css(v) : c.signed ? cls(v) : '';
+    return `<td class="${k}${c.edge ? ' edge' : ''}">${has(v) ? c.fmt(v, r) : '—'}</td>`;
+  }
+
+  function render(){
+    renderHead();
+    const rows = visibleRows();
+    const shown = rows.slice(0, state.shown);
+    tbody.innerHTML = shown.length ? shown.map((r, i) =>
+      `<tr><td class="stk"><a href="stock.html#${encodeURIComponent(r.code)}">` +
+      `<span class="rk">${i + 1}</span><span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
+      (r.otc ? '<span class="tag">上櫃</span>' : '') + '</a></td>' +
+      COLS.map(c => cell(r, c)).join('') + '</tr>').join('')
+      : `<tr class="empty"><td colspan="${COLS.length + 1}">沒有符合條件的股票</td></tr>`;
+    document.getElementById('count').textContent =
+      `符合 ${nf(rows.length)} 檔` + (rows.length > shown.length ? `，顯示前 ${nf(shown.length)} 檔` : '');
+    moreBtn.hidden = rows.length <= shown.length;
+    presetBox.querySelectorAll('button').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.preset === state.preset)));
+  }
+
+  // On a narrow screen the ranked column can sit off to the right of the
+  // sticky stock column; bring it alongside so the ranking is what shows.
+  function revealSorted(){
+    const box = table.parentElement, th = thead.querySelector('th[aria-sort]');
+    if(!th || box.scrollWidth <= box.clientWidth) return;
+    const pinned = thead.querySelector('th.stk').offsetWidth;
+    const left = th.offsetLeft - box.scrollLeft, right = left + th.offsetWidth;
+    if(left < pinned || right > box.clientWidth) box.scrollLeft = Math.max(0, th.offsetLeft - pinned - 8);
+  }
+
+  // ── Wiring ────────────────────────────────────────────────
+  function applyPreset(id, remember){
+    const p = PRESET[id];
+    Object.assign(state, { preset: id, key: p.key, dir: p.dir, shown: PAGE });
+    // The choice goes in the URL so a ranking can be bookmarked or shared.
+    if(remember) history.replaceState(null, '', '#' + id);
+    render();
+    revealSorted();
+  }
+  presetBox.addEventListener('click', e => {
+    const b = e.target.closest('button[data-preset]');
+    if(b) applyPreset(b.dataset.preset, true);
+  });
+
+  // A header click sorts by that column over every stock: it leaves the
+  // preset (and its buy-side / sell-side restriction) behind.
+  function sortBy(key){
+    if(state.key === key && !state.preset) state.dir = -state.dir;
+    else Object.assign(state, { key, dir: -1 });
+    state.preset = null; state.shown = PAGE;
+    history.replaceState(null, '', location.pathname + location.search);
+    render();
+    revealSorted();
+  }
+  thead.addEventListener('click', e => {
+    const th = e.target.closest('th[data-key]');
+    if(th) sortBy(th.dataset.key);
+  });
+  thead.addEventListener('keydown', e => {
+    const th = e.target.closest('th[data-key]');
+    if(th && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); sortBy(th.dataset.key); }
+  });
+
+  const refilter = () => { state.shown = PAGE; render(); };
+  segHandler('seg-unit', v => { state.unit = v; }, render);
+  segHandler('seg-market', v => { state.market = v; }, refilter);
+  segHandler('seg-type', v => { state.type = v; }, refilter);
+  segHandler('seg-value', v => { state.minValue = +v; }, refilter);
+  document.getElementById('q').addEventListener('input', e => { state.q = e.target.value; refilter(); });
+  moreBtn.addEventListener('click', () => { state.shown += PAGE; render(); });
+  window.addEventListener('hashchange', () => {
+    const id = location.hash.slice(1);
+    if(PRESET[id] && id !== state.preset) applyPreset(id, false);
+  });
+
+  document.getElementById('meta').textContent =
+    `${fd(D.date)} 收盤 · ${nf(ROWS.length)} 檔上市櫃股票與 ETF · 更新於 ${D.generatedAt.replace('T', ' ')}`;
+  document.getElementById('app').hidden = false;
+  initTheme(document.getElementById('btn-theme'), () => {});
+  staleNote(D.date);
+
+  const want = location.hash.slice(1);
+  applyPreset(PRESET[want] ? want : DEFAULT_PRESET, false);
+})();

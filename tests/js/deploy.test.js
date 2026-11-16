@@ -13,7 +13,7 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..", "..");
 const read = p => fs.readFileSync(path.join(ROOT, p), "utf8");
 const count = (s, needle) => s.split(needle).length - 1;
-const PAGES = ["index.html", "drawdown.html", "stock.html", "backtest.html"];
+const PAGES = ["index.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 
 module.exports = {
   name: "deploy — footer marker, shipped scripts, page tabs",
@@ -37,7 +37,7 @@ module.exports = {
       const srcs = [...html.matchAll(/<script src="([^"]+)"/g),
                     ...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m => m[1])
         .filter(src => !/^https?:/.test(src) && !src.startsWith("data/stocks/") && src !== "data/market-backtest.js"
-          && src !== "data/margin-call.js");
+          && src !== "data/margin-call.js" && src !== "data/screener.js");
       const missing = srcs.filter(src => !listed.includes(src));
       t.ok(`run.sh deploys every local script and stylesheet ${page} loads`, missing.length === 0,
         missing.length ? `missing: ${missing.join(", ")}` : srcs.join(", "));
@@ -53,13 +53,15 @@ module.exports = {
       t.ok(`${page} lazy data paths are known to the deploy`,
         lazy.every(p => p.startsWith("data/stocks/") || listed.includes(p)), lazy.join(", "));
     }
+    t.ok("run.sh deploys the screener rows once they are built",
+      run.includes("files+=(data/screener.js)"));
     t.ok("run.sh deploys the margin-call tally once it is built",
       run.includes("files+=(data/margin-call.js)"));
     t.ok("run.sh stamps every staged page",
-      run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/backtest.html"'));
+      run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"'));
     for (const page of PAGES) {
       const tabs = (read(path.join("web", page)).match(/<nav class="tabs"[\s\S]*?<\/nav>/) || [""])[0];
-      t.eq(`${page} links all four pages`, [...tabs.matchAll(/href="([^"]+)"/g)].map(m => m[1]), PAGES);
+      t.eq(`${page} links every page`, [...tabs.matchAll(/href="([^"]+)"/g)].map(m => m[1]), PAGES);
       t.ok(`${page} marks itself current`, tabs.includes(`<a href="${page}" aria-current="page">`));
     }
   }

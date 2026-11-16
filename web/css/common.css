@@ -94,3 +94,5 @@ footer .deployed:empty{display:none}
 code{background:var(--surface-2);padding:1.5px 5px;border-radius:4px;font-size:12px}
 .err{background:var(--err-bg);border:1px solid var(--err-line);color:var(--err-ink);padding:18px 20px;
   border-radius:10px;line-height:1.7}
+/* Five tabs do not fit a phone with their icons; the labels alone do. */
+@media (max-width: 720px){ .tabs svg{display:none} }

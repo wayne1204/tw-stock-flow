@@ -19,6 +19,7 @@ sys.path.insert(0, PIPELINE_DIR)
 import fetch_data  # noqa: E402
 import exchange_tables as tables  # noqa: E402
 import fetch_stocks as fs  # noqa: E402
+import screener  # noqa: E402
 import stock_files as files  # noqa: E402
 import stock_pages as pages  # noqa: E402
 
@@ -42,6 +43,9 @@ class Base(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, d)
         self.mc_js = os.path.join(d, "margin-call.js")
         p = patch.object(files, "MARGIN_CALL_JS", self.mc_js)
+        p.start()
+        self.addCleanup(p.stop)
+        p = patch.object(screener, "SCREENER_JS", os.path.join(d, "screener.js"))
         p.start()
         self.addCleanup(p.stop)
 
@@ -502,6 +506,74 @@ class TestCorruptCache(Base):
         with patch.object(fetch_data, "_cache_path", return_value=cp):
             self.assertIsNone(pages.fetch_page("TWSTHR", "x", "u", "utf-8", rebuild_only=True))
         self.assertFalse(os.path.exists(cp))
+
+
+class TestScreener(Base):
+    """One row per stock for screener.html."""
+
+    def stock(self, code="2330", n=30, **over):
+        daily = []
+        for i in range(n):
+            daily.append({"date": f"2026-10-{i + 1:02d}", "close": 100.0 + i, "volume": 1000,
+                          "foreign": 10 if i >= n - 3 else -5, "trust": None if i == n - 1 else 2,
+                          "dealer": 0, "marginBalance": 500 + i, "marginChange": 1,
+                          "marginRatio": 150.0, "mainForce": None})
+        return {"code": code, "name": "測試", "exchange": "TWSE", "tracked": False, "daily": daily,
+                "holders": [{"date": "2026-10-23", "holders": 1000, "big400Pct": 50.0},
+                            {"date": "2026-10-30", "holders": 990, "big400Pct": 50.5}], **over}
+
+    def test_windows_streaks_and_gaps(self):
+        r = screener.summarize(self.stock())
+        self.assertEqual((r["f1"], r["f5"], r["fStreak"]), (10, 20, 3))   # 3 buys after 2 sells
+        self.assertEqual(r["f20"], 3 * 10 - 17 * 5)
+        self.assertIsNone(r["t1"])                    # no row today is a gap, not 0
+        self.assertEqual((r["t5"], r["tStreak"]), (8, 0))
+        self.assertEqual(r["d1"], 0)
+        self.assertEqual(r["avgVol20"], 1000)
+        self.assertEqual(r["chgPct"], round((129 / 128 - 1) * 100, 2))
+        self.assertEqual(r["ret5"], round((129 / 124 - 1) * 100, 2))
+        self.assertEqual(r["mChg5Pct"], round((529 / 524 - 1) * 100, 2))
+        self.assertIsNone(r["mf5"])
+        self.assertEqual((r["hChgPct"], r["big400Chg"], r["hDate"]), (-1.0, 0.5, "2026-10-30"))
+        self.assertEqual(set(r), set(screener.COLS))
+
+    def test_sell_streak_and_short_history(self):
+        s = self.stock(n=3)
+        for d in s["daily"]:
+            d["foreign"] = -1
+        r = screener.summarize(s)
+        self.assertEqual(r["fStreak"], -3)
+        self.assertIsNone(r["ret5"])
+        self.assertIsNone(r["avgVol20"])
+        self.assertIsNone(r["ma20Pct"])
+        self.assertIsNone(screener.summarize({"code": "1", "daily": []}))
+
+    def test_a_split_inside_the_window_is_not_a_cliff(self):
+        s = self.stock()
+        for d in s["daily"][:-2]:                     # traded at twice the price before a 1:2 split
+            d["close"] *= 2
+            d["volume"] = 500
+        s["adjustments"] = [{"date": s["daily"][-2]["date"], "ratio": 2.0}]
+        plain = screener.summarize(self.stock())
+        r = screener.summarize(s)
+        self.assertEqual((r["ret5"], r["ret20"], r["avgVol20"]),
+                         (plain["ret5"], plain["ret20"], plain["avgVol20"]))
+
+    def test_only_the_newest_session_is_listed(self):
+        import tempfile
+        sc = screener.Screener()
+        sc.add(self.stock("2330"))
+        sc.add(self.stock("1101"))
+        sc.add(self.stock("9999", n=20))              # stopped ten sessions ago
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "screener.js")
+            out = sc.write(path)
+            with open(path, encoding="utf-8") as f:
+                body = f.read()
+        self.assertEqual(out["date"], "2026-10-30")
+        self.assertEqual([r[0] for r in out["rows"]], ["1101", "2330"])
+        self.assertTrue(body.startswith("window.SCREENER={"))
+        self.assertEqual(out["cols"], screener.COLS)
 
 
 class TestWatchlist(Base):

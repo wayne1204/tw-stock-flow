@@ -20,7 +20,7 @@
 #
 # Deploy uploads only the files in web/ the pages load (plus data/stocks/*.js and
 # data/stocks/brokers/*.js once pipeline/fetch_stocks.py has run, with
-# data/margin-call.js, and data/market-backtest.js once
+# data/margin-call.js and data/screener.js, and data/market-backtest.js once
 # pipeline/build_market_backtest.js has), staged into a temp dir.
 # wrangler also compiles ./functions (the account API, see README) from the
 # repo root, where this script runs; its D1 binding and GOOGLE_CLIENT_ID are
@@ -54,7 +54,7 @@ deploy() {
   export PATH="$(dirname "$wrangler"):$PATH"
 
   # Paths are relative to web/, the site root.
-  local files=(index.html drawdown.html stock.html backtest.html css/common.css js/common.js js/market-chart.js js/detect.js js/backtest.js js/today.js js/drawdown.js js/stock.js js/backtest-page.js data/taiex-daily.js) f
+  local files=(index.html drawdown.html stock.html screener.html backtest.html css/common.css js/common.js js/market-chart.js js/detect.js js/backtest.js js/today.js js/drawdown.js js/stock.js js/screener.js js/backtest-page.js data/taiex-daily.js) f
   for f in "${files[@]}"; do
     [[ -s "web/$f" ]] || { echo "run.sh deploy: missing web/$f (run python3 pipeline/fetch_data.py)" >&2; exit 1; }
   done
@@ -71,6 +71,8 @@ deploy() {
     fi
     # index.html's 維持率 < 130% tile shows — without it
     if [[ -s web/data/margin-call.js ]]; then files+=(data/margin-call.js); fi
+    # screener.html shows its own "run fetch_stocks.py" notice without it
+    if [[ -s web/data/screener.js ]]; then files+=(data/screener.js); fi
     # backtest.html shows its own "run build_market_backtest.js" notice without it
     if [[ -s web/data/market-backtest.js ]]; then files+=(data/market-backtest.js); fi
   else
@@ -88,7 +90,7 @@ deploy() {
   # and hidden, everywhere else: locally, over file:// and in the bundle).
   local stamp
   stamp="部署於 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M')（台北時間）· $(git rev-parse --short HEAD)"
-  sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/backtest.html"
+  sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"
 
   # First deploy: create the project. "Already exists" is the normal case after.
   # --force keeps it a classic Pages project; wrangler 4.148+ otherwise hands

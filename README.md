@@ -2,7 +2,7 @@
 
 **線上版：<https://tw-stock-flow.pages.dev>**
 
-追蹤台股的資金流向，分四頁：
+追蹤台股的資金流向，分五頁：
 
 - **大盤今日**（`index.html`）：最新交易日的加權指數、成交金額、三大法人買賣超、融資餘額 / 維持率、
   外資台指期淨未平倉（期交所，近 3 年），下方是近半年的 K 線與籌碼圖。
@@ -10,6 +10,8 @@
   三大法人買賣超、融資餘額與大盤融資維持率。
 - **個股籌碼**（`stock.html`）：所有上市櫃股票與 ETF 的日 K、三大法人、融資、股東結構；
   觀察清單與成交值前 200 名另有主力買賣超與券商分點。
+- **籌碼排行**（`screener.html`）：全部上市櫃股票最新交易日的籌碼排成一張可排序的表：外資 / 投信連買連賣、
+  近 5 / 20 日買賣超、主力、融資增減與維持率、大戶持股變化、量比。
 - **全市場回測**（`backtest.html`）：個股頁回測面板的籌碼因子，彙總到全部上市櫃股票：
   個股 IC 分布、五分位平均報酬、逐月的橫斷面 IC。
 
@@ -20,6 +22,7 @@
 ```
 pipeline/fetch_data.py     →   web/data/taiex-daily.{json,js}   →   web/index.html, web/drawdown.html
 pipeline/fetch_stocks.py   →   web/data/stocks/*.js             →   web/stock.html
+pipeline/screener.py       →   web/data/screener.js             →   web/screener.html
 pipeline/build_market_backtest.js → web/data/market-backtest.js →   web/backtest.html
 ```
 
@@ -47,8 +50,12 @@ pipeline/build_market_backtest.js → web/data/market-backtest.js →   web/back
 
 旗標：`--bundle` 重打包、`--commit` 資料有變才 commit、`--deploy` 發佈、`--start YYYY-MM`
 限縮抓取範圍。個股更新成功後會接著以 node 重建全市場回測（`NODE` 可指定路徑）。
-部署只上傳 `web/` 底下頁面用到的檔案（四個頁面、`js/` 腳本、`data/` 輸出）；
+部署只上傳 `web/` 底下頁面用到的檔案（五個頁面、`css/`、`js/`、`data/` 輸出）；
 專案名稱可用 `CF_PAGES_PROJECT` 覆寫。
+
+每日更新只在執行 cron 的那台機器上跑；機器沒開，網站就停在上一次的資料。最新交易日落後超過 4 天時，
+各頁標題下方會顯示「最新資料為 N 天前」。快取與輸出檔一律先寫暫存檔再改名，中途被中斷不會留下壞檔；
+讀到損壞的快取會刪除並重抓。Python 只需要 `requests`（`pip install -r requirements.txt`）。
 
 ## 資料來源
 
@@ -127,10 +134,27 @@ echo 2317 >> config/stocks.txt                     # 把股票加入觀察清單
   `reducation/TWTAUU`（按月快取）；ETF 分割與上櫃股票不在表內，改由「停牌兩個交易日以上 + 開盤跳空近整數倍」
   偵測，上市者再以當日 `MI_INDEX` 的漲跌價差回推參考價求得精確比例，上櫃者暫為推算值（頁面標註「依價格推算」）。
 - `run.sh`、`scripts/update_data.sh` 在 `config/stocks.txt` 存在時自動一併更新；個股抓取失敗只記警告，不影響大盤資料。
-- `web/data/stocks/` 不進 git：在執行抓取的機器上產生，`./run.sh deploy` 直接從本機上傳（約 2,300 個檔案、
-  一百多 MB，遠低於 Cloudflare Pages 免費方案的 20,000 檔 / 單檔 25 MiB 上限）。新 clone 須先跑一次
+- `web/data/stocks/` 不進 git：在執行抓取的機器上產生，`./run.sh deploy` 直接從本機上傳（約 2,500 個檔案、
+  數百 MB，單檔最大不到 1 MB，低於 Cloudflare Pages 免費方案的 20,000 檔 / 單檔 25 MiB 上限）。
+  追蹤股的逐日分點表另存 `web/data/stocks/brokers/<代號>.js`，個股頁畫完後才載入。
+- **下市股票**：建置範圍是最新交易日行情表內的股票；離開行情表的股票不再重建，但資料檔保留，
+  索引標記 `delisted`（最後交易日落後最新者超過 10 天），個股頁會註明「不再更新」。新 clone 須先跑一次
   `python3 pipeline/fetch_stocks.py`，頁面才有個股資料。
 - 缺漏一律留白：ETF 沒有集保分散頁、新上市股票從掛牌日開始、當日無法人 / 融資列的股票即為斷點。
+
+### 籌碼排行（`screener.html`）
+
+個股檔一檔兩三百 KB，網頁不可能全部載入來排序，所以 `pipeline/screener.py` 把每檔股票濃縮成一列
+（`web/data/screener.js`，約 380 KB）：最新交易日的收盤與漲跌、三大法人今日 / 5 日 / 20 日買賣超與連買連賣天數、
+融資 5 日增減與維持率、主力 5 日、集保大戶持股比與週增減。全市場建置與 `--margin-only` 之後會自動重寫；
+已有個股資料時可單獨執行 `python3 pipeline/screener.py`（約 10 秒）。
+
+- **預設排行**：外資連買；上方按鈕切換外資 / 投信 / 主力 / 融資 / 集保 / 量的排行，選擇會寫進網址（`screener.html#t-buy`）。
+  點欄位標題則對全部股票依該欄排序，再點一次反向。
+- **買賣超單位**：張、金額（張 × 最新收盤價，估算）、佔前 20 日均量 %（大小型股可比）。
+- **篩選**：市場、股票 / ETF、當日成交值下限（預設 ≥ 0.5 億，濾掉成交稀少的股票）、代號或名稱。
+- 只列資料到最新交易日的股票；停牌、已下市者不列。視窗跨越分割 / 減資時，之前的張數與價格先換算到現值。
+- 只排列已發生的籌碼變化，不是買賣訊號。
 
 ### 回測面板
 
@@ -167,6 +191,8 @@ echo 2317 >> config/stocks.txt                     # 把股票加入觀察清單
 - **橫斷面 IC**：每個交易日把所有股票（至少 30 檔）的因子值與往後報酬做排名相關，按月平均成熱圖，
   看關係是否只出現在某段行情。
 - 主力只有追蹤股、近 12 個月，數字受那一年的行情影響大；與個股頁相同，只描述歷史，不構成投資建議。
+- **樣本限制**：只涵蓋有資料檔的股票，開始蒐集前已下市者不在其中（存活者偏差）；報酬為價格報酬，
+  已還原分割與減資，**未還原除權息**。
 
 ## 帳號與自選（Google 登入）
 
@@ -174,7 +200,7 @@ echo 2317 >> config/stocks.txt                     # 把股票加入觀察清單
 可拖曳調整順序（手機上長按再拖）。
 自選只是個人書籤，**不影響**哪些股票有主力 / 分點資料（那仍由站方的 `config/stocks.txt` 決定）。
 
-後端是 Cloudflare Pages Functions（`functions/api/*` → `server/account.mjs`）加一個 D1 資料庫，
+後端是 Cloudflare Pages Functions（`functions/api/[route].js` → `server/account.mjs`）加一個 D1 資料庫，
 `./run.sh deploy` 會一併部署。伺服器端驗證 Google ID token（簽章、發行者、audience、到期），
 session 以 HttpOnly Cookie 保存，資料庫只存 token 的 SHA-256；每位使用者只存 Google 帳號 ID、
 email、名稱、頭像網址與自選代號。
@@ -210,10 +236,11 @@ npm test      # 全部；node tests/js/run.js detect 只跑名稱含 detect 的�
 | `tests/js/detect.test.js` | 演算法規則，跑在手工序列上 |
 | `tests/js/backtest.test.js` | 個股回測：進場規則、IC、五分位、有效樣本、因子定義 |
 | `tests/js/market.test.js` | 全市場回測的彙總，以及在 jsdom 中實際執行 `backtest.html` |
-| `tests/js/deploy.test.js` | 部署清單涵蓋頁面載入的腳本、頁尾部署戳記、四頁分頁列 |
+| `tests/js/deploy.test.js` | 部署清單涵蓋頁面載入的腳本、頁尾部署戳記、各頁分頁列 |
 | `tests/py/fetch_test.py` | 抓取腳本的解析與快取（不連網） |
 | `tests/py/stock_fetch_test.py` | 個股抓取的解析（不連網） |
 | `tests/js/stock.test.js` | 在 jsdom 中實際執行 `stock.html`（含模擬 API 的登入 / 自選流程） |
+| `tests/js/screener.test.js` | 在 jsdom 中實際執行 `screener.html`（排行、排序、單位、篩選） |
 | `tests/js/account.test.js` | 帳號後端：Google token 驗證、session、自選（SQLite 模擬 D1） |
 | `tests/js/render.test.js` | 在 jsdom 中實際執行 `drawdown.html` |
 | `tests/js/today.test.js` | 在 jsdom 中實際執行 `index.html`（大盤今日卡片、期貨面板） |
@@ -224,25 +251,33 @@ npm test      # 全部；node tests/js/run.js detect 只跑名稱含 detect 的�
 
 ```
 web/                 網站本體（部署根目錄，也可直接 file:// 開啟）
-  index.html         大盤今日（CDN 載入 ECharts）
+  index.html         大盤今日（CDN 載入 ECharts，以 SRI 雜湊鎖定版本）
   drawdown.html      大盤修正波段
   stock.html         個股籌碼頁
+  screener.html      籌碼排行頁
   backtest.html      全市場回測頁
-  js/common.js       配色、格式化、深淺色切換（大盤兩頁共用）
+  css/common.css     各頁共用的配色變數與版面（各頁 <style> 只放自己的規則）
+  js/common.js       配色、格式化、HTML 跳脫、深淺色切換、資料過期提示（各頁共用）
+  js/today.js、drawdown.js、stock.js、screener.js、backtest-page.js   各頁自己的腳本
   js/market-chart.js 大盤 K 線 + 籌碼疊圖（大盤兩頁共用）
   js/detect.js       修正波段偵測（網頁與 verify.js 共用）
   js/backtest.js     籌碼因子回測與除權還原（stock.html、全市場彙總與測試共用）
-  data/              抓取輸出：taiex-daily.{json,js}、stocks/、market-backtest.js、raw/ 快取
+  data/              抓取輸出：taiex-daily.{json,js}、stocks/、screener.js、market-backtest.js、raw/ 快取
 pipeline/            Python 資料管線
   fetch_data.py      大盤抓取（證交所 + 期交所）+ 快取 + 合併
-  fetch_stocks.py    個股抓取
+  fetch_stocks.py    個股抓取：建置流程與命令列
+  exchange_tables.py 證交所 / 櫃買中心的全市場日表與分割、減資事件
+  stock_pages.py     第三方頁面：集保股權分散、富邦分點與主力
+  stock_files.py     個股輸出檔的寫入與讀回、索引、維持率 < 130% 統計
+  screener.py        籌碼排行：每檔股票濃縮成一列
   bundle.py          打包單檔離線 HTML
   build_market_backtest.js  全市場回測彙總（node）
 config/              stocks.txt 觀察清單、top200.txt 成交值前 200
-functions/api/       Pages Functions：登入、自選 API（實作在 server/account.mjs）
+functions/api/       Pages Functions：`[route].js` 一個動態路由接 /api/*（實作在 server/account.mjs）
 server/              帳號後端
 scripts/             update_data.sh（cron 每日更新）、verify.js（資料與演算法驗證）
-tests/js/ tests/py/  測試；執行器是 tests/js/run.js
+tests/js/ tests/py/  測試；執行器是 tests/js/run.js，tests/js/page.js 把頁面組成 jsdom 可跑的單檔
+requirements.txt     Python 相依（requests）
 run.sh               本機抓取 + 伺服器 / deploy
 docs/                README 截圖
 ```

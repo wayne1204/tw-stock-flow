@@ -46,6 +46,7 @@ This file is the build and the command line. The pieces it drives:
   exchange_tables.py  the whole-market TWSE / TPEx tables and split events
   stock_pages.py      the third-party shareholder and broker pages
   stock_files.py      the output files (write, read back, index, margin-call tally)
+  screener.py         one row per stock for screener.html (web/data/screener.js)
   fetch_data.py       the shared cached fetch, parsers and MarginBook
 """
 
@@ -58,6 +59,7 @@ from datetime import date, datetime
 
 import exchange_tables as tables
 import fetch_data as fd
+import screener
 import stock_files as files
 import stock_pages as pages
 
@@ -259,7 +261,7 @@ def margin_only():
 
     # One stock in memory at a time: the built files add up to a few hundred MB.
     patched = total = 0
-    tally = files.MarginCallTally()
+    tally, ranks = files.MarginCallTally(), screener.Screener()
     for code in files.built_codes():
         s = files.load_previous(code)
         if not s.get("daily"):
@@ -273,7 +275,9 @@ def margin_only():
             files.write_stock(s)
             patched += 1
         tally.add(s)
+        ranks.add(s)
     mc = tally.write()
+    print(screener.line(ranks.write()))
     print(f"  patched {patched} of {total} stock(s)"
           + (f" · not published yet: {', '.join(unpublished)}" if unpublished else "")
           + f" · {time.time() - t0:.0f} s")
@@ -398,6 +402,7 @@ def main():
     # Only a whole-market build can count the market; a partial one leaves the
     # last tally alone.
     tally = None if explicit or args.watchlist_only else files.MarginCallTally()
+    ranks = screener.Screener() if tally else None    # screener.html's rows, likewise
     built = failed = 0
     for i, code in enumerate(codes, 1):
         try:
@@ -417,6 +422,7 @@ def main():
         built += 1
         if tally:
             tally.add(s)
+            ranks.add(s)
         if s["tracked"]:
             d = s["daily"]
             cov = lambda k: sum(1 for r in d if r[k] is not None)  # noqa: E731
@@ -430,6 +436,7 @@ def main():
     entries = files.write_index(watchlist, tracked)
     if tally:
         print(files.margin_call_line(tally.write()))
+        print(screener.line(ranks.write()))
     st = fd._stats
     print(f"  built {built}, failed {failed} · index: {len(entries)} stock(s) · "
           f"{st['requests']} requests / {st['cache_hits']} cache hits / "

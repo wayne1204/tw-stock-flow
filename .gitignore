@@ -11,6 +11,8 @@ web/data/stocks/
 web/data/market-backtest.js
 # Tallied from them by fetch_stocks.py (the home page's 維持率 < 130% tile)
 web/data/margin-call.js
+# One row per stock for screener.html (pipeline/screener.py)
+web/data/screener.js
 
 # Build artifacts of the fetcher
 fetch.log
