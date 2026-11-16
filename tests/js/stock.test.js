@@ -11,8 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const WEB = path.join(__dirname, "..", "..", "web");
-const read = p => fs.readFileSync(path.join(WEB, p), "utf8");
+const { read, inlinePage } = require("./page.js");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function fixture(sessions = 80) {
@@ -79,14 +78,9 @@ function buildHtml({ stock, other, list }, apiStub = "") {
       return {width:s.w,height:s.h,top:0,left:0,right:s.w,bottom:s.h,x:0,y:0}; };
   </script>`;
   html = html.replace("<title>", STUB + apiStub + "<title>");
-  html = html.replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,
-    `<script>${fs.readFileSync(require.resolve("echarts/dist/echarts.min.js"), "utf8")}</script>`);
-  html = html.replace('<script src="js/backtest.js"></script>',
-    `<script>${read("js/backtest.js")}</script>`);
-  html = html.replace('<script src="data/stocks/index.js"></script>',
-    `<script>window.STOCK_LIST=${JSON.stringify(list)};` +
-    `window.STOCK_DATA={"${stock.code}":${JSON.stringify(stock)},"${other.code}":${JSON.stringify(other)}};</script>`);
-  return html.replace("renderer:'canvas'", "renderer:'svg'");
+  return inlinePage(html, { "data/stocks/index.js":
+    `window.STOCK_LIST=${JSON.stringify(list)};` +
+    `window.STOCK_DATA={"${stock.code}":${JSON.stringify(stock)},"${other.code}":${JSON.stringify(other)}};` });
 }
 
 module.exports = {
@@ -253,6 +247,7 @@ module.exports = {
 
     await accountFlow(t, fx);
     await backtestFlow(t);
+    await untrustedAndStopped(t);
   }
 };
 
@@ -261,6 +256,48 @@ module.exports = {
  * 80-session one (too short). TAIEX is preset on window, as the lazy
  * data/taiex-daily.js would leave it.
  */
+/**
+ * Text from the data files is never markup: a broker or stock name carrying
+ * HTML renders as text. And a stock whose series has stopped says so.
+ */
+async function untrustedAndStopped(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  vc.on("error", (...a) => errors.push(a.join(" ")));
+  const fx = fixture();
+  const evil = '<img src=x onerror="window.PWNED=1">';
+  const lastDay = fx.stock.daily[fx.stock.daily.length - 1].date;
+  fx.stock.brokerDaily[lastDay].buy[0][0] = evil;
+  fx.list[1].delisted = true;
+  const dom = new JSDOM(buildHtml(fx), { runScripts: "dangerously", pretendToBeVisual: true,
+    virtualConsole: vc, url: "http://localhost/stock.html" });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(1200);
+    const first = doc.querySelector("#brokers tbody td");
+    t.eq("[escape] a broker name with markup shows as text", first.textContent, evil);
+    t.ok("[escape] and creates no element", !doc.querySelector("#brokers img") && !window.PWNED);
+    t.eq("[escape] TWF.esc covers the five characters", window.TWF.esc(`<a href="x">&'`),
+      "&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
+    // The fixture's sessions are months old: the page says how far behind it is
+    const stale = () => (doc.getElementById("stale") || {}).textContent || "";
+    t.ok("[stale] an old newest session is called out under the header",
+      /最新資料為 \d+ 天前/.test(stale()), stale());
+    window.location.hash = "#8888";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(300);
+    t.ok("[stale] a delisted stock says its series has stopped",
+      stale().includes("不再更新") && doc.querySelectorAll("#stale").length === 1, stale());
+    window.TWF.staleNote(new Date().toISOString().slice(0, 10));
+    t.ok("[stale] a current series shows no note", !doc.getElementById("stale"));
+    t.ok("[escape/stale] no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+  } finally {
+    window.close();
+  }
+}
+
 async function backtestFlow(t) {
   const { JSDOM, VirtualConsole } = require("jsdom");
   const errors = [];
@@ -338,7 +375,7 @@ async function backtestFlow(t) {
 }
 
 /**
- * The page against a stubbed /api: what lib/account.mjs answers, recorded so
+ * The page against a stubbed /api: what server/account.mjs answers, recorded so
  * the requests themselves can be checked. jsdom has no fetch, so the stub is
  * the only one.
  */

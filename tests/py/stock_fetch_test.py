@@ -17,7 +17,10 @@ PIPELINE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 sys.path.insert(0, PIPELINE_DIR)
 
 import fetch_data  # noqa: E402
+import exchange_tables as tables  # noqa: E402
 import fetch_stocks as fs  # noqa: E402
+import stock_files as files  # noqa: E402
+import stock_pages as pages  # noqa: E402
 
 
 class NetworkAccessAttempted(BaseException):
@@ -38,7 +41,7 @@ class Base(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, d)
         self.mc_js = os.path.join(d, "margin-call.js")
-        p = patch.object(fs, "MARGIN_CALL_JS", self.mc_js)
+        p = patch.object(files, "MARGIN_CALL_JS", self.mc_js)
         p.start()
         self.addCleanup(p.stop)
 
@@ -55,14 +58,14 @@ class TestT86(Base):
            "-1,106,097", "226,004", "664,471", "-438,467", "-4,109,853"]
 
     def test_columns_by_name(self):
-        rows = fs.slim_t86({"fields": self.FIELDS, "data": [self.ROW]})["rows"]
+        rows = tables.slim_t86({"fields": self.FIELDS, "data": [self.ROW]})["rows"]
         # foreign = 外陸資 + 外資自營商; dealer = the total column, not a sub-desk
         self.assertEqual(rows["2327"], [-3715882, 1151593, -1544564])
 
     def test_dirty_value_is_none_not_zero(self):
         row = list(self.ROW)
         row[10] = "--"
-        self.assertIsNone(fs.slim_t86({"fields": self.FIELDS, "data": [row]})["rows"]["2327"][1])
+        self.assertIsNone(tables.slim_t86({"fields": self.FIELDS, "data": [row]})["rows"]["2327"][1])
 
 
 class TestMargin(Base):
@@ -76,7 +79,7 @@ class TestMargin(Base):
                        "514,682", "57", "26", "0", "391", "360"]]},
         ]}
         # The first 前日餘額/今日餘額 pair is 融資, not 融券
-        self.assertEqual(fs.slim_margin(payload)["rows"], {"2327": [51866, 51740]})
+        self.assertEqual(tables.slim_margin(payload)["rows"], {"2327": [51866, 51740]})
 
 
 class TestQuotes(Base):
@@ -89,7 +92,7 @@ class TestQuotes(Base):
                        "2,420.00", "2,420.00", "<p>-</p>"],
                       ["9999", "停牌股", "0", "0", "0", "--", "--", "--", "--", ""]]},
         ]}
-        out = fs.slim_quotes(payload)
+        out = tables.slim_quotes(payload)
         self.assertEqual(out["rows"]["2330"], [2430, 2445, 2420, 2420, 43047])
         self.assertEqual(out["names"]["2330"], "台積電")
         # No trade: prices are gaps, not zeros
@@ -108,7 +111,7 @@ class TestTpex(Base):
             "代號", "名稱", "收盤 ", "漲跌", "開盤 ", "最高 ", "最低", "成交股數  ", " 成交金額(元)"],
             "data": [["6488", "環球晶", "902.00", "-21.00", "936.00", "936.00", "890.00",
                       "14,831,000", "1"]]}]}
-        out = fs.slim_tpex_quotes(payload)
+        out = tables.slim_tpex_quotes(payload)
         self.assertEqual(out["rows"]["6488"], [936, 936, 890, 902, 14831])
         self.assertEqual(out["names"]["6488"], "環球晶")
 
@@ -120,29 +123,29 @@ class TestTpex(Base):
                 "1,013,997", "1,161,430", "-147,433", "-4,382,391"]
         bad = list(good)
         bad[0], bad[23] = "9999", "1"          # nets no longer add up: layout changed
-        out = fs.slim_tpex_inst({"tables": [{"fields": fields, "data": [good, bad]}]})
+        out = tables.slim_tpex_inst({"tables": [{"fields": fields, "data": [good, bad]}]})
         self.assertEqual(out["rows"], {"6488": [-4456672, 221714, -147433]})
 
     def test_inst_unknown_layout_is_no_data(self):
-        out = fs.slim_tpex_inst({"tables": [{"fields": ["代號", "名稱", "x"], "data": [["1", "a", "2"]]}]})
+        out = tables.slim_tpex_inst({"tables": [{"fields": ["代號", "名稱", "x"], "data": [["1", "a", "2"]]}]})
         self.assertTrue(out.get("_empty"))
 
     def test_margin(self):
         payload = {"tables": [{"fields": ["代號", "名稱", "前資餘額(張)", "資買", "資賣", "現償",
                                           "資餘額", "資屬證金"],
                                "data": [["6488", "環球晶", "13,977", "1,009", "1,014", "3", "13,969", "221"]]}]}
-        self.assertEqual(fs.slim_tpex_margin(payload)["rows"], {"6488": [13977, 13969]})
+        self.assertEqual(tables.slim_tpex_margin(payload)["rows"], {"6488": [13977, 13969]})
 
     def test_unpublished_day_is_empty_not_final(self):
         # TPEx answers stat "ok" with an empty table before it publishes a day
-        self.assertTrue(fs.slim_tpex_quotes({"stat": "ok", "tables": [{"fields": [], "data": []}]})["_empty"])
-        self.assertEqual(fs._tpex_date("20261016"), "2026/10/16")
+        self.assertTrue(tables.slim_tpex_quotes({"stat": "ok", "tables": [{"fields": [], "data": []}]})["_empty"])
+        self.assertEqual(tables._tpex_date("20261016"), "2026/10/16")
 
 
 class TestHoldersFreshness(Base):
     def test_weekly_after_saturday(self):
         from datetime import date
-        f = lambda d: fs.holders_fresh_since(date.fromisoformat(d))  # noqa: E731
+        f = lambda d: pages.holders_fresh_since(date.fromisoformat(d))  # noqa: E731
         self.assertEqual(f("2026-10-17"), "2026-10-17")   # Saturday itself
         self.assertEqual(f("2026-10-19"), "2026-10-17")   # Monday
         self.assertEqual(f("2026-10-23"), "2026-10-17")   # Friday
@@ -167,7 +170,7 @@ class TestHolders(Base):
     def test_parse_sorted_and_split_week_dropped(self):
         body = (self.HEAD + self.row("20261016", "619,908") + self.row("20250822", "1")
                 + self.row("20261008", "585,575") + "</table>")
-        out = fs.parse_holders(body)
+        out = pages.parse_holders(body)
         self.assertEqual([r["date"] for r in out], ["2026-10-08", "2026-10-16"])
         self.assertEqual(out[-1], {"date": "2026-10-16", "holders": 619908, "avgLots": 3.32,
                                    "big400Pct": 66.70, "big400": 358, "big1000": 196,
@@ -181,7 +184,7 @@ class TestAdjustments(Base):
         p = {"stat": "OK", "fields": ["恢復買賣日期", "股票代號", "名稱", "停止買賣前收盤價格",
                                       "恢復買賣參考價", "漲停價格"],
              "data": [["114/08/25", "2327", "國巨", "546.00", "136.50", "150.00"]]}
-        self.assertEqual(fs.slim_adjust(p)["rows"], [["2327", "2025-08-25", 546.0, 136.5]])
+        self.assertEqual(tables.slim_adjust(p)["rows"], [["2327", "2025-08-25", 546.0, 136.5]])
 
     def test_reference_price_from_change(self):
         p = {"tables": [{"fields": ["證券代號", "收盤價", "漲跌(+/-)", "漲跌價差"],
@@ -189,7 +192,7 @@ class TestAdjustments(Base):
                                   ["2330", "1,000.00", "<p style= color:green>-</p>", "5.00"],
                                   ["1101", "30.00", "<p> </p>", "0.00"],
                                   ["9999", "--", "X", "0.00"]]}]}
-        self.assertEqual(fs.slim_reference(p)["rows"], {"0050": 47.16, "2330": 1005.0, "1101": 30.0})
+        self.assertEqual(tables.slim_reference(p)["rows"], {"0050": 47.16, "2330": 1005.0, "1101": 30.0})
 
     cal = ["2025-06-09", "2025-06-10", "2025-06-11", "2025-06-12", "2025-06-13", "2025-06-16",
            "2025-06-17", "2025-06-18"]
@@ -199,20 +202,20 @@ class TestAdjustments(Base):
 
     def test_inferred_split_uses_the_reference_price(self):
         d = self.rows(("2025-06-10", 188, 188.65), ("2025-06-18", 47.5, 47.57))
-        ev = fs.infer_splits(d, self.cal, reference=lambda day: 47.16)
+        ev = tables.infer_splits(d, self.cal, reference=lambda day: 47.16)
         self.assertEqual([(e["date"], e["kind"], round(e["ratio"], 3), "estimated" in e) for e in ev],
                          [("2025-06-18", "分割", 4.0, False)])
 
     def test_without_a_reference_the_ratio_is_estimated(self):
         d = self.rows(("2025-06-10", 6, 6.82), ("2025-06-18", 27.3, 27.4))
-        ev = fs.infer_splits(d, self.cal)
+        ev = tables.infer_splits(d, self.cal)
         self.assertEqual([(e["kind"], e["ratio"], e["estimated"]) for e in ev], [("反分割", 0.25, True)])
 
     def test_no_halt_or_no_round_ratio_is_not_a_split(self):
         # A limit-down day with no halt, and a halt that resumes at an odd ratio
-        self.assertEqual(fs.infer_splits(self.rows(("2025-06-17", 100, 100), ("2025-06-18", 50, 50)),
+        self.assertEqual(tables.infer_splits(self.rows(("2025-06-17", 100, 100), ("2025-06-18", 50, 50)),
                                          self.cal), [])
-        self.assertEqual(fs.infer_splits(self.rows(("2025-06-10", 100, 100), ("2025-06-18", 40, 40)),
+        self.assertEqual(tables.infer_splits(self.rows(("2025-06-10", 100, 100), ("2025-06-18", 40, 40)),
                                          self.cal), [])
 
     def test_listed_events_win_and_need_sessions_on_both_sides(self):
@@ -230,7 +233,7 @@ class TestBrokers(Base):
                 "<TR><TD class=\"t4t1\" nowrap><a href=\"x\">新加坡商瑞銀</a></TD><TD>2,129</TD>"
                 "<TD>855</TD><TD>1,274</TD><TD>3.51%</TD><TD><a href=\"y\">美林</a></TD>"
                 "<TD>566</TD><TD>3,235</TD><TD>2,669</TD><TD>7.36%</TD></tr>")
-        b = fs.parse_brokers(body)
+        b = pages.parse_brokers(body)
         self.assertEqual(b["updated"], "2026-10-16")
         self.assertEqual(b["buy"], [{"name": "新加坡商瑞銀", "buy": 2129, "sell": 855,
                                      "net": 1274, "pct": 3.51}])
@@ -240,11 +243,11 @@ class TestBrokers(Base):
         body = ("<div>最後更新日：2026/10/08</div><TR><TD><a>x</a></TD><TD>1</TD><TD>0</TD><TD>1</TD>"
                 "<TD>1%</TD><TD><a>y</a></TD><TD>0</TD><TD>1</TD><TD>1</TD><TD>1%</TD></TR>"
                 "<tr><td>合計買超張數</td><td>3,804</td><td>合計賣超張數</td><td>13,043</td></tr>")
-        b = fs.parse_brokers(body)
+        b = pages.parse_brokers(body)
         self.assertEqual((b["totalBuy"], b["totalSell"]), (3804, 13043))
 
     def test_empty_page(self):
-        self.assertIsNone(fs.parse_brokers("<html>無資料</html>"))
+        self.assertIsNone(pages.parse_brokers("<html>無資料</html>"))
 
 
 class TestTrackedPages(Base):
@@ -275,8 +278,8 @@ class TestTrackedPages(Base):
                 return self.page(days[-1], 1, 1)
             return None
 
-        with patch.object(fs, "fetch_page", side_effect=fake_fetch_page), \
-             patch.object(fs, "load_previous", return_value={}):
+        with patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
+             patch.object(files, "load_previous", return_value={}):
             s = fs.build_stock("2327", "國巨", days, market, tracked=True)
 
         self.assertEqual(sorted(seen), ["DJ_ZCO_2", "DJ_ZCO_4", "DJ_ZCO_DAY", "DJ_ZCO_DAY",
@@ -295,8 +298,8 @@ class TestTrackedPages(Base):
             calls.append((source, key, rebuild_only))
             return None
 
-        with patch.object(fs, "fetch_page", side_effect=fake_fetch_page), \
-             patch.object(fs, "load_previous", return_value={}):
+        with patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
+             patch.object(files, "load_previous", return_value={}):
             fs.build_stock("2327", "國巨", days, market, tracked=True, broker_from="2025-10-22")
         day_calls = {k: ro for src, k, ro in calls if src == "DJ_ZCO_DAY"}
         self.assertEqual(day_calls, {"2327_20251020": True, "2327_20261016": False})
@@ -309,7 +312,7 @@ class TestDjPacing(Base):
         import tempfile
         from unittest.mock import MagicMock
         ok = MagicMock(content=b"x")
-        replies = [OSError("timeout"), ok] + [ok] * fs.DJ_RECOVER
+        replies = [OSError("timeout"), ok] + [ok] * pages.DJ_RECOVER
 
         def fake_get(*_a, **_k):
             r = replies.pop(0)
@@ -321,13 +324,13 @@ class TestDjPacing(Base):
              patch.object(fetch_data.SESSION, "get", side_effect=fake_get), \
              patch.object(fetch_data, "_cache_path",
                           side_effect=lambda s, k: os.path.join(tmp, f"{s}_{k}.json")), \
-             patch.object(fs, "_dj", {"sleep": fs.DJ_SLEEP, "ok": 0}), \
-             patch.object(fs.time, "sleep"), patch("sys.stderr"):
-            fs.fetch_page("DJ_ZCO_DAY", "k0", "u", "big5")
-            self.assertEqual(fs._dj["sleep"], fs.DJ_SLEEP * 2)
-            for i in range(1, fs.DJ_RECOVER):
-                fs.fetch_page("DJ_ZCO_DAY", f"k{i}", "u", "big5")
-            self.assertEqual(fs._dj["sleep"], fs.DJ_SLEEP)
+             patch.object(pages, "_dj", {"sleep": pages.DJ_SLEEP, "ok": 0}), \
+             patch.object(pages.time, "sleep"), patch("sys.stderr"):
+            pages.fetch_page("DJ_ZCO_DAY", "k0", "u", "big5")
+            self.assertEqual(pages._dj["sleep"], pages.DJ_SLEEP * 2)
+            for i in range(1, pages.DJ_RECOVER):
+                pages.fetch_page("DJ_ZCO_DAY", f"k{i}", "u", "big5")
+            self.assertEqual(pages._dj["sleep"], pages.DJ_SLEEP)
 
 
 class TestTopList(Base):
@@ -339,7 +342,7 @@ class TestTopList(Base):
         top = fs.rank_top(market, days, {"2327": "國巨"}, n=2)
         self.assertEqual([c for c, _, _ in top], ["2327", "2330"])   # 0050 is a fund
         self.assertEqual(top[0][1], "國巨")
-        self.assertEqual(top[0][2], 500 * 300 * fs.LOTS)
+        self.assertEqual(top[0][2], 500 * 300 * tables.LOTS)
 
     def test_needs_half_the_sessions(self):
         days = ["2026-10-14", "2026-10-15", "2026-10-16"]
@@ -358,8 +361,8 @@ class TestMarginOnly(Base):
 
     def build(self, code, margin, exchange="TWSE"):
         market = {d: (self.QUOTES, {}, m) for d, m in zip(self.DAYS, margin)}
-        with patch.object(fs, "fetch_page", return_value=None), \
-             patch.object(fs, "load_previous", return_value={}):
+        with patch.object(pages, "fetch_page", return_value=None), \
+             patch.object(files, "load_previous", return_value={}):
             return fs.build_stock(code, code, self.DAYS, market, tracked=False,
                                   exchange=exchange)
 
@@ -378,14 +381,14 @@ class TestMarginOnly(Base):
         out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, out)
         partial = self.MARGIN[:2] + [{}]
-        with patch.object(fs, "OUT_DIR", out):
-            fs.write_stock(self.build("2327", partial))
-            fs.write_stock(self.build("6488", partial, exchange="TPEx"))
-            with patch.object(fs, "fetch_margin_all_day", return_value={"2327": [14, 12]}), \
-                 patch.object(fs, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+        with patch.object(files, "OUT_DIR", out):
+            files.write_stock(self.build("2327", partial))
+            files.write_stock(self.build("6488", partial, exchange="TPEx"))
+            with patch.object(tables, "fetch_margin_all_day", return_value={"2327": [14, 12]}), \
+                 patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
                  patch("sys.stdout"):
                 fs.margin_only()
-            twse, tpex = fs.load_previous("2327"), fs.load_previous("6488")
+            twse, tpex = files.load_previous("2327"), files.load_previous("6488")
         self.assertEqual(twse["daily"][-1]["marginBalance"], 12)
         self.assertIsNone(tpex["daily"][-1]["marginBalance"])
 
@@ -395,13 +398,13 @@ class TestMarginOnly(Base):
         out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, out)
         # 6488 still says TPEx (it once traded there) but now lists on TWSE
-        with patch.object(fs, "OUT_DIR", out):
-            fs.write_stock(self.build("6488", self.MARGIN[:2] + [{}], exchange="TPEx"))
-            with patch.object(fs, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
-                 patch.object(fs, "fetch_tpex_day", return_value=({}, {}, {}, {"5236": [1, 1]})), \
+        with patch.object(files, "OUT_DIR", out):
+            files.write_stock(self.build("6488", self.MARGIN[:2] + [{}], exchange="TPEx"))
+            with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
+                 patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {"5236": [1, 1]})), \
                  patch("sys.stdout"):
                 fs.margin_only()
-            s = fs.load_previous("6488")
+            s = files.load_previous("6488")
         self.assertEqual(s["daily"][-1]["marginBalance"], 5)
 
     def test_flag(self):
@@ -412,10 +415,10 @@ class TestMarginOnly(Base):
         import tempfile
         out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, out)
-        with patch.object(fs, "OUT_DIR", out):
-            fs.write_stock(self.build("2327", self.MARGIN[:2] + [{}]))
-            with patch.object(fs, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
-                 patch.object(fs, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+        with patch.object(files, "OUT_DIR", out):
+            files.write_stock(self.build("2327", self.MARGIN[:2] + [{}]))
+            with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
+                 patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
                  patch("sys.stdout"):
                 fs.margin_only()
         with open(self.mc_js, encoding="utf-8") as f:
@@ -426,7 +429,7 @@ class TestMarginCallTally(unittest.TestCase):
     """Counts, per session, the stocks with a ratio and those under the call line."""
 
     def test_counts_below_the_line_among_stocks_with_a_ratio(self):
-        t = fs.MarginCallTally()
+        t = files.MarginCallTally()
         t.add({"daily": [{"date": "2026-11-03", "marginRatio": 129.99},
                          {"date": "2026-11-04", "marginRatio": 130.0}]})
         t.add({"daily": [{"date": "2026-11-03", "marginRatio": None},
@@ -435,10 +438,70 @@ class TestMarginCallTally(unittest.TestCase):
         import tempfile
         with tempfile.NamedTemporaryFile("r", suffix=".js", encoding="utf-8") as f:
             out = t.write(f.name)
-            body = f.read()
+            # Written through a rename, so read the path, not the old handle
+            with open(f.name, encoding="utf-8") as g:
+                body = g.read()
         self.assertEqual(out["threshold"], 130)
         self.assertEqual(out["days"], [["2026-11-03", 1, 1], ["2026-11-04", 1, 2]])
         self.assertIn('"days":[["2026-11-03",1,1]', body)
+
+
+class TestOutputs(Base):
+    """write_stock splits the broker tables out; the index flags stopped series."""
+
+    def stock(self, code, end, **extra):
+        return {"code": code, "name": code, "tracked": True, "exchange": "TWSE",
+                "generatedAt": "2026-11-16T20:00:00", "start": "2026-01-02", "end": end,
+                "daily": [{"date": end, "close": 10.0}], "holders": [], "brokers": {}, **extra}
+
+    def test_broker_tables_go_to_their_own_file(self):
+        import tempfile
+        out = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, out)
+        day = {"2026-11-16": {"buy": [], "sell": [], "totalBuy": 1, "totalSell": 0}}
+        with patch.object(files, "OUT_DIR", out):
+            files.write_stock(self.stock("2330", "2026-11-16", brokerDaily=day))
+            s = files.load_previous("2330")
+            self.assertNotIn("brokerDaily", s)
+            self.assertTrue(s["hasBrokerDaily"])
+            with open(files.broker_path("2330"), encoding="utf-8") as f:
+                self.assertIn('["2330"]={"2026-11-16":', f.read())
+            # A rewrite of the loaded file (margin_only) keeps the tables
+            files.write_stock(s)
+            self.assertTrue(os.path.exists(files.broker_path("2330")))
+            self.assertTrue(files.load_previous("2330")["hasBrokerDaily"])
+            # A build that found none drops the stale file
+            files.write_stock(self.stock("2330", "2026-11-16", brokerDaily={}))
+            self.assertFalse(os.path.exists(files.broker_path("2330")))
+            self.assertFalse(files.load_previous("2330")["hasBrokerDaily"])
+            self.assertEqual(files.built_codes(), ["2330"])
+            self.assertEqual(files.stock_end("2330"), "2026-11-16")
+
+    def test_index_flags_a_series_that_stopped(self):
+        import tempfile
+        out = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, out)
+        with patch.object(files, "OUT_DIR", out):
+            files.write_stock(self.stock("2330", "2026-11-16"))
+            files.write_stock(self.stock("1111", "2026-11-13"))     # a short halt
+            files.write_stock(self.stock("9999", "2026-10-30"))     # gone
+            by = {e["code"]: e for e in files.write_index([])}
+        self.assertNotIn("delisted", by["2330"])
+        self.assertNotIn("delisted", by["1111"])
+        self.assertTrue(by["9999"]["delisted"])
+
+
+class TestCorruptCache(Base):
+    def test_a_truncated_page_cache_is_dropped_not_fatal(self):
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, tmp)
+        cp = os.path.join(tmp, "x.json")
+        with open(cp, "w", encoding="utf-8") as f:
+            f.write('{"_fetchedOn": "2026-11-1')
+        with patch.object(fetch_data, "_cache_path", return_value=cp):
+            self.assertIsNone(pages.fetch_page("TWSTHR", "x", "u", "utf-8", rebuild_only=True))
+        self.assertFalse(os.path.exists(cp))
 
 
 class TestWatchlist(Base):

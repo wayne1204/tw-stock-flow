@@ -1,7 +1,7 @@
 /**
  * Peak-to-trough correction detection for the TAIEX daily series.
  *
- * Shared by index.html (loaded via <script src>, so it works over file://) and
+ * Shared by drawdown.html (loaded via <script src>, so it works over file://) and
  * by verify.js under Node, so the browser and the verification run can never
  * drift apart.
  */

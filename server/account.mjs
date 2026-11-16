@@ -1,7 +1,7 @@
 /**
  * Accounts for stock.html: Google sign-in, cookie sessions, a per-user list
- * of favourite stocks. Shared by the Pages Functions under functions/api/ (.mjs so Node tests can import it),
- * which are thin wrappers around handle().
+ * of favourite stocks. Served by the one Pages Function functions/api/[route].js,
+ * a thin wrapper around handle() (.mjs so Node tests can import it).
  *
  * Runtime: Cloudflare Pages Functions (Workers). Needs, in the Pages project:
  *   DB                a D1 database binding (tables are created on first use)
@@ -177,8 +177,12 @@ function sameSite(request) {
  * route: "config" | "login" | "logout" | "me" | "favourites"
  * opts.getKeys: test hook for the Google key set.
  */
+const ROUTES = ["config", "login", "logout", "me", "favourites"];
+
 export async function handle(route, { request, env }, opts = {}) {
   const method = request.method;
+  // functions/api/[route].js passes any /api/<name> here
+  if (!ROUTES.includes(route)) return fail(404, "not found");
 
   if (route === "config" && method === "GET") {
     // The client ID is public (it is in every sign-in button); serving it lets

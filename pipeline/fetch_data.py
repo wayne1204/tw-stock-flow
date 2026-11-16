@@ -133,6 +133,41 @@ def _cache_path(endpoint, key):
     return os.path.join(d, f"{key}.json")
 
 
+def write_atomic(path, text):
+    """
+    Write `text` to `path` through a temp file and a rename, so a run killed
+    mid-write (a shutdown, a cron overlap) leaves the previous file intact
+    rather than a truncated one.
+    """
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def read_cache(path):
+    """
+    A cache entry as a dict, or None when it is absent. An unreadable entry
+    (truncated by an interrupted run from before writes were atomic, or hand
+    edited) is removed, so the caller refetches it instead of failing on it
+    every night.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError):
+        payload = None
+    if not isinstance(payload, dict):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+    return payload
+
+
 def is_stale(key, payload):
     """
     A cache entry is final only once the period it covers is closed. Two cases
@@ -184,20 +219,14 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
     """
     cp = _cache_path(endpoint, key)
     today = date.today()
-    cached = None
-    if os.path.exists(cp):
-        try:
-            with open(cp, "r", encoding="utf-8") as f:
-                cached = json.load(f)
-        except json.JSONDecodeError:
-            os.remove(cp)  # corrupt cache entry - refetch it
-        else:
-            # In rebuild mode there are no requests to fall back on, so a stale
-            # entry is still the best available answer.
-            if rebuild_only or not is_stale(key, cached):
-                _stats["cache_hits"] += 1
-                return cached
-            _stats["refreshed"] += 1
+    cached = read_cache(cp)
+    if cached is not None:
+        # In rebuild mode there are no requests to fall back on, so a stale
+        # entry is still the best available answer.
+        if rebuild_only or not is_stale(key, cached):
+            _stats["cache_hits"] += 1
+            return cached
+        _stats["refreshed"] += 1
 
     if rebuild_only:
         return None
@@ -229,8 +258,7 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
                 payload = slim(payload)
             if re.fullmatch(r"\d{6}", key):
                 payload["_fetchedOn"] = today.isoformat()
-            with open(cp, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False)
+            write_atomic(cp, json.dumps(payload, ensure_ascii=False))
             time.sleep(SLEEP_BASE + random.uniform(0, SLEEP_JITTER))
             return payload
 
@@ -273,7 +301,8 @@ def merge_with_existing(path, fetched):
 
     by_date = {r["date"]: r for r in prior
                if isinstance(r, dict) and isinstance(r.get("date"), str)}
-    carried = sum(1 for d in by_date if d not in {r["date"] for r in fetched})
+    fetched_dates = {r["date"] for r in fetched}
+    carried = sum(1 for d in by_date if d not in fetched_dates)
     by_date.update({r["date"]: r for r in fetched})
     return [by_date[d] for d in sorted(by_date)], carried
 
@@ -522,18 +551,12 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
     """
     today = today or date.today()
     cp = _cache_path(TAIFEX_ENDPOINT, ym)
-    cached = None
-    if os.path.exists(cp):
-        try:
-            with open(cp, "r", encoding="utf-8") as f:
-                cached = json.load(f)
-        except json.JSONDecodeError:
-            os.remove(cp)
-        else:
-            if rebuild_only or not is_stale(ym, cached):
-                _stats["cache_hits"] += 1
-                return cached.get("rows", {})
-            _stats["refreshed"] += 1
+    cached = read_cache(cp)
+    if cached is not None:
+        if rebuild_only or not is_stale(ym, cached):
+            _stats["cache_hits"] += 1
+            return cached.get("rows", {})
+        _stats["refreshed"] += 1
     if rebuild_only:
         return {}
 
@@ -559,8 +582,7 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
             payload = ({"stat": "OK", "rows": parse_fut_csv(text)} if status == "ok"
                        else {"stat": "查無資料", "_empty": True, "rows": {}})
             payload["_fetchedOn"] = today.isoformat()
-            with open(cp, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False)
+            write_atomic(cp, json.dumps(payload, ensure_ascii=False))
             return payload["rows"]
         except Exception as err:  # noqa: BLE001 - same retry policy as fetch()
             last_err = err
@@ -666,20 +688,20 @@ def margin_market_by_day(trading_days, balances, rebuild_only=False):
     is valued at its last close. Days before MARGIN_RATIO_START, or whose
     whole-market tables are missing, are absent.
     """
-    # fetch_stocks imports this module as `fetch_data`. Run as a script we are
-    # `__main__`, so register under that name too, or the import would build a
-    # second copy with its own session and counters.
+    # exchange_tables imports this module as `fetch_data`. Run as a script we
+    # are `__main__`, so register under that name too, or the import would
+    # build a second copy with its own session and counters.
     if __name__ in sys.modules:
         sys.modules.setdefault("fetch_data", sys.modules[__name__])
-    import fetch_stocks as fs
+    import exchange_tables as tables
 
     out, book = {}, None
     for d in trading_days:
         if d < MARGIN_RATIO_START:
             continue
         ymd = d.replace("-", "")
-        quotes, _ = fs.fetch_quotes_day(ymd, rebuild_only)
-        lots = fs.fetch_margin_all_day(ymd, rebuild_only)
+        quotes, _ = tables.fetch_quotes_day(ymd, rebuild_only)
+        lots = tables.fetch_margin_all_day(ymd, rebuild_only)
         if book is None:
             book = MarginBook(FINANCING_RATE["TWSE"], warmup=0)
         for code, q in quotes.items():
@@ -854,8 +876,7 @@ def main():
         print(f"  carried over {carried} day(s) from the existing output "
               f"outside {args.start} -> {end_ym}")
 
-    with open(out_json, "w", encoding="utf-8") as f:
-        json.dump(merged, f, ensure_ascii=False, separators=(",", ":"))
+    write_atomic(out_json, json.dumps(merged, ensure_ascii=False, separators=(",", ":")))
 
     # Emit the same payload as a JS file so index.html works over file:// -
     # fetch() is blocked by CORS there, but a <script src> is not.
@@ -875,10 +896,10 @@ def main():
         },
     }
     out_js = os.path.join(DATA_DIR, "taiex-daily.js")
-    with open(out_js, "w", encoding="utf-8") as f:
-        f.write("window.TAIEX_META=" + json.dumps(meta, ensure_ascii=False) + ";\n")
-        f.write("window.TAIEX_DATA=" + json.dumps(merged, ensure_ascii=False,
-                                                  separators=(",", ":")) + ";\n")
+    write_atomic(out_js,
+                 "window.TAIEX_META=" + json.dumps(meta, ensure_ascii=False) + ";\n"
+                 + "window.TAIEX_DATA=" + json.dumps(merged, ensure_ascii=False,
+                                                     separators=(",", ":")) + ";\n")
 
     el = time.time() - t0
     c = meta["coverage"]

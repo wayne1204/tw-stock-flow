@@ -8,8 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const { aggregate } = require("../../pipeline/build_market_backtest.js");
 
-const WEB = path.join(__dirname, "..", "..", "web");
-const read = p => fs.readFileSync(path.join(WEB, p), "utf8");
+const { read, inlinePage } = require("./page.js");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Weekday dates from 2024-01-01
@@ -47,11 +46,8 @@ function buildHtml(data) {
     ['clientHeight','offsetHeight'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return 400;}}));
   </script>`;
   html = html.replace("<title>", STUB + "<title>");
-  html = html.replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,
-    `<script>${fs.readFileSync(require.resolve("echarts/dist/echarts.min.js"), "utf8")}</script>`);
-  html = html.replace('<script src="data/market-backtest.js"></script>',
-    data ? `<script>window.MARKET_BACKTEST=${JSON.stringify(data)};</script>` : "");
-  return html.replace("renderer:'canvas'", "renderer:'svg'");
+  return inlinePage(html, { "data/market-backtest.js":
+    data ? `window.MARKET_BACKTEST=${JSON.stringify(data)};` : "" });
 }
 
 module.exports = {

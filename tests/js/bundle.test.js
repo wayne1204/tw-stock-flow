@@ -20,8 +20,11 @@ const DIST = path.join(ROOT, "dist");
 // local <script src> it loads, so a change to any of them invalidates the build.
 const BUNDLES = [["taiex-today-standalone.html", "index.html"],
                  ["taiex-atlas-standalone.html", "drawdown.html"]];
-const sourcesOf = page => [page, ...[...fs.readFileSync(path.join(WEB, page), "utf8")
-  .matchAll(/<script src="((?!https?:)[^"]+)"/g)].map(m => m[1])];
+const sourcesOf = page => {
+  const html = fs.readFileSync(path.join(WEB, page), "utf8");
+  return [page, ...[...html.matchAll(/<script src="((?!https?:)[^"]+)"/g),
+                    ...html.matchAll(/<link rel="stylesheet" href="((?!https?:)[^"]+)"/g)].map(m => m[1])];
+};
 
 const mtime = p => fs.statSync(p).mtimeMs;
 
@@ -55,8 +58,8 @@ module.exports = {
       // A bundle that failed to inline something is worse than a stale one: it
       // would try to reach the network from a file:// page and render nothing.
       const html = fs.readFileSync(bundle, "utf8");
-      const external = html.match(/<script src="[^"]+"/g) || [];
-      t.ok(`${out} has no external <script src>`, external.length === 0,
+      const external = html.match(/<script src="[^"]+"|<link rel="stylesheet"[^>]*>/g) || [];
+      t.ok(`${out} has no external <script src> or stylesheet`, external.length === 0,
         external.join(", ") || "fully self-contained");
     }
   }

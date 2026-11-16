@@ -18,8 +18,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const WEB = path.join(__dirname, "..", "..", "web");
-const read = p => fs.readFileSync(path.join(WEB, p), "utf8");
+const { read, inlinePage } = require("./page.js");
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -84,23 +83,8 @@ function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html",
   </script>`;
   html = html.replace("<title>", CANVAS_STUB + "<title>");
 
-  const echartsSrc = fs.readFileSync(
-    require.resolve("echarts/dist/echarts.min.js"), "utf8");
-  html = html.replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,
-    `<script>${echartsSrc}</script>`);
-  html = html.replace('<script src="data/taiex-daily.js"></script>',
-    `<script>${dataJs}</script>`);
   // index.html's optional per-stock tally: the caller's copy, else none.
-  html = html.replace('<script src="data/margin-call.js"></script>',
-    `<script>${marginCallJs}</script>`);
-  // Every other local script (detect.js, common.js, market-chart.js).
-  html = html.replace(/<script src="((?!https?:)[^"]+)"><\/script>/g,
-    (_, src) => `<script>${read(src)}</script>`);
-
-  // jsdom has no canvas; ECharts' SVG renderer needs none.
-  html = html.replace("renderer:'canvas'", "renderer:'svg'");
-
-  return html;
+  return inlinePage(html, { "data/taiex-daily.js": dataJs, "data/margin-call.js": marginCallJs });
 }
 
 /** Read echarts' dataZoom range in whichever shape it happens to report. */

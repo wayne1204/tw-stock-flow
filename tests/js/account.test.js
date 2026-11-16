@@ -1,5 +1,5 @@
 /**
- * Accounts backend (lib/account.mjs, served by functions/api/*).
+ * Accounts backend (server/account.mjs, served by functions/api/[route].js).
  *
  * Runs the real handlers against:
  *   - a D1 stand-in over node:sqlite, so every SQL statement actually executes;
@@ -160,6 +160,7 @@ module.exports = {
     await env.DB.prepare("UPDATE sessions SET expires_at = 0").run();
     t.eq("an expired session is refused", (await call("me", req("GET", "me", { cookie: c3 }))).status, 401);
 
+    t.eq("unknown route is 404", (await call("nope", req("GET", "nope"))).status, 404);
     t.eq("unknown method is 405", (await call("me", req("DELETE", "me", { cookie: c2 }))).status, 405);
   }
 };

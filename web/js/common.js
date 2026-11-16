@@ -1,6 +1,6 @@
 /**
- * Shared by the market pages (index.html, drawdown.html): palette, number and
- * date formatting, the theme toggle and the segmented-control wiring.
+ * Shared by every page: palette, number and date formatting, HTML escaping,
+ * the theme toggle, the segmented-control wiring and the stale-data note.
  *
  * Plain script, no module system: the pages open straight from file:// and
  * from the single-file bundle, so everything hangs off window.TWF.
@@ -24,14 +24,20 @@
   // reads COLORS at draw time, so a redraw picks up the new palette.
   const COLORS = {}, BAND = {};
   function readColors(){
+    // The union of what the pages draw with; a variable a page does not
+    // define reads as '' and is simply never used there.
     Object.assign(COLORS, {
       index:C('--c-index'), turnover:C('--c-turnover'), cum:C('--c-cum'),
-      margin:C('--c-margin'), up:C('--c-up'), down:C('--c-down'),
+      margin:C('--c-margin'), up:C('--c-up'), down:C('--c-down'), mid:C('--c-mid'),
       ink:C('--ink'), ink2:C('--ink-2'), ink3:C('--ink-3'),
-      line:C('--line'), line2:C('--line-2'), surface:C('--surface'),
+      line:C('--line'), line2:C('--line-2'), surface:C('--surface'), surface2:C('--surface-2'),
       ink4:C('--ink-4'), pointer:C('--axis-pointer'), bandOn:C('--c-band-on'),
       bandLabel:C('--band-label'), bandLabelOff:C('--band-label-off'),
-      zoomTrack:C('--zoom-track'), zoomTrackOn:C('--zoom-track-on'), zoomFill:C('--zoom-fill')
+      zoomTrack:C('--zoom-track'), zoomTrackOn:C('--zoom-track-on'), zoomFill:C('--zoom-fill'),
+      // stock.html
+      foreign:C('--c-foreign'), trust:C('--c-trust'), dealer:C('--c-dealer'),
+      holders:C('--c-holders'), big:C('--c-big'),
+      ma5:C('--c-ma5'), ma20:C('--c-ma20'), ma60:C('--c-ma60'), ma240:C('--c-ma240')
     });
     // The correction mask, at its three weights.
     Object.assign(BAND, {main:alpha(COLORS.up,.13), sub:alpha(COLORS.up,.09), on:COLORS.bandOn});
@@ -47,6 +53,14 @@
   const yi  = (v,d=0)=> !has(v) ? '—' : nf(v,d)+' 億';
   const sgnYi = (v,d=0)=> !has(v) ? '—' : sgn(v,d)+' 億';
   const fd  = d => d ? d.slice(0,4)+'/'+d.slice(5,7)+'/'+d.slice(8,10) : '—';
+  // A fraction as a signed percentage
+  const pct = (v,d=2) => has(v) ? sgn(v*100,d) + '%' : '—';
+  // Sign class: red up, green down, nothing for zero or a gap
+  const cls = v => !has(v) || v===0 ? '' : v>0 ? 'pos' : 'neg';
+  // Text from a data file into markup. Names in the data come from the
+  // exchanges and from scraped third-party pages; none of it is trusted HTML.
+  const ESC = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
+  const esc = v => !has(v) ? '' : String(v).replace(/[&<>"']/g, c => ESC[c]);
   const isNarrow = () => window.innerWidth <= 720;
 
   // One handler per segmented control: press the clicked button, then apply.
@@ -87,6 +101,25 @@
       '再重新整理本頁。<br>本頁不使用任何模擬資料。';
   }
 
-  window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd,
-                 isNarrow, segHandler, initTheme, showNoData };
+  // The nightly fetch runs on one machine; when it has not run, nothing else
+  // says so. A line under the header names how old the newest session is once
+  // it is more than a long weekend behind. `id` keeps it to one note per page.
+  const STALE_AFTER_DAYS = 4;
+  function staleNote(lastDate, text){
+    const meta = document.getElementById('meta');
+    let el = document.getElementById('stale');
+    const t = lastDate ? Date.parse(lastDate + 'T00:00:00') : NaN;
+    const days = Math.floor((Date.now() - t) / 864e5);
+    const msg = text || (days > STALE_AFTER_DAYS ? `最新資料為 ${days} 天前（${fd(lastDate)}），每日更新可能尚未執行。` : '');
+    if(!msg){ if(el) el.remove(); return; }
+    if(!el && meta){
+      el = document.createElement('div');
+      el.id = 'stale'; el.className = 'stale'; el.setAttribute('role', 'status');
+      meta.insertAdjacentElement('afterend', el);
+    }
+    if(el) el.textContent = msg;
+  }
+
+  window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, pct, cls, esc,
+                 isNarrow, segHandler, initTheme, showNoData, staleNote };
 })();

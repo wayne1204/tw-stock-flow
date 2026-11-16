@@ -24,23 +24,35 @@ module.exports = {
       t.eq(`${page} has one <!--DEPLOYED--> marker`, count(html, "<!--DEPLOYED-->"), 1);
       t.ok(`${page} marker sits in the footer`,
         /<footer>[\s\S]*<!--DEPLOYED-->[\s\S]*<\/footer>/.test(html));
-      t.ok(`${page} hides the empty stamp`, html.includes(".deployed:empty{display:none}"));
+      t.ok(`${page} loads the shared stylesheet`, html.includes('<link rel="stylesheet" href="css/common.css">'));
     }
+    t.ok("the shared stylesheet hides the empty stamp",
+      read("web/css/common.css").includes(".deployed:empty{display:none}"));
     const run = read("run.sh");
     // Every local script a page loads must ship, or the deployed page breaks
     // while file:// and ./run.sh keep working. data/stocks/ is added by glob.
     const listed = (run.match(/local files=\(([^)]*)\)/) || [, ""])[1].split(/\s+/);
     for (const page of PAGES) {
-      const srcs = [...read(path.join("web", page)).matchAll(/<script src="([^"]+)"/g)].map(m => m[1])
+      const html = read(path.join("web", page));
+      const srcs = [...html.matchAll(/<script src="([^"]+)"/g),
+                    ...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m => m[1])
         .filter(src => !/^https?:/.test(src) && !src.startsWith("data/stocks/") && src !== "data/market-backtest.js"
           && src !== "data/margin-call.js");
       const missing = srcs.filter(src => !listed.includes(src));
-      t.ok(`run.sh deploys every local script ${page} loads`, missing.length === 0,
+      t.ok(`run.sh deploys every local script and stylesheet ${page} loads`, missing.length === 0,
         missing.length ? `missing: ${missing.join(", ")}` : srcs.join(", "));
     }
     t.ok("run.sh deploys the TAIEX data stock.html loads lazily", listed.includes("data/taiex-daily.js"));
     t.ok("run.sh deploys the market summary once it is built",
       run.includes("files+=(data/market-backtest.js)"));
+    t.ok("run.sh deploys the per-day broker tables stock.js loads lazily",
+      run.includes("files+=($(cd web && echo data/stocks/brokers/*.js))"));
+    // Injected at runtime rather than by a <script src> tag, so checked by name.
+    for (const [page, script] of [["stock.html", "js/stock.js"]]) {
+      const lazy = [...read(path.join("web", script)).matchAll(/s\.src = [`'](data\/[^`'$]+)/g)].map(m => m[1]);
+      t.ok(`${page} lazy data paths are known to the deploy`,
+        lazy.every(p => p.startsWith("data/stocks/") || listed.includes(p)), lazy.join(", "));
+    }
     t.ok("run.sh deploys the margin-call tally once it is built",
       run.includes("files+=(data/margin-call.js)"));
     t.ok("run.sh stamps every staged page",

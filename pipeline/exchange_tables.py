@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""
+Whole-market daily tables from the two exchanges, for fetch_stocks.py (and the
+market maintenance ratio in fetch_data.py).
+
+                               TWSE (上市)          TPEx (上櫃)
+  Daily OHLC + volume          MI_INDEX             afterTrading/otc
+  Institutional net            T86                  insti/dailyTrade
+  Margin balance               MI_MARGN ALL         margin/balance
+  Splits / capital reductions  TWTB8U, TWTAUU       (inferred from the price gap)
+
+Each is one request per day for the whole market, cached slimmed down to the
+columns read back (fetch_data.fetch), and shaped the same for both exchanges.
+
+Note: Chinese string literals below are matched against response payloads
+(column headers). They are data and must not be translated.
+"""
+
+import calendar as calendar_mod
+import sys
+
+import fetch_data as fd
+
+LOTS = 1000  # shares per lot (張)
+
+TPEX_BASE = "https://www.tpex.org.tw/www/zh-tw"
+
+
+# --------------------------------------------------------------------------
+# TWSE: whole-market daily tables, slimmed before caching
+# --------------------------------------------------------------------------
+
+def _slim_result(rows, **extra):
+    """
+    A whole-market table with no rows is "no data", not a final answer: TPEx
+    replies stat "ok" with an empty table for a day it has not published yet.
+    Marking it _empty lets fetch() cache it as such and ask again (is_stale).
+    """
+    if not rows:
+        return {"stat": "OK", "_empty": True}
+    return {"stat": "OK", "rows": rows, **extra}
+
+
+def _col(fields, test):
+    for i, name in enumerate(fields):
+        if test(str(name)):
+            return i
+    return None
+
+
+def slim_t86(payload):
+    """
+    T86 -> {"rows": {code: [foreign, trust, dealer]}} in shares.
+
+    Columns are located by header name, not position: TWSE inserted the
+    外資自營商 columns in late 2017, shifting everything after them. Foreign
+    is 外陸資 + 外資自營商, matching the market-level series in fetch_data.py.
+    """
+    fields = payload.get("fields") or []
+    fgn = _col(fields, lambda f: f.startswith("外陸資買賣超") or f.startswith("外資買賣超"))
+    fgn_dealer = _col(fields, lambda f: f.startswith("外資自營商買賣超"))
+    trust = _col(fields, lambda f: f.startswith("投信買賣超"))
+    dealer = _col(fields, lambda f: f.startswith("自營商買賣超") and "(" not in f)
+    rows = {}
+    for r in payload.get("data") or []:
+        code = str(r[0]).strip()
+
+        def num(i):
+            return fd.parse_num(r[i]) if i is not None and i < len(r) else None
+
+        f = num(fgn)
+        fdlr = num(fgn_dealer)
+        if f is not None and fdlr is not None:
+            f += fdlr
+        rows[code] = [f, num(trust), num(dealer)]
+    return _slim_result(rows)
+
+
+def slim_margin(payload):
+    """MI_MARGN (selectType=ALL) -> {"rows": {code: [prev_balance, balance]}} in lots."""
+    rows = {}
+    for t in payload.get("tables") or []:
+        fields = t.get("fields") or []
+        if not fields or str(fields[0]).strip() != "代號":
+            continue
+        # 融資 comes first: 買進 賣出 現金償還 前日餘額 今日餘額 ...
+        prev_i = _col(fields, lambda f: f == "前日餘額")
+        bal_i = _col(fields, lambda f: f == "今日餘額")
+        for r in t.get("data") or []:
+            if prev_i is None or bal_i is None or len(r) <= bal_i:
+                continue
+            rows[str(r[0]).strip()] = [fd.parse_num(r[prev_i]), fd.parse_num(r[bal_i])]
+    return _slim_result(rows)
+
+
+def fetch_t86_day(ymd, rebuild_only=False):
+    p = fd.fetch("T86", "fund/T86",
+                 {"date": ymd, "selectType": "ALLBUT0999", "response": "json"},
+                 ymd, rebuild_only, slim=slim_t86)
+    return (p or {}).get("rows") or {}
+
+
+def fetch_margin_all_day(ymd, rebuild_only=False):
+    p = fd.fetch("MI_MARGN_ALL", "marginTrading/MI_MARGN",
+                 {"date": ymd, "selectType": "ALL", "response": "json"},
+                 ymd, rebuild_only, slim=slim_margin)
+    return (p or {}).get("rows") or {}
+
+
+def slim_quotes(payload):
+    """
+    MI_INDEX (type=ALLBUT0999) -> {"rows": {code: [open, high, low, close, lots]},
+    "names": {code: name}}. The quote table is found by its header, among the
+    index and statistics tables that share the payload.
+    """
+    rows, names = {}, {}
+    for t in payload.get("tables") or []:
+        fields = [str(f) for f in t.get("fields") or []]
+        if "證券代號" not in fields or "收盤價" not in fields:
+            continue
+        ix = {k: fields.index(k) for k in ("證券代號", "證券名稱", "成交股數",
+                                            "開盤價", "最高價", "最低價", "收盤價")
+              if k in fields}
+        for r in t.get("data") or []:
+            code = str(r[ix["證券代號"]]).strip()
+            num = lambda k: fd.parse_num(r[ix[k]]) if k in ix else None  # noqa: E731
+            shares = num("成交股數")
+            rows[code] = [num("開盤價"), num("最高價"), num("最低價"), num("收盤價"),
+                          round(shares / LOTS) if shares is not None else None]
+            if "證券名稱" in ix:
+                names[code] = str(r[ix["證券名稱"]]).strip()
+    return _slim_result(rows, names=names)
+
+
+def fetch_quotes_day(ymd, rebuild_only=False):
+    p = fd.fetch("MI_INDEX", "afterTrading/MI_INDEX",
+                 {"date": ymd, "type": "ALLBUT0999", "response": "json"},
+                 ymd, rebuild_only, slim=slim_quotes)
+    return (p or {}).get("rows") or {}, (p or {}).get("names") or {}
+
+
+# --------------------------------------------------------------------------
+# Price-scale events: a par-value change (split) or capital reduction halts a
+# stock and resumes it at a reference price that is not the last close. The
+# page rescales the sessions before each one by close / reference, so the K
+# chart has no cliff. TWSE lists both by resumption date; a month per request.
+# --------------------------------------------------------------------------
+
+ADJUST_SOURCES = {"TWTB8U": ("change/TWTB8U", "面額變更"),
+                  "TWTAUU": ("reducation/TWTAUU", "減資")}
+
+
+def slim_adjust(payload):
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    ix = {k: _col(fields, lambda f, k=k: f.startswith(k))
+          for k in ("恢復買賣日期", "股票代號", "停止買賣前收盤價格", "恢復買賣參考價")}
+    events = []
+    if None in ix.values():
+        return _slim_result(events)
+    for r in payload.get("data") or []:
+        y, m, d = str(r[ix["恢復買賣日期"]]).strip().split("/")
+        before, ref = fd.parse_num(r[ix["停止買賣前收盤價格"]]), fd.parse_num(r[ix["恢復買賣參考價"]])
+        if before and ref:
+            events.append([str(r[ix["股票代號"]]).strip(), f"{int(y) + 1911:04d}-{m}-{d}",
+                           before, ref])
+    return _slim_result(events)
+
+
+def fetch_adjustments(months, rebuild_only=False):
+    """{code: [{date, kind, before, ref, ratio}]} over `months` (YYYYMM)."""
+    out = {}
+    for src, (path, kind) in ADJUST_SOURCES.items():
+        for ym in months:
+            y, m = int(ym[:4]), int(ym[4:])
+            last = calendar_mod.monthrange(y, m)[1]
+            p = fd.fetch(src, path, {"startDate": f"{y:04d}{m:02d}01",
+                                     "endDate": f"{y:04d}{m:02d}{last:02d}", "response": "json"},
+                         f"{y:04d}{m:02d}", rebuild_only, slim=slim_adjust)
+            for code, d, before, ref in (p or {}).get("rows") or []:
+                out.setdefault(code, []).append({"date": d, "kind": kind, "before": before,
+                                                 "ref": ref, "ratio": round(before / ref, 6)})
+    for ev in out.values():
+        ev.sort(key=lambda e: e["date"])
+    return out
+
+
+def slim_reference(payload):
+    """MI_INDEX -> {"rows": {code: reference price}}: close minus the signed 漲跌價差."""
+    refs = {}
+    for t in payload.get("tables") or []:
+        fields = [str(f) for f in t.get("fields") or []]
+        if not {"證券代號", "收盤價", "漲跌(+/-)", "漲跌價差"} <= set(fields):
+            continue
+        ix = {k: fields.index(k) for k in ("證券代號", "收盤價", "漲跌(+/-)", "漲跌價差")}
+        for r in t.get("data") or []:
+            close, diff = fd.parse_num(r[ix["收盤價"]]), fd.parse_num(r[ix["漲跌價差"]])
+            sign = str(r[ix["漲跌(+/-)"]])
+            sign = -1 if "-" in sign else 1 if "+" in sign else 0 if diff == 0 else None
+            if close is not None and diff is not None and sign is not None:
+                refs[str(r[ix["證券代號"]]).strip()] = round(close - sign * diff, 4)
+    return _slim_result(refs)
+
+
+def fetch_reference_day(ymd, rebuild_only=False):
+    """Each TWSE code's reference price that day: asked only on suspected split days."""
+    p = fd.fetch("MI_INDEX_REF", "afterTrading/MI_INDEX",
+                 {"date": ymd, "type": "ALLBUT0999", "response": "json"},
+                 ymd, rebuild_only, slim=slim_reference)
+    return (p or {}).get("rows") or {}
+
+
+def infer_splits(daily, calendar, known=(), reference=None):
+    """
+    Splits the tables above miss (ETFs; anything on TPEx): trading halts for
+    two or more sessions and resumes near 1/N of the last close (N:1 for a
+    reverse split), well beyond the ±10% a session can move. `reference(date)`
+    gives that day's reference price where the exchange publishes it, and the
+    ratio is exact; otherwise N is the whole number the gap rounds to (the
+    opening auction is within the limit of the reference, so off by one at
+    worst). Events already in `known` (dates) are left alone.
+    """
+    pos = {d: i for i, d in enumerate(calendar)}
+    out = []
+    for a, b in zip(daily, daily[1:]):
+        if b["date"] in known or pos[b["date"]] - pos[a["date"]] < 3:
+            continue
+        if not a["close"] or not b["open"]:
+            continue
+        r = a["close"] / b["open"]
+        ratio = round(r) if r >= 1.5 else 1 / round(1 / r) if r <= 1 / 1.5 else None
+        if not ratio or abs(r / ratio - 1) >= 0.1:
+            continue
+        ref = reference(b["date"]) if reference else None
+        exact = bool(ref)
+        ref = ref or round(a["close"] / ratio, 2)
+        out.append({"date": b["date"], "kind": "分割" if ratio > 1 else "反分割",
+                    "before": a["close"], "ref": ref, "ratio": round(a["close"] / ref, 6),
+                    "inferred": True, **({} if exact else {"estimated": True})})
+    return out
+
+
+# --------------------------------------------------------------------------
+# TPEx (上櫃): the same three whole-market tables, slimmed to the same shapes
+# --------------------------------------------------------------------------
+
+def _tpex_date(ymd):
+    return f"{ymd[:4]}/{ymd[4:6]}/{ymd[6:]}"
+
+
+def _tpex_table(payload):
+    for t in payload.get("tables") or []:
+        if t.get("data"):
+            return [str(f).strip() for f in t.get("fields") or []], t["data"]
+    return [], []
+
+
+def slim_tpex_quotes(payload):
+    """afterTrading/otc (regular session, fixed-price trades excluded, like MI_INDEX)."""
+    fields, data = _tpex_table(payload)
+    ix = {k: _col(fields, lambda f, k=k: f.startswith(k))
+          for k in ("代號", "名稱", "開盤", "最高", "最低", "收盤", "成交股數")}
+    rows, names = {}, {}
+    if None in ix.values():
+        return _slim_result(rows)
+    for r in data:
+        code = str(r[ix["代號"]]).strip()
+        shares = fd.parse_num(r[ix["成交股數"]])
+        rows[code] = [fd.parse_num(r[ix[k]]) for k in ("開盤", "最高", "最低", "收盤")] + [
+            round(shares / LOTS) if shares is not None else None]
+        names[code] = str(r[ix["名稱"]]).strip()
+    return _slim_result(rows, names=names)
+
+
+# insti/dailyTrade repeats 買進/賣出/買賣超股數 under group headers the JSON
+# does not carry, so its net columns are taken by position. The layout:
+#   2-4 外資及陸資(不含外資自營商)  5-7 外資自營商  8-10 外資及陸資合計
+#   11-13 投信  14-16 自營商(自行買賣)  17-19 自營商(避險)  20-22 自營商合計
+#   23 三大法人買賣超股數合計
+# and is checked by arithmetic on every row: the three nets must add up to
+# column 23, or the row is skipped.
+TPEX_INST_COLS = {"foreign": 10, "trust": 13, "dealer": 22, "total": 23}
+
+
+def slim_tpex_inst(payload):
+    fields, data = _tpex_table(payload)
+    rows = {}
+    if len(fields) != 24 or not fields[23].startswith("三大法人"):
+        return _slim_result(rows)
+    for r in data:
+        v = {k: fd.parse_num(r[i]) for k, i in TPEX_INST_COLS.items()}
+        parts = [v["foreign"], v["trust"], v["dealer"]]
+        if None not in parts and v["total"] is not None and abs(sum(parts) - v["total"]) > 1:
+            continue
+        rows[str(r[0]).strip()] = parts
+    return _slim_result(rows)
+
+
+def slim_tpex_margin(payload):
+    """margin/balance -> {code: [prev_balance, balance]} in lots, like slim_margin."""
+    fields, data = _tpex_table(payload)
+    prev_i = _col(fields, lambda f: f.startswith("前資餘額"))
+    bal_i = _col(fields, lambda f: f == "資餘額")
+    rows = {}
+    if prev_i is not None and bal_i is not None:
+        for r in data:
+            rows[str(r[0]).strip()] = [fd.parse_num(r[prev_i]), fd.parse_num(r[bal_i])]
+    return _slim_result(rows)
+
+
+# TPEx drops connections from some networks outright. Once this many days in
+# a row fail, stop asking for the rest of the run instead of retrying every day.
+TPEX_GIVE_UP_DAYS = 3
+TPEX_HEADERS = {"Referer": "https://www.tpex.org.tw/zh-tw/index.html"}
+_tpex = {"failed_days": 0, "offline": False}
+
+
+def fetch_tpex_day(ymd, rebuild_only=False):
+    """-> (quotes, names, inst, margin) for one session, shaped like the TWSE ones."""
+    d = _tpex_date(ymd)
+    cache_only = rebuild_only or _tpex["offline"]
+    get = lambda name, path, params, slim: fd.fetch(  # noqa: E731
+        name, path, {**params, "date": d, "response": "json"}, ymd, cache_only,
+        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS)
+    q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes)
+    i = get("TPEX_INST", "insti/dailyTrade", {"type": "Daily", "sect": "AL"}, slim_tpex_inst)
+    m = get("TPEX_MARGIN", "margin/balance", {}, slim_tpex_margin)
+    if not cache_only:
+        # fd.fetch answers None only when every attempt failed and nothing is cached
+        _tpex["failed_days"] = _tpex["failed_days"] + 1 if q is i is m is None else 0
+        if _tpex["failed_days"] >= TPEX_GIVE_UP_DAYS:
+            _tpex["offline"] = True
+            print(f"  !! TPEx unreachable for {TPEX_GIVE_UP_DAYS} days in a row; using "
+                  "cached TPEx data only for the rest of this run", file=sys.stderr)
+    q, i, m = q or {}, i or {}, m or {}
+    return q.get("rows") or {}, q.get("names") or {}, i.get("rows") or {}, m.get("rows") or {}

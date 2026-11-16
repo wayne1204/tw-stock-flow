@@ -5,7 +5,7 @@ Build a single self-contained HTML file.
     python3 pipeline/bundle.py   ->  dist/taiex-today-standalone.html  (index.html)
                                      dist/taiex-atlas-standalone.html  (drawdown.html)
 
-Inlines ECharts, the merged dataset and the page's local scripts into one file
+Inlines ECharts, the merged dataset and the page's local scripts and stylesheet into one file
 per page, with no external requests at all. That file opens straight from a phone's filesystem, works fully
 offline, and can be moved around by Drive / email / USB without carrying a
 directory structure or needing a web server.
@@ -22,7 +22,9 @@ WEB = os.path.join(ROOT, "web")
 DIST = os.path.join(ROOT, "dist")
 VENDOR = os.path.join(ROOT, "vendor")
 
-CDN_RE = re.compile(r'<script src="(https://cdn\.jsdelivr\.net/[^"]+)"></script>')
+# The CDN tag carries integrity / crossorigin attributes; the inlined copy needs neither.
+CDN_RE = re.compile(r'<script src="(https://cdn\.jsdelivr\.net/[^"]+)"[^>]*></script>')
+STYLE_RE = re.compile(r'<link rel="stylesheet" href="((?!https?:)[^"]+)">')
 LOCAL_RE = re.compile(r'<script src="((?!https?:)[^"]+)"></script>')
 # Scripts a page runs without (it shows — instead): dropped when not built.
 OPTIONAL = {"data/margin-call.js"}
@@ -96,9 +98,18 @@ def build(page, out_name):
         html = html.replace(tag, f"<script>{safe(body)}</script>", 1)
         print(f"  inlined {rel} ({len(body)//1024} KB)")
 
-    if "<script src=" in html:
-        leftover = re.findall(r'<script src="[^"]+"', html)
-        raise SystemExit(f"ERROR: unresolved external script(s) in {page}: {leftover}")
+    # 3. Every local stylesheet
+    for tag, rel in [(mm.group(0), mm.group(1)) for mm in STYLE_RE.finditer(html)]:
+        path = os.path.join(WEB, rel)
+        if not os.path.exists(path):
+            raise SystemExit(f"ERROR: {rel} referenced by {page} but not found")
+        body = read(path)
+        html = html.replace(tag, "<style>" + body + "</style>", 1)
+        print(f"  inlined {rel} ({len(body)//1024} KB)")
+
+    if "<script src=" in html or '<link rel="stylesheet"' in html:
+        leftover = re.findall(r'<script src="[^"]+"|<link rel="stylesheet"[^>]*>', html)
+        raise SystemExit(f"ERROR: unresolved external file(s) in {page}: {leftover}")
 
     os.makedirs(DIST, exist_ok=True)
     out = os.path.join(DIST, out_name)

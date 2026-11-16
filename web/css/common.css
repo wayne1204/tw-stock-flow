@@ -1,0 +1,96 @@
+/*
+ * Shared by all four pages: the base palette (both themes), page chrome
+ * (tabs, header, segmented controls, panels, footer) and the error banner.
+ * Each page's own <style> follows this file and adds its page-specific
+ * variables and rules. pipeline/bundle.py inlines it into the standalone build.
+ *
+ * Every colour a chart draws is read from these custom properties at runtime
+ * (js/common.js), so a palette edit here reaches the canvas too.
+ *
+ * Taiwan market convention: RED = up, GREEN = down (inverse of US markets).
+ * This red/green pair has low deutan separation, but buy/sell is also encoded
+ * by position above/below the zero line - colour is never the sole carrier.
+ */
+:root{
+  --bg:#12120f;
+  --surface:#1a1a19;
+  --surface-2:#232320;
+  --line:#33332e;
+  --ink:#f0efec;
+  --ink-2:#c3c2b7;
+  --ink-3:#8a897e;
+  --c-up:#e66767;
+  --c-down:#1baf7a;
+  --line-2:#26261f;
+  --ink-4:#4a4a44;
+  --err-bg:#2b1a1a;
+  --err-line:#5a2a2a;
+  --err-ink:#f0c0c0;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{
+  --bg:#f6f5f1;
+  --surface:#ffffff;
+  --surface-2:#efeee8;
+  --line:#dddbd2;
+  --ink:#1b1b18;
+  --ink-2:#45443e;
+  --ink-3:#6f6e65;
+  --c-up:#d13c3c;
+  --c-down:#0e8a5c;
+  --line-2:#eeede7;
+  --ink-4:#b9b8ae;
+  --err-bg:#fdeeee;
+  --err-line:#f0c4c4;
+  --err-ink:#8a2222;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:"Inter","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  font-size:14px; line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+.num{font-variant-numeric:tabular-nums; font-feature-settings:"tnum" 1}
+.wrap{max-width:1500px;margin:0 auto;padding:20px 22px 60px}
+header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;
+  padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:20px}
+h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
+.sub{color:var(--ink-3);font-size:12.5px;margin-top:4px}
+/* js/common.js staleNote(): the newest session is days behind, or the stock
+   has left the listing. */
+.stale{color:var(--err-ink);font-size:12.5px;margin-top:4px}
+/* Page tabs: the pages are siblings, so the switch sits above every header
+   in the same place, sized like a control rather than a footnote. */
+.tabs{display:flex;gap:4px;margin:0 0 16px;padding:4px;width:max-content;max-width:100%;
+  background:var(--surface);border:1px solid var(--line);border-radius:10px}
+.tabs a{display:inline-flex;align-items:center;gap:7px;padding:8px 18px;border-radius:7px;
+  color:var(--ink-2);text-decoration:none;font-size:14.5px;font-weight:500;white-space:nowrap;
+  transition:background .12s,color .12s}
+.tabs a:hover{color:var(--ink);background:var(--surface-2)}
+.tabs a[aria-current="page"]{color:var(--ink);background:var(--surface-2);
+  box-shadow:inset 0 0 0 1px var(--line), inset 0 -2px 0 var(--c-up)}
+.tabs a:focus-visible{outline:2px solid var(--ink-3);outline-offset:1px}
+.tabs svg{flex:0 0 auto}
+.controls{display:flex;flex-wrap:wrap;gap:18px;align-items:center}
+.ctrl-label{color:var(--ink-3);font-size:11px;text-transform:uppercase;letter-spacing:.06em;
+  display:block;margin-bottom:5px}
+.seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:2px}
+.seg button{
+  appearance:none;border:0;background:transparent;color:var(--ink-2);
+  padding:5px 11px;font-size:13px;border-radius:5px;cursor:pointer;
+  font-variant-numeric:tabular-nums;font-family:inherit;transition:background .12s,color .12s}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--surface-2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 6px 4px;margin-bottom:20px}
+.dot{width:9px;height:9px;border-radius:2px;display:inline-block}
+h2{font-size:15px;font-weight:600;margin:0}
+.neg{color:var(--c-down)}
+.pos{color:var(--c-up)}
+footer{color:var(--ink-3);font-size:12px;margin-top:26px;line-height:1.7}
+footer .deployed:empty{display:none}
+code{background:var(--surface-2);padding:1.5px 5px;border-radius:4px;font-size:12px}
+.err{background:var(--err-bg);border:1px solid var(--err-line);color:var(--err-ink);padding:18px 20px;
+  border-radius:10px;line-height:1.7}
