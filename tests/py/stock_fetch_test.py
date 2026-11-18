@@ -195,7 +195,8 @@ class TestAdjustments(Base):
                          "data": [["0050", "47.57", "<p style= color:red>+</p>", "0.41"],
                                   ["2330", "1,000.00", "<p style= color:green>-</p>", "5.00"],
                                   ["1101", "30.00", "<p> </p>", "0.00"],
-                                  ["9999", "--", "X", "0.00"]]}]}
+                                  ["9999", "--", "X", "0.00"],
+                                  ["6669", "2,610.00", "<p>X</p>", "0.00"]]}]}
         self.assertEqual(tables.slim_reference(p)["rows"], {"0050": 47.16, "2330": 1005.0, "1101": 30.0})
 
     cal = ["2025-06-09", "2025-06-10", "2025-06-11", "2025-06-12", "2025-06-13", "2025-06-16",
@@ -215,9 +216,15 @@ class TestAdjustments(Base):
         ev = tables.infer_splits(d, self.cal)
         self.assertEqual([(e["kind"], e["ratio"], e["estimated"]) for e in ev], [("反分割", 0.25, True)])
 
-    def test_no_halt_or_no_round_ratio_is_not_a_split(self):
-        # A limit-down day with no halt, and a halt that resumes at an odd ratio
-        self.assertEqual(tables.infer_splits(self.rows(("2025-06-17", 100, 100), ("2025-06-18", 50, 50)),
+    def test_split_without_a_halt(self):
+        # 6669 resumed the next session after a 1:3 split, 7800 -> 2790
+        ev = tables.infer_splits(self.rows(("2025-06-17", 7115, 7800), ("2025-06-18", 2790, 2610)), self.cal)
+        self.assertEqual([(e["date"], e["kind"], e["ratio"], e["estimated"]) for e in ev],
+                         [("2025-06-18", "分割", 3.0, True)])
+
+    def test_limit_move_or_no_round_ratio_is_not_a_split(self):
+        # A limit-down day, and a halt that resumes at an odd ratio
+        self.assertEqual(tables.infer_splits(self.rows(("2025-06-17", 100, 100), ("2025-06-18", 90, 90)),
                                          self.cal), [])
         self.assertEqual(tables.infer_splits(self.rows(("2025-06-10", 100, 100), ("2025-06-18", 40, 40)),
                                          self.cal), [])

@@ -195,6 +195,9 @@ def slim_reference(payload):
         for r in t.get("data") or []:
             close, diff = fd.parse_num(r[ix["收盤價"]]), fd.parse_num(r[ix["漲跌價差"]])
             sign = str(r[ix["漲跌(+/-)"]])
+            # X: no comparison (a split or ex-rights day); the 0.00 diff is not "unchanged"
+            if "X" in sign:
+                continue
             sign = -1 if "-" in sign else 1 if "+" in sign else 0 if diff == 0 else None
             if close is not None and diff is not None and sign is not None:
                 refs[str(r[ix["證券代號"]]).strip()] = round(close - sign * diff, 4)
@@ -211,9 +214,10 @@ def fetch_reference_day(ymd, rebuild_only=False):
 
 def infer_splits(daily, calendar, known=(), reference=None):
     """
-    Splits the tables above miss (ETFs; anything on TPEx): trading halts for
-    two or more sessions and resumes near 1/N of the last close (N:1 for a
-    reverse split), well beyond the ±10% a session can move. `reference(date)`
+    Splits the tables above miss (ETFs; anything on TPEx; a split that
+    resumes the next session, as 6669 did on 2026-09-02): trading resumes
+    near 1/N of the last close (N:1 for a reverse split), well beyond the ±10%
+    a session can move. A halt usually comes first but is not required. `reference(date)`
     gives that day's reference price where the exchange publishes it, and the
     ratio is exact; otherwise N is the whole number the gap rounds to (the
     opening auction is within the limit of the reference, so off by one at
@@ -222,7 +226,7 @@ def infer_splits(daily, calendar, known=(), reference=None):
     pos = {d: i for i, d in enumerate(calendar)}
     out = []
     for a, b in zip(daily, daily[1:]):
-        if b["date"] in known or pos[b["date"]] - pos[a["date"]] < 3:
+        if b["date"] in known:
             continue
         if not a["close"] or not b["open"]:
             continue
