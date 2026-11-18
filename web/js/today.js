@@ -113,20 +113,22 @@
     const mxChg = mx && pmx!==null ? mx.v - pmx : null;
     const ra = lastOf('marginRatio'), rx = lastOf('marginRatioExEtf');
     const tally = marginCall();
-    // The tally is dated on its own when it is not the ratio's session.
-    const mcLag = tally && tally.date !== (ra ? ra.r.date : latestDate)
-      ? ` <span class="lag">· 檔數資料日 ${fd(tally.date).slice(5)}</span>` : '';
+    // The tally is dated on its own when it is not the tiles' session.
+    const mcLag = tally && tally.date !== latestDate
+      ? ` <span class="lag">· 資料日 ${fd(tally.date).slice(5)}</span>` : '';
     document.getElementById('t-margin').innerHTML = [
       tile('融資餘額（排除 ETF）',
         m ? yi(m.v,0) + (mx ? paren(nf(mx.v,0)) : '') : '—',
         (mChg===null ? '' : `較前日 <span class="${cls(mChg)}">${sgnYi(mChg,1)}</span>`) +
         (mxChg===null ? '' : paren(`<span class="${cls(mxChg)}">${sgn(mxChg,1)}</span>`)) + lag(m), '', true),
-      tile(`融資維持率（低於 ${MARGIN_CALL}% 檔數）`,
-        (ra ? `<span class="${ra.v < MARGIN_CALL ? 'neg' : ''}">${nf(ra.v,1)}%</span>` : '—') +
-        (tally ? paren(`${nf(tally.below,0)} / ${nf(tally.n,0)}`) : ''),
-        (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` +
-        (tally && tally.chg!==null ? ` · 檔數較前日 <span class="${cls(tally.chg)}">${sgn(tally.chg,0)}</span>` : '') +
-        lag(ra) + mcLag, '', true)
+      tile('融資維持率',
+        ra ? `${nf(ra.v,1)}%` : '—',
+        (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` + lag(ra),
+        ra && ra.v < MARGIN_CALL ? 'neg' : '', true),
+      tile(`維持率低於 ${MARGIN_CALL}% 檔數`,
+        tally ? nf(tally.below,0) + ` <span class="paren">/ ${nf(tally.n,0)}</span>` : '—',
+        (tally && tally.chg!==null ? `較前日 <span class="${cls(tally.chg)}">${sgn(tally.chg,0)}</span>` : '') +
+        mcLag, '', true)
     ].join('');
 
     // ── 期貨
@@ -167,7 +169,7 @@
     mc.mark(at === newest ? null : at);
   }
   const mc = window.MarketChart.create({
-    el: document.getElementById('chart'), rows, futures: true,
+    el: document.getElementById('chart'), rows, futures: true, ma: true,
     onPick: i => {
       show(i);
       // Bring the tiles back into view only when they have scrolled off.
@@ -178,8 +180,9 @@
   backBtn.addEventListener('click', ()=>show(newest));
   window.TWF.staleNote(rows[rows.length-1].date);
   // Opens on the last six months: recent enough to read the day's bars,
-  // long enough to see the trend they sit in.
-  mc.setView(mc.latest(6));
+  // long enough to see the trend they sit in. A phone gets three, so the
+  // candles stay wide enough to read; a sideways swipe pans back from there.
+  mc.setView(mc.latest(window.TWF.isNarrow() ? 3 : 6));
   mc.render();
 
   window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{ renderTiles(); mc.render(); });

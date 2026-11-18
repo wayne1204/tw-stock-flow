@@ -8,7 +8,7 @@
  * for them through opts.bands() so it can shade them and name them in the
  * tooltip; with no bands it is a plain market chart.
  *
- *   const mc = MarketChart.create({el, rows, futures, bands, onEtf, afterRender});
+ *   const mc = MarketChart.create({el, rows, futures, ma, bands, onEtf, afterRender});
  *   mc.setView(range|null); mc.render();
  *
  * Needs common.js (window.TWF) and ECharts loaded first.
@@ -129,6 +129,26 @@
     const ohlc = rows.map(r =>
       (r.open===null||r.close===null||r.low===null||r.high===null)
         ? '-' : [r.open, r.close, r.low, r.high]);
+
+    // Moving averages over the K-bars when the page asks for them (opts.ma),
+    // the same MA5/20/60/240 set as the stock page. A window with a missing
+    // close is a gap, not an average of fewer sessions.
+    const MA_N = opts.ma ? [5, 20, 60, 240] : [];
+    const maData = {};
+    for(const n of MA_N){
+      let s = 0, miss = 0;
+      maData[n] = rows.map((r, i) => {
+        const c = r.close;
+        if(c===null||c===undefined) miss++; else s += c;
+        if(i >= n){
+          const o = rows[i-n].close;
+          if(o===null||o===undefined) miss--; else s -= o;
+        }
+        return i < n-1 || miss ? '-' : +(s/n).toFixed(2);
+      });
+    }
+    // Lines the user switched off in the MA legend; kept across rebuilds.
+    let maOn = {};
 
     const chart = echarts.init(opts.el, null, {renderer:'canvas'});
 
@@ -324,6 +344,26 @@
           {offset:0,color:alpha(COLORS.index,.14)},{offset:1,color:alpha(COLORS.index,0)}])} };
     }
 
+    // MAs ride on the candles only: over the line chart they would read as
+    // more index lines.
+    const maSeries = () => chartType !== 'candle' ? [] : MA_N.map(n => ({
+      name:'MA'+n, type:'line', data:maData[n], xAxisIndex:0, yAxisIndex:0,
+      silent:true, showSymbol:false, symbol:'none', connectNulls:false,
+      lineStyle:{width:1, color:COLORS['ma'+n]}, itemStyle:{color:COLORS['ma'+n]} }));
+    // MA legend over the index panel, reading the picked (or newest) session.
+    // Clicking an entry hides or shows that line. Phones get names only.
+    const maLegend = () => ({
+      data:MA_N.map(n=>'MA'+n), selected:maOn,
+      top:L.grids[0].top-(L.narrow?20:19), right:L.right,
+      itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
+      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5}, inactiveColor:COLORS.ink4,
+      formatter:name => {
+        if(L.narrow) return name;
+        const v = maData[+name.slice(2)][marked ?? N-1];
+        return typeof v === 'number' ? `${name} ${nf(v,0)}` : name;
+      }});
+    const showMa = () => MA_N.length > 0 && chartType === 'candle';
+
     const zeroLine = () => ({silent:true, symbol:'none', data:[{yAxis:0}],
       lineStyle:{color:COLORS.ink4, width:1}, label:{show:false}});
     const signBars = (name, data, i) => ({ name, type:'bar', data, xAxisIndex:i, yAxisIndex:i,
@@ -351,6 +391,7 @@
           textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}
         })),
         grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
+        ...(showMa() ? {legend: maLegend()} : {}),
         xAxis: NAMES.map((_,i)=>axisCommon(i)),
         yAxis: NAMES.map((_,i)=>valCommon(i)),
         axisPointer:{
@@ -368,8 +409,8 @@
         },
         dataZoom:[
           // On touch, ECharts' inside-zoom captures one-finger drags, which
-          // would hijack vertical page scrolling. Leave pinch-zoom on, panning
-          // off, and let the (enlarged) slider be the deliberate way to move.
+          // would hijack vertical page scrolling. Leave pinch-zoom on and its
+          // panning off; touchPan() below pans on horizontal swipes only.
           {type:'inside', xAxisIndex:NAMES.map((_,i)=>i), ...zoomOpt(), zoomOnMouseWheel:true,
            moveOnMouseMove: !L.narrow, preventDefaultMouseMove: !L.narrow},
           {type:'slider', xAxisIndex:NAMES.map((_,i)=>i), height:L.narrow?26:20, bottom:10, ...zoomOpt(),
@@ -417,6 +458,8 @@
           // green net short, so it reads in the same language as the panels
           // above it.
           ...(opts.futures ? [signBars('外資台指期淨未平倉', futOI, FUT)] : []),
+
+          ...maSeries(),
 
           // ECharts mis-places a markArea hosted on a bar series once dataZoom
           // filters the data: the bands drift by days to weeks against the
@@ -529,10 +572,53 @@
       }, 150);
     });
 
+    chart.on('legendselectchanged', e => { maOn = {...e.selected}; });
+
+    // Phones: a one-finger horizontal swipe pans the view and a vertical one
+    // still scrolls the page. touch-action:pan-y gives vertical drags to the
+    // browser and leaves horizontal drags (and pinch-zoom) to the chart.
+    let lastPan = 0;
+    (function touchPan(){
+      const el = opts.el;
+      el.style.touchAction = 'pan-y';
+      let t0 = null, raf = 0, next = null;
+      el.addEventListener('touchstart', e => {
+        t0 = null;
+        if(e.touches.length !== 1) return;
+        const {clientX:x, clientY:y} = e.touches[0];
+        // The slider under the last panel drags on its own.
+        const g = L.grids[LAST];
+        if(y - el.getBoundingClientRect().top > g.top + g.height) return;
+        const r = zoomRange || {s:0, e:N-1};
+        if(r.s === 0 && r.e === N-1) return;     // the whole range is in view
+        t0 = {x, y, r, dir:null};
+      }, {passive:true});
+      el.addEventListener('touchmove', e => {
+        if(!t0 || e.touches.length !== 1){ t0 = null; return; }
+        const dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
+        if(!t0.dir){
+          if(Math.hypot(dx, dy) < 8) return;     // not yet a swipe
+          t0.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        }
+        if(t0.dir !== 'x') return;
+        const w = Math.max(1, chart.getWidth() - L.left - L.right);
+        const span = t0.r.e - t0.r.s;
+        // Finger right = earlier sessions, as if dragging the paper.
+        next = Math.max(0, Math.min(N-1-span, t0.r.s - Math.round(dx / w * (span+1))));
+        lastPan = Date.now();
+        if(!raf) raf = requestAnimationFrame(() => {
+          raf = 0;
+          chart.dispatchAction({type:'dataZoom', startValue:next, endValue:next+span});
+        });
+      }, {passive:true});
+      el.addEventListener('touchend', () => { t0 = null; }, {passive:true});
+    })();
+
     // opts.onPick(i): a click anywhere inside a panel picks the session under
     // it, so a thin bar or line needs no precise hit.
     if(opts.onPick){
       chart.getZr().on('click', e => {
+        if(Date.now() - lastPan < 400) return;   // the end of a swipe, not a tap
         const px = [e.offsetX, e.offsetY];
         for(let g = 0; g < NAMES.length; g++){
           if(!chart.containPixel({gridIndex:g}, px)) continue;
@@ -546,7 +632,8 @@
     // Draw (or with null, clear) the picked-session rule on the index panel.
     function mark(i){
       marked = i;
-      chart.setOption({series:[{markLine: markedLine()}]});
+      chart.setOption({series:[{markLine: markedLine()}],
+        ...(showMa() ? {legend: maLegend()} : {})});
     }
 
     return {
