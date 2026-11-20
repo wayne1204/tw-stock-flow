@@ -176,6 +176,58 @@ module.exports = {
       } finally { dom.window.close(); }
     }
 
+    // ── 週 K: every panel redrawn from weekly bars ───────────────────────
+    {
+      const { dom, doc, window, errors } = await boot(asJs(META, D));
+      try {
+        const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+        const day0 = chart.getOption().dataZoom[0];
+        const weekOf = iso => { const d = new Date(iso + "T00:00:00Z");
+          d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); };
+        const wk = D.filter(r => weekOf(r.date) === weekOf(last.date));
+        const nWeeks = new Set(D.map(r => weekOf(r.date))).size;
+
+        doc.querySelector("#seg-period button[data-v='W']").click();
+        let opt = chart.getOption();
+        const k = opt.series[0];
+        t.eq("週: one bar per calendar week", k.data.length, nWeeks);
+        const hi = Math.max(...wk.map(r => r.high)), lo = Math.min(...wk.map(r => r.low));
+        t.ok("週: the last bar opens on the week's first session and closes on its last",
+          JSON.stringify(k.data[nWeeks - 1]) === JSON.stringify([wk[0].open, last.close, lo, hi]),
+          JSON.stringify(k.data[nWeeks - 1]));
+        const turn = opt.series.find(s => s.name === "成交金額").data[nWeeks - 1];
+        t.ok("週: turnover is the week's total",
+          Math.abs(turn - wk.reduce((a, r) => a + r.turnoverYi, 0)) < 0.05, turn);
+        const ratio = opt.series.find(s => s.name === "融資維持率").data[nWeeks - 1];
+        const lastRatio = [...wk].reverse().find(r => r.marginRatio != null);
+        t.eq("週: maintenance ratio is the week's last figure", ratio, lastRatio ? lastRatio.marginRatio : "-");
+        t.ok("週: the index panel title says so", opt.title[0].text.includes("週"), opt.title[0].text);
+        const w0 = opt.dataZoom[0];
+        t.ok("週: keeps about the same six months in view", w0.endValue === nWeeks - 1 &&
+          w0.endValue - w0.startValue >= 24 && w0.endValue - w0.startValue <= 28,
+          `${w0.startValue}-${w0.endValue}`);
+        const tip = opt.tooltip[0].formatter([{ dataIndex: nWeeks - 1 }]);
+        t.ok("週: tooltip names the week's span", tip.includes(wk[0].date.replace(/-/g, "/")) && tip.includes("週漲跌"));
+
+        // A click picks the week's last session for the tiles.
+        const g0 = chart.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+        const pickW = nWeeks - 5;
+        const px = chart.convertToPixel({ xAxisIndex: 0 }, pickW);
+        chart.getZr().trigger("click", { offsetX: px, offsetY: g0.y + g0.height / 2 });
+        const target = D.filter(r => weekOf(r.date) === weekOf(chart.getOption().xAxis[0].data[pickW])).pop();
+        t.eq("週: clicking a week reads the tiles as of its last session",
+          tileText(doc, "加權指數").v, fmt(target.close, 2));
+
+        doc.querySelector("#seg-period button[data-v='D']").click();
+        opt = chart.getOption();
+        t.eq("日: back to one bar per session", opt.series[0].data.length, D.length);
+        t.eq("日: the view ends on the newest session again", opt.dataZoom[0].endValue, day0.endValue);
+        t.ok("日: the picked session stays marked", opt.series[0].markLine.data.length === 1 &&
+          opt.series[0].markLine.data[0].xAxis === target.date, JSON.stringify(opt.series[0].markLine.data));
+        t.ok("no errors switching periods", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+      } finally { dom.window.close(); }
+    }
+
     // ── Lagging chip data is dated, not passed off as today's ────────────
     {
       const cut = D.map(r => ({ ...r }));

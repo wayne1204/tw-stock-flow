@@ -173,6 +173,10 @@
         <div class="panel-tools">
           <label class="date-pick">起始日
             <input type="date" id="zoom-start" aria-label="圖表起始日"></label>
+          <div class="seg" id="seg-period" role="group" aria-label="K 線週期">
+            <button data-v="D" aria-pressed="true">日</button>
+            <button data-v="W">週</button>
+          </div>
           <div class="seg" id="seg-chart" role="group" aria-label="主圖樣式">
             <button data-v="line">線圖</button>
             <button data-v="candle" aria-pressed="true">K 線</button>
@@ -213,7 +217,10 @@
       <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
       分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
       與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
-      <p>點選圖上任一交易日，卡片即改為顯示該日的數據；按「回到最新交易日」返回。</p>
+      <p><strong>週 K</strong>：每根為一個日曆週，開高低收取該週第一個開盤、最高、最低與最後一個收盤；
+      成交金額與法人買賣超為週合計，融資餘額、維持率與期貨未平倉取該週最後一筆；均線以週計（MA5 = 5 週）。
+      本週尚未結束時，最後一根為至今的部分週。</p>
+      <p>點選圖上任一交易日，卡片即改為顯示該日的數據（週 K 為該週最後一個交易日）；按「回到最新交易日」返回。</p>
       <p>各卡片顯示該項目最新一筆資料；若晚於最新交易日公布（例如維持率），卡片會標出資料日期。
       歷次修正波段的比較請見 <a href="drawdown.html">修正波段</a>。</p>
       <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>

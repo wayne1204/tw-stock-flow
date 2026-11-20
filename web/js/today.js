@@ -169,7 +169,7 @@
     mc.mark(at === newest ? null : at);
   }
   const mc = window.MarketChart.create({
-    el: document.getElementById('chart'), rows, futures: true, ma: true,
+    el: document.getElementById('chart'), rows, futures: true, ma: true, periods: true,
     onPick: i => {
       show(i);
       // Bring the tiles back into view only when they have scrolled off.

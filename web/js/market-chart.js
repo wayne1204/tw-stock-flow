@@ -8,8 +8,12 @@
  * for them through opts.bands() so it can shade them and name them in the
  * tooltip; with no bands it is a plain market chart.
  *
- *   const mc = MarketChart.create({el, rows, futures, ma, bands, onEtf, afterRender});
+ *   const mc = MarketChart.create({el, rows, futures, ma, periods, bands, onEtf, afterRender});
  *   mc.setView(range|null); mc.render();
+ *
+ * opts.periods adds a 日 / 週 switch (#seg-period) that redraws every panel
+ * from weekly bars (toWeekly). Only for a page without bands: episodes are
+ * placed by daily index. Indices crossing the API (onPick, mark) stay daily.
  *
  * Needs common.js (window.TWF) and ECharts loaded first.
  */
@@ -21,16 +25,55 @@
   // nearing it is when forced selling shows up.
   const MARGIN_CALL = 130;
 
+  const has = v => v!==null && v!==undefined;
+  // Monday of the week `iso` falls in, as YYYY-MM-DD.
+  function weekOf(iso){
+    const d = new Date(iso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+    return d.toISOString().slice(0,10);
+  }
+  // Flows (turnover, desk net) add up over the week; levels (margin, ratio,
+  // futures position) are the week's last published figure, the way a weekly
+  // close is. A field missing all week stays null, never 0.
+  const WEEK_SUM  = ['turnoverYi','foreignNetYi','trustNetYi','dealerNetYi'];
+  const WEEK_LAST = ['marginBalanceYi','marginBalanceExEtfYi','marginRatio','marginRatioExEtf',
+                     'foreignTxNetOI'];
+  // Daily rows -> one bar per calendar week, dated by its last session, with
+  // `from` (first session's date) and `first`/`last` (daily indices).
+  function toWeekly(rows){
+    const out = [];
+    let w = null, key = null;
+    rows.forEach((r, i) => {
+      const k = weekOf(r.date);
+      if(k !== key){
+        key = k;
+        w = {from:r.date, first:i, open:null, high:null, low:null, close:null};
+        for(const f of WEEK_SUM.concat(WEEK_LAST)) w[f] = null;
+        out.push(w);
+      }
+      w.date = r.date; w.last = i;
+      if(has(r.open) && !has(w.open)) w.open = r.open;
+      if(has(r.high)) w.high = has(w.high) ? Math.max(w.high, r.high) : r.high;
+      if(has(r.low))  w.low  = has(w.low)  ? Math.min(w.low,  r.low)  : r.low;
+      if(has(r.close)) w.close = r.close;
+      for(const f of WEEK_SUM) if(has(r[f])) w[f] = +((w[f] || 0) + r[f]).toFixed(2);
+      for(const f of WEEK_LAST) if(has(r[f])) w[f] = r[f];
+    });
+    return out;
+  }
+
   function create(opts){
-    const rows = opts.rows;
+    const daily = opts.rows;
     const ids = Object.assign({desk:'seg-desk', etf:'seg-etf', chartType:'seg-chart',
-                               start:'zoom-start', legendIndex:'lg-index'}, opts.ids || {});
+                               period:'seg-period', start:'zoom-start', legendIndex:'lg-index'},
+                              opts.ids || {});
     const bands = opts.bands || (() => null);
-    const dates  = rows.map(r=>r.date);
-    const N      = rows.length;
     const gap    = v => (v===null||v===undefined) ? '-' : v;   // '-' renders as a gap in ECharts
-    const closes = rows.map(r=>gap(r.close));
-    const turn   = rows.map(r=>gap(r.turnoverYi));
+    // The bars on screen: the daily rows, or weekly ones built from them. Every
+    // series below is derived from `rows` in derive(), so a period switch
+    // rebuilds them all. viewOf maps a daily index to the bar holding it.
+    let period = 'D';
+    let rows, dates, N, viewOf, closes, turn;
     let desk = 'foreign';          // which desk the two flow panels show
     let marked = null;             // session picked via opts.onPick, drawn as a rule
     const markedLine = () => marked === null ? {data:[]} : {silent:true, symbol:'none',
@@ -57,7 +100,7 @@
       }, label:'三大法人'}
     };
     const deskFlow = () => rows.map(r=>gap(DESKS[desk].val(r)));
-    let fgn = deskFlow();
+    let fgn;
 
     // The margin view: as published, or with the ETF slice taken out. TWSE
     // gives the loan only as a market total, so the ETF part is the pipeline's
@@ -65,9 +108,7 @@
     // Everything margin-related (panels, tooltip, and the page's KPIs and
     // episode metrics via mrows()) reads `mrows`, so one switch moves it all.
     let etf = 'incl';
-    const rowsExEtf = rows.map(r=>({...r,
-      marginBalanceYi: r.marginBalanceExEtfYi ?? null, marginRatio: r.marginRatioExEtf ?? null}));
-    let mrows = rows;
+    let rowsExEtf, mrows;
     let mgn, mRatio, mgnChg;
     function buildMargin(){
       mrows = etf === 'excl' ? rowsExEtf : rows;
@@ -80,15 +121,10 @@
         return (m0===null||m0===undefined||m1===null||m1===undefined) ? null : +(m1-m0).toFixed(2);
       });
     }
-    buildMargin();
 
     // Foreign net open interest in 臺股期貨 (contracts). TAIFEX serves ~3 years,
     // so earlier sessions are gaps. Its day-on-day change goes in the tooltip.
-    const futOI = rows.map(r=>gap(r.foreignTxNetOI));
-    const futChg = rows.map((r,i)=>{
-      const a = i>0 ? rows[i-1].foreignTxNetOI : null, b = r.foreignTxNetOI;
-      return (a===null||a===undefined||b===null||b===undefined) ? null : b-a;
-    });
+    let futOI, futChg;
 
     // Cumulative desk net, rebased to the start of whatever window is in view.
     // Anchoring it to the series start would make the line inside a zoomed
@@ -107,7 +143,7 @@
         return +s.toFixed(2);
       });
     }
-    let cumView = buildCum(0);
+    let cumView;
     const deskName = () => DESKS[desk].label;
     const cumTitle = () => cumBase > 0
       ? `${deskName()}累計買賣超（億元，自 ${fd(dates[cumBase])} 起算）`
@@ -126,27 +162,61 @@
     }
 
     // ECharts candlestick wants [open, close, low, high] — note that order.
-    const ohlc = rows.map(r =>
-      (r.open===null||r.close===null||r.low===null||r.high===null)
-        ? '-' : [r.open, r.close, r.low, r.high]);
+    let ohlc;
 
     // Moving averages over the K-bars when the page asks for them (opts.ma),
-    // the same MA5/20/60/240 set as the stock page. A window with a missing
-    // close is a gap, not an average of fewer sessions.
+    // the same MA5/20/60/240 set as the stock page — of bars, so on the weekly
+    // chart MA5 is five weeks. A window with a missing close is a gap, not an
+    // average of fewer sessions.
     const MA_N = opts.ma ? [5, 20, 60, 240] : [];
     const maData = {};
-    for(const n of MA_N){
-      let s = 0, miss = 0;
-      maData[n] = rows.map((r, i) => {
-        const c = r.close;
-        if(c===null||c===undefined) miss++; else s += c;
-        if(i >= n){
-          const o = rows[i-n].close;
-          if(o===null||o===undefined) miss--; else s -= o;
-        }
-        return i < n-1 || miss ? '-' : +(s/n).toFixed(2);
-      });
+    function buildMa(){
+      for(const n of MA_N){
+        let s = 0, miss = 0;
+        maData[n] = rows.map((r, i) => {
+          const c = r.close;
+          if(c===null||c===undefined) miss++; else s += c;
+          if(i >= n){
+            const o = rows[i-n].close;
+            if(o===null||o===undefined) miss--; else s -= o;
+          }
+          return i < n-1 || miss ? '-' : +(s/n).toFixed(2);
+        });
+      }
     }
+
+    // Everything that reads `rows`, rebuilt for the period in view.
+    function derive(){
+      rows = period === 'W' ? toWeekly(daily) : daily;
+      dates = rows.map(r=>r.date);
+      N = rows.length;
+      viewOf = new Array(daily.length);
+      rows.forEach((r, v) => {
+        const a = period === 'W' ? r.first : v, b = period === 'W' ? r.last : v;
+        for(let i=a;i<=b;i++) viewOf[i] = v;
+      });
+      closes = rows.map(r=>gap(r.close));
+      turn   = rows.map(r=>gap(r.turnoverYi));
+      fgn    = deskFlow();
+      rowsExEtf = rows.map(r=>({...r,
+        marginBalanceYi: r.marginBalanceExEtfYi ?? null, marginRatio: r.marginRatioExEtf ?? null}));
+      buildMargin();
+      futOI = rows.map(r=>gap(r.foreignTxNetOI));
+      futChg = rows.map((r,i)=>{
+        const a = i>0 ? rows[i-1].foreignTxNetOI : null, b = r.foreignTxNetOI;
+        return (a===null||a===undefined||b===null||b===undefined) ? null : b-a;
+      });
+      ohlc = rows.map(r =>
+        (r.open===null||r.close===null||r.low===null||r.high===null)
+          ? '-' : [r.open, r.close, r.low, r.high]);
+      buildMa();
+      cumBase = 0;
+      cumView = buildCum(0);
+    }
+    // Daily index of a bar's last session, and of a bar's first.
+    const lastDaily  = v => period === 'W' ? rows[v].last  : v;
+    const firstDaily = v => period === 'W' ? rows[v].first : v;
+    derive();
     // Lines the user switched off in the MA legend; kept across rebuilds.
     let maOn = {};
 
@@ -170,8 +240,10 @@
     const FUT = opts.futures ? 7 : -1;
     const MARGIN_PANELS = [MGN_CHG, MGN, MGN_RATIO];
     const etfTag = () => etf === 'excl' ? '（排除 ETF）' : '';
-    const panelTitle = (i, name) => i===CUM ? cumTitle() : i===FLOW ? deskName()+name
-      : MARGIN_PANELS.includes(i) && etf === 'excl' ? name + ' · 排除 ETF' : name;
+    const weekTag = () => period === 'W' ? ' · 週' : '';
+    const panelTitle = (i, name) => (i===CUM ? cumTitle() : i===FLOW ? deskName()+name
+      : MARGIN_PANELS.includes(i) && etf === 'excl' ? name + ' · 排除 ETF' : name)
+      + (i===0 ? weekTag() : '');
     // Window height taken by the page around the chart (panel head, summary
     // bar, legend) on desktop.
     const reserve = opts.reserve ?? 150;
@@ -298,9 +370,10 @@
               (futChg[i]===null ? '' : ` <span style="color:${COLORS.ink3}">(${sgn(futChg[i],0)})</span>`))
         : '';
       return `<div style="min-width:230px;font-size:12.5px">
-        <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${fd(r.date)}</div>
+        <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${period === 'W'
+          ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
         ${li('收盤', nf(r.close,2), COLORS.index)}
-        ${li('漲跌', chg===null?'—':`<span style="color:${chgColor}">${sgn(chg,2)} (${sgn(chgPct,2)}%)</span>`)}
+        ${li(period === 'W' ? '週漲跌' : '漲跌', chg===null?'—':`<span style="color:${chgColor}">${sgn(chg,2)} (${sgn(chgPct,2)}%)</span>`)}
         ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
         ${li('成交金額', yi(r.turnoverYi), COLORS.turnover)}
         ${Object.values(DESKS).map(dk=>{
@@ -371,7 +444,9 @@
       barMaxWidth:6, markLine:zeroLine() });
 
     const startInput = document.getElementById(ids.start);
-    function syncStartInput(){ if(startInput) startInput.value = dates[zoomRange ? zoomRange.s : 0]; }
+    function syncStartInput(){
+      if(startInput) startInput.value = daily[firstDaily(zoomRange ? zoomRange.s : 0)].date;
+    }
 
     function render(){
       // Recompute on every render so a rotation or window resize is picked up.
@@ -511,11 +586,24 @@
     segHandler(ids.etf, v=>{ etf = v; buildMargin(); }, opts.onEtf || render);
     // Line/candlestick changes nothing but the chart; the zoom stays put.
     segHandler(ids.chartType, v=>{ chartType = v; }, render);
+    // 日 / 週: rebuild every series from the other bars and keep the same
+    // stretch of calendar in view, and the picked session picked.
+    if(opts.periods && document.getElementById(ids.period)){
+      segHandler(ids.period, v=>{
+        if(v === period) return;
+        const span = zoomRange && [firstDaily(zoomRange.s), lastDaily(zoomRange.e)];
+        const pick = marked === null ? null : lastDaily(marked);
+        period = v;
+        derive();
+        marked = pick === null ? null : viewOf[pick];
+        setView(span ? {s:viewOf[span[0]], e:viewOf[span[1]]} : null);
+      }, render);
+    }
 
     // Start-day picker: jump the left edge of the view to the first session on
     // or after the chosen date, keeping the right edge where it is.
     if(startInput){
-      startInput.min = dates[0]; startInput.max = dates[N-1];
+      startInput.min = daily[0].date; startInput.max = daily[daily.length-1].date;
       startInput.addEventListener('change', ()=>{
         const v = startInput.value;
         if(!v){ syncStartInput(); return; }
@@ -624,20 +712,23 @@
           if(!chart.containPixel({gridIndex:g}, px)) continue;
           const v = chart.convertFromPixel({xAxisIndex:g}, e.offsetX);
           const i = typeof v === 'number' ? Math.round(v) : dates.indexOf(v);
-          if(i >= 0 && i < N) opts.onPick(i);
+          if(i >= 0 && i < N) opts.onPick(lastDaily(i));
           return;
         }
       });
     }
     // Draw (or with null, clear) the picked-session rule on the index panel.
+    // `i` is a daily index; on the weekly chart the rule sits on its week.
     function mark(i){
-      marked = i;
+      marked = i === null ? null : viewOf[i];
       chart.setOption({series:[{markLine: markedLine()}],
         ...(showMa() ? {legend: maLegend()} : {})});
     }
 
     return {
-      chart, render, setView, latest, rows, dates, N, mark,
+      chart, render, setView, latest, mark,
+      get rows(){ return rows; }, get dates(){ return dates; }, get N(){ return N; },
+      period: () => period,
       view: () => zoomRange,
       mrows: () => mrows,
       etf: () => etf,
@@ -646,5 +737,5 @@
     };
   }
 
-  window.MarketChart = { create, MARGIN_CALL };
+  window.MarketChart = { create, toWeekly, MARGIN_CALL };
 })();
