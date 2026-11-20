@@ -61,7 +61,7 @@
 
     // The margin view: as published, or with the ETF slice taken out. TWSE
     // gives the loan only as a market total, so the ETF part is the pipeline's
-    // estimate and exists only from 2022; earlier days have no ex-ETF figure.
+    // estimate and starts with the ratio series (2017); a day without it is a gap.
     // Everything margin-related (panels, tooltip, and the page's KPIs and
     // episode metrics via mrows()) reads `mrows`, so one switch moves it all.
     let etf = 'incl';

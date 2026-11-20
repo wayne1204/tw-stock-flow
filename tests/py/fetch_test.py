@@ -456,7 +456,10 @@ class TestMarginRatio(NetworkGuardedTestCase):
         self.assertLess(f["marginBalanceExEtfYi"], bal["2022-01-03"])
 
     def test_days_before_the_series_start_are_absent(self):
-        mkt, _ = self._market(["2021-12-30"])
+        # Gate on the constant, not on what the cache happens to hold: 2021-12-30
+        # is cached, so only the start date can keep it out.
+        with patch.object(fetch_data, "MARGIN_RATIO_START", "2021-12-31"):
+            mkt, _ = self._market(["2021-12-30"])
         self.assertEqual(mkt, {})
 
     def test_missing_side_gives_none_not_zero(self):

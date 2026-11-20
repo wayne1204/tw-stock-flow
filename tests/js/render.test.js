@@ -500,7 +500,7 @@ module.exports = {
           }
 
           // 含/排除 ETF moves all three margin panels and their titles together,
-          // and back again. Before 2022 there is no ex-ETF figure: a gap, not 0.
+          // and back again. A day with no ex-ETF figure is a gap, not 0.
           {
             const etf = v => doc.querySelector(`#seg-etf button[data-v='${v}']`).click();
             const ser = name => (chart.getOption().series || []).find(x => x.name === name);
@@ -512,7 +512,8 @@ module.exports = {
               `${ser("融資餘額").data[i]} vs ${D[i].marginBalanceExEtfYi}`);
             t.ok("排除 ETF: the three margin panel titles say so",
               [4, 5, 6].every(k => titleAt(k).includes("排除 ETF")), [4, 5, 6].map(titleAt).join(" | "));
-            t.eq("排除 ETF: no figure before 2022 is a gap", ser("融資餘額").data[0], "-");
+            const gap = D.findIndex(r => r.marginBalanceExEtfYi == null);
+            if (gap >= 0) t.eq("排除 ETF: a day with no figure is a gap", ser("融資餘額").data[gap], "-");
             etf("incl");
             t.ok("含 ETF: back to the published balance",
               ser("融資餘額").data[i] === D[i].marginBalanceYi && !titleAt(5).includes("ETF"),
@@ -746,7 +747,7 @@ module.exports = {
           t.eq("one strip per tracked metric", ctxRows.length, 6);
 
           if (open && ctxRows.length) {
-            // The maintenance-ratio strip (last) only has episodes since 2022,
+            // The maintenance-ratio strip (last) only has episodes since 2017,
             // when that series starts; earlier ones have no value to plot.
             const withRatio = eps.filter(e => e.marginRatioLow !== null).length;
             t.ok("every strip plots one dot per episode with a value and marks exactly one",

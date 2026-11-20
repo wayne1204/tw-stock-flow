@@ -72,7 +72,7 @@
       const mChgPct = mChg !== null && mStart ? (mChg / mStart) * 100 : null;
 
       // Lowest market maintenance ratio, peak -> trough. Null when the window
-      // has no ratio at all (the series starts in 2022), never a partial guess.
+      // has no ratio at all (the series starts in 2017), never a partial guess.
       let rLow = null, rLowIdx = null;
       for (let k = pi; k <= ti; k++) {
         const v = rows[k].marginRatio;
