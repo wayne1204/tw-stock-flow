@@ -24,6 +24,7 @@ pipeline/fetch_data.py     →   web/data/taiex-daily.{json,js}   →   web/inde
 pipeline/fetch_stocks.py   →   web/data/stocks/*.js             →   web/stock.html
 pipeline/screener.py       →   web/data/screener.js             →   web/screener.html
 pipeline/build_market_backtest.js → web/data/market-backtest.js →   web/backtest.html
+pipeline/export_daily.py   →   $DAILY_DATA_DIR/market/*.json    →   每日簡報 app（私有 repo）
 ```
 
 > 程式碼與註解一律使用英文，介面與本文件使用中文。
@@ -46,16 +47,65 @@ pipeline/build_market_backtest.js → web/data/market-backtest.js →   web/back
 
 ```cron
 0 20 * * 1-5 /path/to/tw-stock-flow/scripts/update_data.sh --bundle --deploy --quiet
+0 21 * * 1-5 /path/to/tw-stock-flow/scripts/update_data.sh --margin-only --bundle --deploy --export --quiet
 ```
 
-旗標：`--bundle` 重打包、`--commit` 資料有變才 commit、`--deploy` 發佈、`--start YYYY-MM`
-限縮抓取範圍。個股更新成功後會接著以 node 重建全市場回測（`NODE` 可指定路徑）。
+只在融資公布後（約 20:45）的那一次加 `--export`，每日摘要一天只 commit 一份完整的資料。
+
+旗標：`--bundle` 重打包、`--commit` 資料有變才 commit、`--deploy` 發佈、`--export` 輸出每日摘要（見下方「每日摘要匯出」）、
+`--margin-only` 只補當晚的融資（約 20:45 公布）、`--start YYYY-MM` 限縮抓取範圍。個股更新成功後會接著以 node 重建全市場回測（`NODE` 可指定路徑）。
 部署只上傳 `web/` 底下頁面用到的檔案（五個頁面、`css/`、`js/`、`data/` 輸出）；
 專案名稱可用 `CF_PAGES_PROJECT` 覆寫。
 
 每日更新只在執行 cron 的那台機器上跑；機器沒開，網站就停在上一次的資料。最新交易日落後超過 4 天時，
 各頁標題下方會顯示「最新資料為 N 天前」。快取與輸出檔一律先寫暫存檔再改名，中途被中斷不會留下壞檔；
-讀到損壞的快取會刪除並重抓。Python 只需要 `requests`（`pip install -r requirements.txt`）。
+讀到損壞的快取會刪除並重抓。Python 只需要 `requests`；`--export` 另需 `jsonschema`（`pip install -r requirements.txt`）。
+
+### 每日摘要匯出（`--export`）
+
+`pipeline/export_daily.py` 把最新交易日濃縮成一份 JSON，寫進私有 repo `wayne1204/daily-data`，給每日簡報 app 讀取。
+只讀管線已產生的檔案（`taiex-daily.json`、`screener.js`、`stocks/*.js`），**不另外連網**；`.js` 檔去掉賦值外殼後以 JSON 解析，不執行。
+
+```bash
+DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py   # 或 --out DIR
+DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7   # 補最近 7 個交易日
+```
+
+`--days N` 把個股檔截到各該日重算（`screener.js` 只有最新一天），逐日寫 `market/<日期>.json`，`latest.json` 只寫最新一天。
+
+輸出 `market/<as_of>.json` 與 `market/latest.json`（先寫暫存檔再改名）。內容除 `generated_at` 外沒有變化時不重寫，
+所以同一天重跑不會產生新 commit。
+
+```
+{schema_version: 1, source: "tw-stock-flow", generated_at: "…+08:00", as_of, status: "ok" | "partial", errors: [], data}
+```
+
+| `data` 欄位 | 內容 | 單位 |
+|---|---|---|
+| `taiex` | `close`、`change`、`change_pct`、`turnover_twd` | 點、%、元 |
+| `institutional` | `foreign`（外資及陸資 + 外資自營商，與網站相同）、`trust`、`dealer`、`total` 買賣超 | 元 |
+| `margin` | `balance`（上市融資餘額，含 ETF）、`change`（較前一交易日）、`maintenance_ratio` | 元、% |
+| `futures` | `foreign_net_oi` 外資台指期淨未平倉、`change` | 口 |
+| `drawdown` | `in_correction`、`peak_date`、`peak`、`trough`、`from_peak_pct`、`days`（自高點起的交易日數） | 點、% |
+| `watchlist` | `config/stocks.txt` 每檔的 `close`、`change_pct`、`foreign_net`、`trust_net`（買賣超金額）、`foreign_streak`（連買 + / 連賣 −）、`margin_change`（融資增減） | 元、天、張 |
+| `screener_highlights` | `foreign_buy_streak`、`trust_buy_streak`（連買天數）、`main_force_5d`（主力 5 日買超金額）各前 5 名 | 天、元 |
+| `staleness_days` | `as_of` 距今的日曆天數（即網站的「最新資料為 N 天前」） | 天 |
+
+- **修正波段**沿用網頁預設：7% 門檻、收盤價、嚴格收復。`detectEpisodes()` 移植為 Python，
+  `tests/py/export_test.py` 以 node 執行 `web/js/detect.js`，與移植版在同一批序列上逐波比對，兩邊一改就會發現。
+  修正中時峰谷取自進行中的那一波；否則 `peak` 是目前高點，`trough` 是高點以來的最低收盤。
+- **個股**數字與籌碼排行相同（`screener.summarize()`，含分割 / 減資換算）；排行沿用籌碼排行的預設篩選
+  （排除 ETF、成交值 ≥ 0.5 億、同天數依 5 日買超排序）。
+- 個股買賣超金額 = 張數 × 1000 × 當日收盤價，與籌碼排行的「金額」單位相同（估算）；主力 5 日也依金額排序。
+- 格式以 daily-data repo 的 `schemas/market.schema.json` 為準（`additionalProperties: false`，加欄位要同步改 schema）。
+- **缺漏一律 `null`，絕不轉 `0`**。籌碼於收盤後才陸續公布（法人約 15:00、融資約 20:45），之前執行時缺的欄位為 `null`，
+  `status` 為 `"partial"`，`errors` 逐項說明原因（例如 `margin: not yet published …`）。漲跌、增減只和前一交易日比，前一日缺值即為 `null`。
+
+`update_data.sh --export` 在抓取（含個股）成功後執行：先在 `DAILY_DATA_DIR` 內 `git pull --rebase`，再寫檔，
+以該 repo 的 `tools/validate.py` 驗證 `market/*.json`（不通過就丟棄這次輸出、不 commit），只 `git add market/`，有變才 commit `market: <as_of>`，然後 push；失敗時 rebase 後重試一次。整段在同一個 flock 內，
+任何一步失敗只記警告，**不影響**之後的部署。`DAILY_DATA_DIR` 未在環境變數中設定時，從 `.env` 讀取（只讀這一個值），
+cron 那行不必另外加；可與其他 exporter 共用同一個 clone。cron 沒有 ssh-agent，該 clone 的 remote 要能免密碼 push；
+`GIT_TERMINAL_PROMPT=0` 確保不會卡在帳密提示。
 
 ## 資料來源
 
@@ -239,6 +289,7 @@ npm test      # 全部；node tests/js/run.js detect 只跑名稱含 detect 的�
 | `tests/js/deploy.test.js` | 部署清單涵蓋頁面載入的腳本、頁尾部署戳記、各頁分頁列 |
 | `tests/py/fetch_test.py` | 抓取腳本的解析與快取（不連網） |
 | `tests/py/stock_fetch_test.py` | 個股抓取的解析（不連網） |
+| `tests/py/export_test.py` | 每日摘要：JSON 結構、`null` 處理、寫檔，以及與 `detect.js` 的偵測一致性（需 node） |
 | `tests/js/stock.test.js` | 在 jsdom 中實際執行 `stock.html`（含模擬 API 的登入 / 自選流程） |
 | `tests/js/screener.test.js` | 在 jsdom 中實際執行 `screener.html`（排行、排序、單位、篩選） |
 | `tests/js/account.test.js` | 帳號後端：Google token 驗證、session、自選（SQLite 模擬 D1） |
@@ -270,6 +321,7 @@ pipeline/            Python 資料管線
   stock_pages.py     第三方頁面：集保股權分散、富邦分點與主力
   stock_files.py     個股輸出檔的寫入與讀回、索引、維持率 < 130% 統計
   screener.py        籌碼排行：每檔股票濃縮成一列
+  export_daily.py    每日摘要 JSON（給每日簡報 app，寫入 DAILY_DATA_DIR）
   bundle.py          打包單檔離線 HTML
   build_market_backtest.js  全市場回測彙總（node）
 config/              stocks.txt 觀察清單、top200.txt 成交值前 200

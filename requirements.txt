@@ -1,1 +1,3 @@
 requests>=2.31
+# Only for update_data.sh --export: daily-data's tools/validate.py
+jsonschema>=4.18

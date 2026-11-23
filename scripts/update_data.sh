@@ -9,6 +9,8 @@
 #   scripts/update_data.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
 #   scripts/update_data.sh --margin-only    Stocks: patch in the newest margin only (no rebuild,
 #                                           no backtest); for a run after margin is out (~20:45)
+#   scripts/update_data.sh --export         Write the day's JSON summary into $DAILY_DATA_DIR
+#                                           (pipeline/export_daily.py), commit and push it
 #   scripts/update_data.sh --quiet          Log only; do not echo progress to stdout
 #
 # Environment:
@@ -17,6 +19,9 @@
 #   PYTHON  interpreter to use (default: python3 on PATH, else /usr/bin/python3).
 #           It needs `requests`; both pythons on this box have it.
 #   LOG     log file (default: <repo>/fetch.log, rotated at 5 MB, one .1 kept).
+#   DAILY_DATA_DIR  for --export: a clone of the private daily-data repo whose
+#           remote cron can push to without a prompt. Read from ./.env when
+#           not set in the environment, so the crontab line needs no prefix.
 #
 # Cron only fires the script; every guard lives in here:
 #   - flock, so a slow run can never overlap the next one
@@ -39,6 +44,7 @@ MAX_LOG_BYTES=$((5 * 1024 * 1024))
 DO_BUNDLE=0
 DO_COMMIT=0
 DO_DEPLOY=0
+DO_EXPORT=0
 MARGIN_ONLY=0
 QUIET=0
 START_ARGS=()
@@ -48,6 +54,7 @@ while [[ $# -gt 0 ]]; do
     --bundle) DO_BUNDLE=1; shift ;;
     --commit) DO_COMMIT=1; shift ;;
     --deploy) DO_DEPLOY=1; shift ;;
+    --export) DO_EXPORT=1; shift ;;
     --quiet)  QUIET=1; shift ;;
     --margin-only) MARGIN_ONLY=1; shift ;;
     --start)  START_ARGS=(--start "$2"); shift 2 ;;
@@ -152,6 +159,56 @@ if (( DO_COMMIT )); then
     git commit -q -m "chore(data): refresh TAIEX daily dataset through ${LATEST% *}" \
       >>"$LOG" 2>&1 || fail "git commit failed"
     say "  committed refreshed data through ${LATEST% *}"
+  fi
+fi
+
+# The daily-briefing feed. Runs after the stock refresh so the watchlist and
+# screener rows are this session's. Every failure here is a warning: the site
+# deploy below must not depend on a second repo.
+export_daily() {
+  local dir="${DAILY_DATA_DIR:-}" as_of
+  # Only this one key: the rest of .env (deploy credentials) stays out of
+  # this step's environment.
+  if [[ -z "$dir" && -f .env ]]; then
+    dir="$(sed -n 's/^DAILY_DATA_DIR=//p' .env | tail -n 1)"
+    dir="${dir%\"}"; dir="${dir#\"}"; dir="${dir/#\~/$HOME}"
+  fi
+  [[ -n "$dir" && -d "$dir/.git" ]] || { say "  WARNING: --export needs DAILY_DATA_DIR set to a git clone"; return 1; }
+  # Never sit at a credential prompt under cron.
+  export GIT_TERMINAL_PROMPT=0
+  # Pull before writing, so the rebase never meets uncommitted files.
+  git -C "$dir" pull -q --rebase >>"$LOG" 2>&1 || { say "  WARNING: git pull --rebase failed in $dir"; return 1; }
+  "$PYTHON" pipeline/export_daily.py --out "$dir" >>"$LOG" 2>&1 || { say "  WARNING: export_daily.py exited non-zero"; return 1; }
+  as_of="$("$PYTHON" -c 'import json,sys;print(json.load(open(sys.argv[1]))["as_of"])' "$dir/market/latest.json")" \
+    || { say "  WARNING: could not read $dir/market/latest.json"; return 1; }
+  # The repo's own schema check (its CI runs the same). An invalid file is
+  # thrown away rather than left behind to block the next run's rebase.
+  if ! (cd "$dir" && "$PYTHON" tools/validate.py market/*.json) >>"$LOG" 2>&1; then
+    git -C "$dir" checkout -q -- market/ >>"$LOG" 2>&1 || true
+    git -C "$dir" clean -qf -- market/ >>"$LOG" 2>&1 || true
+    say "  WARNING: market/*.json failed tools/validate.py; nothing committed (see $LOG)"
+    return 1
+  fi
+  git -C "$dir" add -- market/ >>"$LOG" 2>&1 || { say "  WARNING: git add failed in $dir"; return 1; }
+  if git -C "$dir" diff --cached --quiet -- market/; then
+    say "  export unchanged for $as_of; nothing to commit"
+  else
+    git -C "$dir" commit -q -m "market: $as_of" -- market/ >>"$LOG" 2>&1 \
+      || { say "  WARNING: git commit failed in $dir"; return 1; }
+    say "  exported market summary for $as_of"
+  fi
+  # Push even when nothing new was committed: an earlier run's push may have failed.
+  if ! git -C "$dir" push -q >>"$LOG" 2>&1; then
+    # Most likely the remote moved; rebase onto it and try once more.
+    sleep 5
+    git -C "$dir" pull -q --rebase >>"$LOG" 2>&1 && git -C "$dir" push -q >>"$LOG" 2>&1 \
+      || { say "  WARNING: git push failed twice in $dir"; return 1; }
+  fi
+}
+
+if (( DO_EXPORT )); then
+  if ! export_daily; then
+    echo "update_data.sh: export to DAILY_DATA_DIR failed; site data still updated (see $LOG)" >&2
   fi
 fi
 

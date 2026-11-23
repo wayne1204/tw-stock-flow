@@ -52,7 +52,7 @@ function runProcess(suiteName, cmd, args, opts = {}) {
   if (opts.missing) {
     return report(suiteName, [{ skip: true, name: suiteName, detail: opts.missing }]);
   }
-  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8" });
+  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", env: opts.env || process.env });
   if (r.error && r.error.code === "ENOENT") {
     return report(suiteName, [{ skip: true, name: suiteName, detail: `${cmd} not found` }]);
   }
@@ -107,6 +107,14 @@ function runProcess(suiteName, cmd, args, opts = {}) {
       { missing: fs.existsSync(py) ? null : "tests/py/fetch_test.py not present" });
     runProcess("fetch_stocks.py — parsers (python unittest)", python,
       [path.join(PY_TESTS_DIR, "stock_fetch_test.py")]);
+  }
+  if (!filter || "export".includes(filter) || filter.includes("export")) {
+    const venvPy = path.join(ROOT, ".venv", "bin", "python");
+    // The detect.js parity check runs node; hand it this one, which works
+    // even when node is not on PATH.
+    runProcess("export_daily.py — JSON summary & detect.js parity (python unittest)",
+      fs.existsSync(venvPy) ? venvPy : "python3", [path.join(PY_TESTS_DIR, "export_test.py")],
+      { env: { ...process.env, NODE: process.execPath } });
   }
 
   // ── Data + acceptance criteria ───────────────────────────────────────────
