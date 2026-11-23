@@ -498,6 +498,11 @@ def parse_fut_csv(text):
 
     Values are net open interest (long minus short) in contracts. A desk with
     no row that day is absent, never 0.
+
+    Before TAIFEX publishes a session (seen at 14:30), the download already
+    lists that day with every desk at 0. Real positions never all net to
+    zero at once, so such a day is dropped as unpublished rather than kept
+    as data.
     """
     out = {}
     for line in text.splitlines()[1:]:
@@ -510,7 +515,8 @@ def parse_fut_csv(text):
         if d is None or desk is None or v is None:
             continue
         out.setdefault(d, {})[desk] = int(v)
-    return out
+    return {d: v for d, v in out.items()
+            if not (len(v) == len(FUT_DESKS) and not any(v.values()))}
 
 
 def _taifex_get(start, end):

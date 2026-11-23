@@ -553,6 +553,19 @@ class TestFutures(NetworkGuardedTestCase):
     def test_older_foreign_label_is_recognised(self):
         self.assertEqual(fetch_data.parse_fut_csv(FUT_CSV)["2026-11-09"], {"foreign": -99})
 
+    def test_unpublished_all_zero_day_is_dropped(self):
+        # TAIFEX lists today with every desk at 0 before it publishes.
+        csv = FUT_CSV + "".join(
+            f"2026/11/11,臺股期貨,{desk},0,0,0,0,0,0,0,0,0,0,0,0\n"
+            for desk in ("自營商", "投信", "外資及陸資"))
+        out = fetch_data.parse_fut_csv(csv)
+        self.assertNotIn("2026-11-11", out)
+        self.assertIn("2026-11-10", out)
+
+    def test_one_desk_at_zero_is_kept(self):
+        csv = FUT_CSV.replace(",85,728041", ",0,0")
+        self.assertEqual(fetch_data.parse_fut_csv(csv)["2026-11-10"]["dealer"], 0)
+
     def test_earliest_sits_inside_the_retention_window(self):
         self.assertEqual(fetch_data.taifex_earliest(date(2026, 11, 11)), date(2023, 11, 12))
         self.assertEqual(fetch_data.taifex_earliest(date(2028, 2, 29)), date(2025, 3, 1))
