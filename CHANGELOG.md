@@ -2,6 +2,14 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.6.0 — 2026-11-24: 籌碼排行 and the daily export
+
+- Add a 籌碼排行 page ranking every stock's latest chips
+- Add MAs and a weekly K switch to the home chart, and swipe to pan it on phones
+- Extend the market margin maintenance ratio back to 2017
+- Add `update_data.sh --export`, writing each day's market summary as JSON to the daily-data repo
+- Fix splits that resume trading the next session, and TAIFEX days listed with every desk at 0
+
 ## v1.5.1 — 2026-11-17
 
 - Show how many stocks sit under the 130% margin call line in the 維持率 tile, with the ex-ETF balance beside 融資餘額
