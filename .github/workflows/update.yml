@@ -1,0 +1,131 @@
+# The daily data refresh, formerly the WSL crontab. web/data/ (the pipeline's
+# whole state) lives in the R2 bucket tw-stock-flow-data: pull it, run
+# scripts/update_data.sh exactly as cron did, push it back.
+#
+# Secrets (Settings -> Secrets and variables -> Actions):
+#   CLOUDFLARE_API_TOKEN   Pages deploy (same token as .env)
+#   CLOUDFLARE_ACCOUNT_ID
+#   R2_ACCESS_KEY_ID       R2 API token, read/write on tw-stock-flow-data only
+#   R2_SECRET_ACCESS_KEY
+#   DAILY_DATA_TOKEN       fine-grained PAT, contents: write on wayne1204/daily-data only
+
+name: Update data
+
+on:
+  schedule:
+    - cron: '0 12 * * 1-5'   # 20:00 Taipei: full refresh
+    - cron: '0 13 * * 1-5'   # 21:00 Taipei: margin patch + daily-data export
+  workflow_dispatch:
+    inputs:
+      run:
+        description: 'full = the 20:00 run; margin = the 21:00 run (--margin-only --export)'
+        type: choice
+        options: [full, margin]
+        default: full
+
+# One run at a time against the bucket; a late run queues instead of overlapping.
+concurrency:
+  group: tw-stock-flow-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    # Under the 6 h job limit, so the always() push below still gets to run.
+    timeout-minutes: 330
+    env:
+      TZ: Asia/Taipei
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Pick run type
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_RUN: ${{ inputs.run }}
+        run: |
+          if [[ "$EVENT" == workflow_dispatch ]]; then run="$INPUT_RUN"
+          elif [[ "$SCHEDULE" == '0 13 * * 1-5' ]]; then run=margin
+          else run=full; fi
+          case "$run" in
+            full)   flags='--bundle --deploy';                         export=0 ;;
+            margin) flags='--margin-only --bundle --deploy --export'; export=1 ;;
+            *) echo "unknown run type: $run" >&2; exit 1 ;;
+          esac
+          echo "run=$run flags=$flags"
+          { echo "flags=$flags"; echo "export=$export"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm i -g wrangler@4
+
+      - name: Install rclone
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+          rclone version | head -n 1
+
+      - name: Pull web/data from R2
+        id: pull
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: scripts/data_sync.sh pull
+
+      - name: Clone daily-data
+        if: steps.mode.outputs.export == '1'
+        env:
+          DAILY_DATA_TOKEN: ${{ secrets.DAILY_DATA_TOKEN }}
+        run: |
+          # The helper reads the token from the environment at each fetch/push,
+          # so it is never written into the clone's .git/config.
+          git config --global credential.https://github.com.helper \
+            '!f() { test "$1" = get && echo username=x-access-token && echo "password=$DAILY_DATA_TOKEN"; }; f'
+          dir="$RUNNER_TEMP/daily-data"
+          git clone -q https://github.com/wayne1204/daily-data.git "$dir"
+          git -C "$dir" config user.name 'github-actions[bot]'
+          git -C "$dir" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          echo "DAILY_DATA_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Update data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DAILY_DATA_TOKEN: ${{ secrets.DAILY_DATA_TOKEN }}
+          FLAGS: ${{ steps.mode.outputs.flags }}
+        run: scripts/update_data.sh $FLAGS
+
+      - name: Show fetch.log
+        if: always()
+        run: cat fetch.log 2>/dev/null || echo "(no fetch.log)"
+
+      # Also after a failed or timed-out fetch, so its new cache entries are kept.
+      # Not after a failed pull: web/data/ would then hold the older, checked-in
+      # taiex-daily.* and push them over the newer copies in R2.
+      - name: Push web/data to R2
+        if: always() && steps.pull.outcome == 'success'
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: scripts/data_sync.sh push
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fetch-log-${{ github.run_id }}
+          path: fetch.log
+          if-no-files-found: ignore
+          retention-days: 30

@@ -61,9 +61,18 @@ pipeline/export_daily.py   →   $DAILY_DATA_DIR/market/*.json    →   每日�
 部署只上傳 `web/` 底下頁面用到的檔案（五個頁面、`css/`、`js/`、`data/` 輸出）；
 專案名稱可用 `CF_PAGES_PROJECT` 覆寫。
 
-每日更新只在執行 cron 的那台機器上跑；機器沒開，網站就停在上一次的資料。最新交易日落後超過 4 天時，
+每日更新只在執行 cron 的那台機器（或下方的 GitHub Actions）上跑；兩者都沒跑，網站就停在上一次的資料。最新交易日落後超過 4 天時，
 各頁標題下方會顯示「最新資料為 N 天前」。快取與輸出檔一律先寫暫存檔再改名，中途被中斷不會留下壞檔；
 讀到損壞的快取會刪除並重抓。Python 只需要 `requests`；`--export` 另需 `jsonschema`（`pip install -r requirements.txt`）。
+
+### 雲端執行（GitHub Actions + R2）
+
+`.github/workflows/update.yml` 在 GitHub Actions 上跑同樣兩次排程（UTC 12:00 / 13:00 = 台北 20:00 / 21:00，
+也可手動 `workflow_dispatch` 選 `full` 或 `margin`）。管線的全部狀態都在 `web/data/`，存放在 Cloudflare R2
+bucket `tw-stock-flow-data`：先 `scripts/data_sync.sh pull`，再跑 `update_data.sh`，最後 `push`（抓取中途失敗也會 push，
+保住已抓到的快取）。`data_sync.sh` 兩個方向都用 `rclone copy`，從不刪除任何一端的檔案；`check` 比對兩邊。
+憑證讀環境變數，本機則從 `.env` 讀 `CLOUDFLARE_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。
+Actions secrets：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`DAILY_DATA_TOKEN`。
 
 ### 每日摘要匯出（`--export`）
 
