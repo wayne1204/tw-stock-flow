@@ -2,19 +2,19 @@
 # Refresh the TAIEX dataset unattended. Written for cron, safe to run by hand.
 #
 # Usage:
-#   scripts/update_data.sh                  Incremental fetch, append to fetch.log
-#   scripts/update_data.sh --start 2026-01  Narrow the fetch window (see pipeline/fetch_data.py)
-#   scripts/update_data.sh --bundle         Also rebuild dist/taiex-atlas-standalone.html
-#   scripts/update_data.sh --commit         git-commit the data files if they changed
-#   scripts/update_data.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
-#   scripts/update_data.sh --margin-only    Stocks: patch in the newest margin only (no rebuild,
+#   scripts/daily_update.sh                  Incremental fetch, append to fetch.log
+#   scripts/daily_update.sh --start 2026-01  Narrow the fetch window (see pipeline/fetch_data.py)
+#   scripts/daily_update.sh --bundle         Also rebuild dist/taiex-atlas-standalone.html
+#   scripts/daily_update.sh --commit         git-commit the data files if they changed
+#   scripts/daily_update.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
+#   scripts/daily_update.sh --margin-only    Stocks: patch in the newest margin only (no rebuild,
 #                                           no backtest); for a run after margin is out (~20:45)
-#   scripts/update_data.sh --export         Refresh MOPS filings (pipeline/fetch_announcements.py),
+#   scripts/daily_update.sh --export         Refresh MOPS filings (pipeline/fetch_announcements.py),
 #                                           then write the day's JSON summary into $DAILY_DATA_DIR
 #                                           (pipeline/export_daily.py), commit and push it
-#   scripts/update_data.sh --mops-only      Skip the market and stock fetches; with --export, a
+#   scripts/daily_update.sh --mops-only      Skip the market and stock fetches; with --export, a
 #                                           morning run that only adds the newest filings
-#   scripts/update_data.sh --quiet          Log only; do not echo progress to stdout
+#   scripts/daily_update.sh --quiet          Log only; do not echo progress to stdout
 #
 # Environment:
 #   NODE    node for pipeline/build_market_backtest.js (default: node on PATH,
@@ -41,7 +41,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 LOG="${LOG:-$ROOT/fetch.log}"
-LOCK="$ROOT/.update_data.lock"
+LOCK="$ROOT/.daily_update.lock"
 MAX_LOG_BYTES=$((5 * 1024 * 1024))
 
 DO_BUNDLE=0
@@ -80,7 +80,7 @@ if [[ -z "$PYTHON" && -x /usr/bin/python3 ]]; then
   PYTHON=/usr/bin/python3
 fi
 if [[ -z "$PYTHON" ]]; then
-  echo "update_data.sh: no python3 found; set PYTHON=/path/to/python3" >&2
+  echo "daily_update.sh: no python3 found; set PYTHON=/path/to/python3" >&2
   exit 1
 fi
 
@@ -95,7 +95,7 @@ say() {  # progress line: always logged, echoed unless --quiet
 }
 
 fail() {  # cron mails whatever lands on stderr, so make it worth reading
-  echo "update_data.sh FAILED: $*" >&2
+  echo "daily_update.sh FAILED: $*" >&2
   echo "--- last 30 lines of $LOG ---" >&2
   tail -n 30 "$LOG" >&2 || true
   exit 1
@@ -105,7 +105,7 @@ fail() {  # cron mails whatever lands on stderr, so make it worth reading
 # rather than queue a second fetcher against the same cache and output files.
 exec 9>"$LOCK"
 if ! flock -n 9; then
-  say "[$(date '+%F %T')] another update_data.sh run holds the lock; skipping"
+  say "[$(date '+%F %T')] another daily_update.sh run holds the lock; skipping"
   exit 0
 fi
 
@@ -128,7 +128,7 @@ elif [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
     say "  stock margin patched"
   else
     say "  WARNING: fetch_stocks.py --margin-only exited non-zero (see $LOG)"
-    echo "update_data.sh: fetch_stocks.py --margin-only failed; market data still updated" >&2
+    echo "daily_update.sh: fetch_stocks.py --margin-only failed; market data still updated" >&2
   fi
 elif [[ -s config/stocks.txt ]]; then
   if "$PYTHON" pipeline/fetch_stocks.py >>"$LOG" 2>&1; then
@@ -140,11 +140,11 @@ elif [[ -s config/stocks.txt ]]; then
       say "  market backtest rebuilt"
     else
       say "  WARNING: build_market_backtest.js failed (see $LOG)"
-      echo "update_data.sh: build_market_backtest.js failed; backtest.html keeps its last summary" >&2
+      echo "daily_update.sh: build_market_backtest.js failed; backtest.html keeps its last summary" >&2
     fi
   else
     say "  WARNING: fetch_stocks.py exited non-zero (see $LOG)"
-    echo "update_data.sh: fetch_stocks.py failed; market data still updated" >&2
+    echo "daily_update.sh: fetch_stocks.py failed; market data still updated" >&2
   fi
 fi
 
@@ -224,7 +224,7 @@ export_daily() {
 
 if (( DO_EXPORT )); then
   if ! export_daily; then
-    echo "update_data.sh: export to DAILY_DATA_DIR failed; site data still updated (see $LOG)" >&2
+    echo "daily_update.sh: export to DAILY_DATA_DIR failed; site data still updated (see $LOG)" >&2
   fi
 fi
 

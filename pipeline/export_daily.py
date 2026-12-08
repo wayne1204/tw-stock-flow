@@ -11,7 +11,7 @@ Reads only what the pipeline has already written (no network):
     <out>/portfolio/latest.json  the holdings (Portfolio-Tracker's export, same repo)
 
 and writes, atomically, into $DAILY_DATA_DIR (a checkout of the private
-daily-data repo; scripts/update_data.sh --export commits and pushes it):
+daily-data repo; scripts/daily_update.sh --export commits and pushes it):
 
     market/<as_of>.json          that session's summary
     market/latest.json           the same, under a fixed name

@@ -5,9 +5,9 @@
 # (.github/workflows/update.yml).
 #
 # Usage:
-#   scripts/data_sync.sh pull    R2 -> web/data/ (before scripts/update_data.sh)
-#   scripts/data_sync.sh push    web/data/ -> R2 (after it; unchanged files are skipped)
-#   scripts/data_sync.sh check   Compare the two by size and checksum; changes nothing
+#   scripts/r2_sync.sh pull    R2 -> web/data/ (before scripts/daily_update.sh)
+#   scripts/r2_sync.sh push    web/data/ -> R2 (after it; unchanged files are skipped)
+#   scripts/r2_sync.sh check   Compare the two by size and checksum; changes nothing
 #
 # Both directions use `rclone copy`, never `sync`: nothing is ever deleted on
 # either side, so a run that lost files cannot wipe the remote cache.
@@ -29,7 +29,7 @@ cd "$ROOT"
 
 case "${1:-}" in
   pull|push|check) ;;
-  *) echo "usage: scripts/data_sync.sh pull|push|check" >&2; exit 2 ;;
+  *) echo "usage: scripts/r2_sync.sh pull|push|check" >&2; exit 2 ;;
 esac
 
 env_or_dotenv() {  # print $1 from the environment, else from ./.env
@@ -47,12 +47,12 @@ SECRET="$(env_or_dotenv R2_SECRET_ACCESS_KEY)"
 BUCKET="$(env_or_dotenv R2_BUCKET)"; BUCKET="${BUCKET:-tw-stock-flow-bucket}"
 R2_MAX_BYTES="$(env_or_dotenv R2_MAX_BYTES)"; R2_MAX_BYTES="${R2_MAX_BYTES:-9000000000}"
 for v in ACCOUNT_ID KEY_ID SECRET; do
-  [[ -n "${!v}" ]] || { echo "data_sync.sh: CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be set" >&2; exit 1; }
+  [[ -n "${!v}" ]] || { echo "r2_sync.sh: CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be set" >&2; exit 1; }
 done
 
 RCLONE="${RCLONE:-$(command -v rclone || true)}"
 [[ -z "$RCLONE" && -x "$HOME/.local/bin/rclone" ]] && RCLONE="$HOME/.local/bin/rclone"
-[[ -n "$RCLONE" ]] || { echo "data_sync.sh: rclone not found; install it or set RCLONE=/path" >&2; exit 1; }
+[[ -n "$RCLONE" ]] || { echo "r2_sync.sh: rclone not found; install it or set RCLONE=/path" >&2; exit 1; }
 
 export RCLONE_CONFIG_R2_TYPE=s3
 export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
@@ -81,9 +81,9 @@ case "${1:-}" in
     # R2 has no spending cap, so stop here instead: refuse to upload once the
     # bucket nears the 10 GB free tier. A day adds ~5 MB, so 9 GB leaves room.
     used="$("$RCLONE" size "$REMOTE" --json --fast-list | grep -o '"bytes":[0-9]*' | cut -d: -f2)"
-    [[ -n "$used" ]] || { echo "data_sync.sh: could not read the bucket size; not pushing" >&2; exit 1; }
+    [[ -n "$used" ]] || { echo "r2_sync.sh: could not read the bucket size; not pushing" >&2; exit 1; }
     if (( used > R2_MAX_BYTES )); then
-      echo "data_sync.sh: bucket holds $((used / 1000000)) MB, over R2_MAX_BYTES ($((R2_MAX_BYTES / 1000000)) MB); not pushing" >&2
+      echo "r2_sync.sh: bucket holds $((used / 1000000)) MB, over R2_MAX_BYTES ($((R2_MAX_BYTES / 1000000)) MB); not pushing" >&2
       exit 1
     fi
     echo "bucket holds $((used / 1000000)) MB of $((R2_MAX_BYTES / 1000000)) MB allowed"

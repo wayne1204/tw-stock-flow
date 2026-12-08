@@ -14,11 +14,12 @@ run merges what it gets into a store that keeps the history:
                                      day each report was first seen
 
 The whole market is stored, not just the watchlist: which stocks matter is the
-export's question (pipeline/export_daily.py), and web/data/raw/ never leaves
-this machine. Four requests per run.
+export's question (pipeline/export_daily.py), and web/data/raw/ is never
+published: it lives only in web/data/ and its R2 mirror (scripts/r2_sync.sh).
+Four requests per run.
 
 A source that fails is reported and skipped; the others are still merged. The
-exit code is non-zero when any source failed, so update_data.sh logs a warning.
+exit code is non-zero when any source failed, so daily_update.sh logs a warning.
 """
 
 import json

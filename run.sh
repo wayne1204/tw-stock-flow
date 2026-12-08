@@ -26,7 +26,7 @@
 # repo root, where this script runs; its D1 binding and GOOGLE_CLIENT_ID are
 # set once in the Pages project settings.
 # web/data/raw/, fetch.log, tests and notes never leave this machine. The project
-# is created on first deploy. Safe to call from cron via scripts/update_data.sh --deploy.
+# is created on first deploy. Safe to call from cron via scripts/daily_update.sh --deploy.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"

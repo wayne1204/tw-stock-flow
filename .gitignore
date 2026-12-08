@@ -33,8 +33,8 @@ vendor/
 *.swp
 .claude/settings.local.json
 
-# Cron lock for scripts/update_data.sh
-.update_data.lock
+# Cron lock for scripts/daily_update.sh
+.daily_update.lock
 
 # Cloudflare credentials for ./run.sh deploy
 .env

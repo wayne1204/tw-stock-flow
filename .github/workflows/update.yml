@@ -1,6 +1,6 @@
 # The daily data refresh, formerly the WSL crontab. web/data/ (the pipeline's
 # whole state) lives in the R2 bucket tw-stock-flow-bucket: pull it, run
-# scripts/update_data.sh exactly as cron did, push it back.
+# scripts/daily_update.sh exactly as cron did, push it back.
 #
 # Secrets (Settings -> Secrets and variables -> Actions):
 #   CLOUDFLARE_API_TOKEN   Pages deploy (same token as .env)
@@ -84,7 +84,7 @@ jobs:
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: scripts/data_sync.sh pull
+        run: scripts/r2_sync.sh pull
 
       - name: Clone daily-data
         if: steps.mode.outputs.export == '1'
@@ -106,7 +106,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DAILY_DATA_TOKEN: ${{ secrets.DAILY_DATA_TOKEN }}
           FLAGS: ${{ steps.mode.outputs.flags }}
-        run: scripts/update_data.sh $FLAGS
+        run: scripts/daily_update.sh $FLAGS
 
       - name: Show fetch.log
         if: always()
@@ -120,7 +120,7 @@ jobs:
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: scripts/data_sync.sh push
+        run: scripts/r2_sync.sh push
 
       - uses: actions/upload-artifact@v4
         if: always()
