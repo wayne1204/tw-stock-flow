@@ -16,7 +16,7 @@
 #   CLOUDFLARE_ACCOUNT_ID   R2 endpoint https://<id>.r2.cloudflarestorage.com
 #   R2_ACCESS_KEY_ID        R2 API token scoped to the bucket (read/write)
 #   R2_SECRET_ACCESS_KEY
-#   R2_BUCKET               default: tw-stock-flow-data
+#   R2_BUCKET               default: tw-stock-flow-bucket
 #   R2_MAX_BYTES            push refuses once the bucket holds more (default 9 GB, under the free 10 GB)
 #   RCLONE                  rclone binary (default: on PATH, else ~/.local/bin/rclone)
 #
@@ -44,7 +44,7 @@ env_or_dotenv() {  # print $1 from the environment, else from ./.env
 ACCOUNT_ID="$(env_or_dotenv CLOUDFLARE_ACCOUNT_ID)"
 KEY_ID="$(env_or_dotenv R2_ACCESS_KEY_ID)"
 SECRET="$(env_or_dotenv R2_SECRET_ACCESS_KEY)"
-BUCKET="$(env_or_dotenv R2_BUCKET)"; BUCKET="${BUCKET:-tw-stock-flow-data}"
+BUCKET="$(env_or_dotenv R2_BUCKET)"; BUCKET="${BUCKET:-tw-stock-flow-bucket}"
 R2_MAX_BYTES="$(env_or_dotenv R2_MAX_BYTES)"; R2_MAX_BYTES="${R2_MAX_BYTES:-9000000000}"
 for v in ACCOUNT_ID KEY_ID SECRET; do
   [[ -n "${!v}" ]] || { echo "data_sync.sh: CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be set" >&2; exit 1; }

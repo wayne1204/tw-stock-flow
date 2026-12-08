@@ -54,7 +54,7 @@ pip install -r requirements.txt   # requests；--export 另需 jsonschema
 
 ### GitHub Actions + Cloudflare R2
 
-`.github/workflows/update.yml` 於 UTC 12:00 / 13:00（台北 20:00 / 21:00）執行，並支援手動 `workflow_dispatch`（`full` / `margin`）。`scripts/data_sync.sh` 透過 `rclone copy`（不刪檔）將 `web/data/` 同步至 R2 bucket `tw-stock-flow-data`。
+`.github/workflows/update.yml` 於 UTC 12:00 / 13:00（台北 20:00 / 21:00）執行，並支援手動 `workflow_dispatch`（`full` / `margin`）。`scripts/data_sync.sh` 透過 `rclone copy`（不刪檔）將 `web/data/` 同步至 R2 bucket `tw-stock-flow-bucket`。
 
 - 本機 `.env`：`CLOUDFLARE_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（選用 `DAILY_DATA_DIR`）
 - Actions Secrets：上述三項加上 `CLOUDFLARE_API_TOKEN`、`DAILY_DATA_TOKEN`

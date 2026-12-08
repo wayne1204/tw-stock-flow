@@ -1,11 +1,11 @@
 # The daily data refresh, formerly the WSL crontab. web/data/ (the pipeline's
-# whole state) lives in the R2 bucket tw-stock-flow-data: pull it, run
+# whole state) lives in the R2 bucket tw-stock-flow-bucket: pull it, run
 # scripts/update_data.sh exactly as cron did, push it back.
 #
 # Secrets (Settings -> Secrets and variables -> Actions):
 #   CLOUDFLARE_API_TOKEN   Pages deploy (same token as .env)
 #   CLOUDFLARE_ACCOUNT_ID
-#   R2_ACCESS_KEY_ID       R2 API token, read/write on tw-stock-flow-data only
+#   R2_ACCESS_KEY_ID       R2 API token, read/write on tw-stock-flow-bucket only
 #   R2_SECRET_ACCESS_KEY
 #   DAILY_DATA_TOKEN       fine-grained PAT, contents: write on wayne1204/daily-data only
 
