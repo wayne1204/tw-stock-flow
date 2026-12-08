@@ -73,10 +73,12 @@ jobs:
           node-version: '24'
       - run: npm i -g wrangler@4
 
+      # The official static binary: seconds, where apt-get update took ~5 min.
       - name: Install rclone
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq rclone
+          curl -fsSL -o "$RUNNER_TEMP/rclone.zip" https://downloads.rclone.org/rclone-current-linux-amd64.zip
+          unzip -q -j "$RUNNER_TEMP/rclone.zip" '*/rclone' -d "$RUNNER_TEMP/rclone"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone/rclone" /usr/local/bin/rclone
           rclone version | head -n 1
 
       - name: Pull web/data from R2
