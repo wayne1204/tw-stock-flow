@@ -1,0 +1,54 @@
+# Run the whole suite (npm test: JS suites, scripts/verify.js, the Python
+# unittests) on every push to main and on every pull request, so a PR shows a
+# pass/fail check before it is merged. No secrets and no network fetches: the
+# suites read the data snapshot committed under web/data/ plus the raw-cache
+# fixtures in tests/fixtures/raw/.
+#
+# The snapshot must carry every field the page tests expect; after adding a
+# column to taiex-daily, commit a fresh chore(data) snapshot or CI goes red.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or PR supersedes the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # package-lock.json is gitignored, so install from package.json.
+      - run: npm install --no-audit --no-fund
+
+      # web/data/raw/ is gitignored (it lives in R2); the Python suites read a
+      # handful of cached responses from it, kept in tests/fixtures/raw/.
+      - name: Seed the raw cache from test fixtures
+        run: mkdir -p web/data/raw && cp -r tests/fixtures/raw/. web/data/raw/
+
+      - run: npm test
