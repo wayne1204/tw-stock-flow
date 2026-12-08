@@ -107,6 +107,8 @@ function runProcess(suiteName, cmd, args, opts = {}) {
       { missing: fs.existsSync(py) ? null : "tests/py/fetch_test.py not present" });
     runProcess("fetch_stocks.py — parsers (python unittest)", python,
       [path.join(PY_TESTS_DIR, "stock_fetch_test.py")]);
+    runProcess("fetch_announcements.py — MOPS parsers & stores (python unittest)", python,
+      [path.join(PY_TESTS_DIR, "mops_test.py")]);
   }
   if (!filter || "export".includes(filter) || filter.includes("export")) {
     const venvPy = path.join(ROOT, ".venv", "bin", "python");

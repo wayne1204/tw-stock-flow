@@ -9,8 +9,11 @@
 #   scripts/update_data.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
 #   scripts/update_data.sh --margin-only    Stocks: patch in the newest margin only (no rebuild,
 #                                           no backtest); for a run after margin is out (~20:45)
-#   scripts/update_data.sh --export         Write the day's JSON summary into $DAILY_DATA_DIR
+#   scripts/update_data.sh --export         Refresh MOPS filings (pipeline/fetch_announcements.py),
+#                                           then write the day's JSON summary into $DAILY_DATA_DIR
 #                                           (pipeline/export_daily.py), commit and push it
+#   scripts/update_data.sh --mops-only      Skip the market and stock fetches; with --export, a
+#                                           morning run that only adds the newest filings
 #   scripts/update_data.sh --quiet          Log only; do not echo progress to stdout
 #
 # Environment:
@@ -46,6 +49,7 @@ DO_COMMIT=0
 DO_DEPLOY=0
 DO_EXPORT=0
 MARGIN_ONLY=0
+MOPS_ONLY=0
 QUIET=0
 START_ARGS=()
 
@@ -57,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     --export) DO_EXPORT=1; shift ;;
     --quiet)  QUIET=1; shift ;;
     --margin-only) MARGIN_ONLY=1; shift ;;
+    --mops-only) MOPS_ONLY=1; shift ;;
     --start)  START_ARGS=(--start "$2"); shift 2 ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -106,13 +111,17 @@ fi
 
 say "[$(date '+%F %T')] update start (python: $PYTHON)"
 
-if ! "$PYTHON" pipeline/fetch_data.py "${START_ARGS[@]}" >>"$LOG" 2>&1; then
+if (( MOPS_ONLY )); then
+  say "  --mops-only: market and stock fetches skipped"
+elif ! "$PYTHON" pipeline/fetch_data.py "${START_ARGS[@]}" >>"$LOG" 2>&1; then
   fail "fetch_data.py exited non-zero"
 fi
 
 # The watchlist is optional; a failure here is reported but does not block the
 # market-level refresh and deploy below.
-if [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
+if (( MOPS_ONLY )); then
+  :
+elif [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
   # The rest of each stock file was built by the last full run; only margin
   # was missing, so skip the rebuild and the backtest (it reads no margin).
   if "$PYTHON" pipeline/fetch_stocks.py --margin-only >>"$LOG" 2>&1; then
@@ -139,7 +148,7 @@ elif [[ -s config/stocks.txt ]]; then
   fi
 fi
 
-if (( DO_BUNDLE )); then
+if (( DO_BUNDLE && ! MOPS_ONLY )); then
   if ! "$PYTHON" pipeline/bundle.py >>"$LOG" 2>&1; then
     fail "bundle.py exited non-zero"
   fi
@@ -174,6 +183,13 @@ export_daily() {
     dir="${dir%\"}"; dir="${dir#\"}"; dir="${dir/#\~/$HOME}"
   fi
   [[ -n "$dir" && -d "$dir/.git" ]] || { say "  WARNING: --export needs DAILY_DATA_DIR set to a git clone"; return 1; }
+  # The filings the summary lists. Four requests; a source that is down is a
+  # warning and the export still runs on what the store already holds.
+  if "$PYTHON" pipeline/fetch_announcements.py >>"$LOG" 2>&1; then
+    say "  MOPS filings refreshed"
+  else
+    say "  WARNING: fetch_announcements.py reported a failed source (see $LOG)"
+  fi
   # Never sit at a credential prompt under cron.
   export GIT_TERMINAL_PROMPT=0
   # Pull before writing, so the rebase never meets uncommitted files.

@@ -97,6 +97,23 @@ SC_ROWS = [
 ]
 
 
+def news(symbol, d, subject, t="14:30:00", name=None):
+    return {"symbol": symbol, "name": name, "board": "L", "date": d, "time": t,
+            "subject": subject, "clause": "第51款", "event_date": d, "detail": "說明"}
+
+
+def revenue(symbol, period, first_seen, rev=1_000_000):
+    return {"symbol": symbol, "name": None, "board": "L", "period": period, "revenue": rev,
+            "mom_pct": 1.5, "yoy_pct": -2.25, "ytd_yoy_pct": 10.0, "first_seen": first_seen}
+
+
+def mops_stores(news_items=(), revenue_items=(), fetched="2026-11-24"):
+    f = {"news-L": fetched} if fetched else {}
+    return {"news": {"fetched": dict(f), "items": list(news_items)},
+            "revenue": {"fetched": {"revenue-L": fetched} if fetched else {},
+                        "items": list(revenue_items)}}
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         p = patch.object(fetch_data.SESSION, "get", side_effect=_no_network)
@@ -104,10 +121,11 @@ class Base(unittest.TestCase):
         self.addCleanup(p.stop)
         self.stocks = {"2330": stock("2330", "台積電"), "2327": stock("2327", "國巨")}
 
-    def build(self, rows=None, sc="default", codes=("2330", "2327")):
+    def build(self, rows=None, sc="default", codes=("2330", "2327"), held=(), stores="default"):
         sc = screener_doc(SC_ROWS) if sc == "default" else sc
+        stores = mops_stores() if stores == "default" else stores
         return ex.build(rows or market(), sc, list(codes), now=NOW,
-                        load=lambda c: self.stocks.get(c, {}))
+                        load=lambda c: self.stocks.get(c, {}), held=held, stores=stores)
 
 
 class TestShape(Base):
@@ -123,7 +141,8 @@ class TestShape(Base):
         self.assertEqual(doc["errors"], [])
         d = doc["data"]
         self.assertEqual(set(d), {"taiex", "institutional", "margin", "futures", "drawdown",
-                                  "watchlist", "screener_highlights", "staleness_days"})
+                                  "watchlist", "screener_highlights", "announcements",
+                                  "staleness_days"})
         self.assertEqual(set(d["taiex"]), {"close", "change", "change_pct", "turnover_twd"})
         self.assertEqual(set(d["institutional"]), {"foreign", "trust", "dealer", "total"})
         self.assertEqual(set(d["margin"]), {"balance", "change", "maintenance_ratio"})
@@ -131,8 +150,9 @@ class TestShape(Base):
         self.assertEqual(set(d["drawdown"]), {"in_correction", "peak_date", "peak", "trough",
                                               "from_peak_pct", "days"})
         for w in d["watchlist"]:
-            self.assertEqual(set(w), {"symbol", "name", "close", "change_pct", "foreign_net",
-                                      "trust_net", "foreign_streak", "margin_change"})
+            self.assertEqual(set(w), {"symbol", "name", "held", "close", "change_pct",
+                                      "foreign_net", "trust_net", "foreign_streak",
+                                      "margin_change"})
         self.assertEqual(set(d["screener_highlights"]),
                          {"foreign_buy_streak", "trust_buy_streak", "main_force_5d"})
         json.dumps(doc, allow_nan=False)    # strict JSON: no NaN / Infinity
@@ -148,7 +168,7 @@ class TestShape(Base):
         self.assertEqual(d["futures"], {"foreign_net_oi": -20000, "change": 1000})
         self.assertEqual(d["staleness_days"], 0)
         self.assertEqual(d["watchlist"][0], {
-            "symbol": "2330", "name": "台積電", "close": 11.0, "change_pct": 10.0,
+            "symbol": "2330", "name": "台積電", "held": False, "close": 11.0, "change_pct": 10.0,
             # Net buying in TWD at the day's close; margin change stays in lots.
             "foreign_net": 1_100_000, "trust_net": -55_000, "foreign_streak": 3,
             "margin_change": 3})
@@ -230,7 +250,7 @@ class TestNulls(Base):
         stale, missing = doc["data"]["watchlist"]
         self.assertEqual(stale["name"], "國巨")
         self.assertIsNone(stale["close"])
-        self.assertEqual(missing, {"symbol": "9999", "name": None, "close": None,
+        self.assertEqual(missing, {"symbol": "9999", "name": None, "held": False, "close": None,
                                    "change_pct": None, "foreign_net": None, "trust_net": None,
                                    "foreign_streak": None, "margin_change": None})
         self.assertEqual(len(doc["errors"]), 2)
@@ -245,6 +265,83 @@ class TestNulls(Base):
         rows = [r[:4] + [None, None, 0, None, None, 0, None, None] for r in SC_ROWS]
         h = self.build(sc=screener_doc(rows))["data"]["screener_highlights"]
         self.assertIsNone(h)
+
+
+class TestHoldings(Base):
+    def write_portfolio(self, d, data):
+        os.makedirs(os.path.join(d, "portfolio"))
+        with open(os.path.join(d, "portfolio", "latest.json"), "w", encoding="utf-8") as f:
+            json.dump({"data": data}, f)
+
+    def test_reads_every_tw_holding(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_portfolio(d, {"holdings": [
+                {"symbol": "006208", "market": "TW"}, {"symbol": "VTI", "market": "US"},
+                {"symbol": "00631L", "market": "TW"}, {"symbol": "2330", "market": "TW"},
+                {"symbol": "TSM", "market": "US"}, {"symbol": "BTC", "market": "CRYPTO"},
+                {"symbol": "2881A", "market": "TW"}]})       # preferred share: no stock file
+            errors = []
+            self.assertEqual(ex.read_holdings(d, errors), ["006208", "00631L", "2330"])
+            self.assertEqual(errors, [])
+
+    def test_older_export_falls_back_to_positions_and_alerts(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_portfolio(d, {
+                "positions": [{"symbol": "0050", "market": "TW"}, {"symbol": "GOOG", "market": "US"}],
+                "alerts": [{"symbol": "3443"}, {"symbol": "NVDA"}, {"symbol": "0050"}]})
+            errors = []
+            self.assertEqual(ex.read_holdings(d, errors), ["0050", "3443"])
+            self.assertIn("no holdings list", errors[0])
+
+    def test_missing_portfolio_is_noted_not_fatal(self):
+        with tempfile.TemporaryDirectory() as d:
+            errors = []
+            self.assertEqual(ex.read_holdings(d, errors), [])
+            self.assertIn("portfolio/latest.json", errors[0])
+
+    def test_holdings_join_the_watchlist_after_stocks_txt(self):
+        self.stocks["0050"] = stock("0050", "元大台灣50")
+        doc = self.build(held=["0050", "2330"])
+        w = doc["data"]["watchlist"]
+        self.assertEqual([(x["symbol"], x["held"]) for x in w],
+                         [("2330", True), ("2327", False), ("0050", True)])
+
+
+class TestAnnouncements(Base):
+    # NOW is Tuesday 2026-11-24, so the window opens on Monday the 23rd.
+    def test_window_followed_stocks_and_held_flag(self):
+        stores = mops_stores(
+            news_items=[news("2330", "2026-11-20", "上週五"),             # before the window
+                        news("2330", "2026-11-23", "董事會決議", t="17:05:00"),
+                        news("0050", "2026-11-24", "收益分配", t="08:30:10"),
+                        news("1101", "2026-11-24", "not followed")],
+            revenue_items=[revenue("2330", "2026-10", "2026-11-10"),     # seen earlier
+                           revenue("2327", "2026-10", "2026-11-23"),
+                           revenue("1101", "2026-10", "2026-11-24")])
+        a = self.build(held=["0050"], stores=stores)["data"]["announcements"]
+        self.assertEqual(a["since"], "2026-11-23")
+        self.assertEqual([(n["symbol"], n["subject"], n["held"]) for n in a["news"]],
+                         [("0050", "收益分配", True), ("2330", "董事會決議", False)])
+        self.assertEqual(set(a["news"][0]), {"symbol", "name", "held", "date", "time", "subject",
+                                             "clause", "event_date", "detail"})
+        self.assertEqual([(r["symbol"], r["revenue"], r["yoy_pct"]) for r in a["revenue"]],
+                         [("2327", 1_000_000, -2.25)])
+
+    def test_monday_reaches_back_to_friday(self):
+        self.assertEqual(ex.previous_weekday(datetime(2026, 11, 23).date()).isoformat(),
+                         "2026-11-20")
+
+    def test_no_store_is_null_with_a_reason(self):
+        doc = self.build(stores=mops_stores(fetched=None))
+        self.assertIsNone(doc["data"]["announcements"])
+        self.assertEqual(doc["status"], "partial")
+        self.assertIn("fetch_announcements.py", doc["errors"][0])
+
+    def test_stale_store_still_exports_but_says_so(self):
+        doc = self.build(stores=mops_stores(fetched="2026-11-18"))
+        self.assertEqual(doc["data"]["announcements"]["news"], [])
+        self.assertEqual(doc["errors"], ["announcements: news last fetched 2026-11-18",
+                                         "announcements: revenue last fetched 2026-11-18"])
 
 
 class TestBackfill(Base):

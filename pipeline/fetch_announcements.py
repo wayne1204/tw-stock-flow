@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""
+MOPS filings for every listed company: material news (重大訊息) and monthly
+revenue (月營收), from the TWSE and TPEx open-data gateways.
+
+    python3 pipeline/fetch_announcements.py
+
+Each endpoint returns only its newest batch -- news: the companies' latest
+day of announcements; revenue: the latest month reported so far -- so every
+run merges what it gets into a store that keeps the history:
+
+    web/data/raw/mops/news.json      the last KEEP_NEWS_DAYS days of announcements
+    web/data/raw/mops/revenue.json   the last KEEP_REVENUE_MONTHS months, with the
+                                     day each report was first seen
+
+The whole market is stored, not just the watchlist: which stocks matter is the
+export's question (pipeline/export_daily.py), and web/data/raw/ never leaves
+this machine. Four requests per run.
+
+A source that fails is reported and skipped; the others are still merged. The
+exit code is non-zero when any source failed, so update_data.sh logs a warning.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+from datetime import date, timedelta
+
+import requests
+
+import fetch_data as fd
+
+TWSE_API = "https://openapi.twse.com.tw/v1/opendata"
+TPEX_API = "https://www.tpex.org.tw/openapi/v1"
+
+# (kind, board) -> URL. L = 上市 (TWSE), O = 上櫃 (TPEx).
+SOURCES = {
+    ("news", "L"): f"{TWSE_API}/t187ap04_L",
+    ("news", "O"): f"{TPEX_API}/mopsfin_t187ap04_O",
+    ("revenue", "L"): f"{TWSE_API}/t187ap05_L",
+    ("revenue", "O"): f"{TPEX_API}/mopsfin_t187ap05_O",
+}
+
+MOPS_DIR = os.path.join(fd.RAW_DIR, "mops")
+NEWS_STORE = os.path.join(MOPS_DIR, "news.json")
+REVENUE_STORE = os.path.join(MOPS_DIR, "revenue.json")
+
+KEEP_NEWS_DAYS = 60
+KEEP_REVENUE_MONTHS = 3
+DETAIL_CHARS = 300      # 說明 can run to pages; the brief needs the gist
+
+# Column names. TWSE spells them in Chinese (主旨 with a trailing space, which
+# norm_keys strips). TPEx's mopsfin_t187ap05_O uses the same Chinese names; its
+# news feed has not been checked against a live response, so the common
+# English spellings are accepted too.
+NEWS_COLS = {
+    "symbol": ("公司代號", "SecuritiesCompanyCode", "CompanyCode"),
+    "name": ("公司名稱", "CompanyName"),
+    "date": ("發言日期", "SpeechDate", "Date"),
+    "time": ("發言時間", "SpeechTime", "Time"),
+    "subject": ("主旨", "Subject"),
+    "clause": ("符合條款", "Terms", "Clause"),
+    "event_date": ("事實發生日", "FactDate", "OccurrenceDate"),
+    "detail": ("說明", "Description", "Explanation"),
+}
+REVENUE_COLS = {
+    "symbol": ("公司代號", "SecuritiesCompanyCode", "CompanyCode"),
+    "name": ("公司名稱", "CompanyName"),
+    "period": ("資料年月", "DataYearMonth"),
+    "revenue": ("營業收入-當月營收",),
+    "mom_pct": ("營業收入-上月比較增減(%)",),
+    "yoy_pct": ("營業收入-去年同月增減(%)",),
+    "ytd_yoy_pct": ("累計營業收入-前期比較增減(%)",),
+}
+
+
+# --------------------------------------------------------------------------
+# Parsing
+# --------------------------------------------------------------------------
+
+def norm_keys(row):
+    return {str(k).strip(): v for k, v in row.items()}
+
+
+def pick(row, names):
+    for n in names:
+        if n in row and row[n] not in (None, ""):
+            return row[n]
+    return None
+
+
+def roc_date(raw):
+    """'1151207' (ROC YYYMMDD) -> '2026-12-07'; also '115/12/07' and Gregorian forms."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    m = re.fullmatch(r"(\d{2,3})(\d{2})(\d{2})", s)
+    if m:
+        try:
+            return date(int(m.group(1)) + 1911, int(m.group(2)), int(m.group(3))).isoformat()
+        except ValueError:
+            return None
+    return fd.parse_twse_date(s)
+
+
+def roc_period(raw):
+    """'11510' (ROC YYYMM) -> '2026-10'."""
+    s = str(raw or "").strip()
+    m = re.fullmatch(r"(\d{2,3})(\d{2})", s) or re.fullmatch(r"(\d{2,4})[/\-](\d{1,2})", s)
+    if not m:
+        return None
+    y, mo = int(m.group(1)), int(m.group(2))
+    y = y + 1911 if y < 1911 else y
+    return f"{y:04d}-{mo:02d}" if 1 <= mo <= 12 else None
+
+
+def clock(raw):
+    """'83010' -> '08:30:10'."""
+    s = str(raw or "").strip().replace(":", "")
+    if not re.fullmatch(r"\d{3,6}", s):
+        return None
+    s = s.zfill(6)
+    return f"{s[:2]}:{s[2:4]}:{s[4:]}"
+
+
+def squeeze(text, limit=DETAIL_CHARS):
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    return s if len(s) <= limit else s[:limit - 1].rstrip() + "…"
+
+
+def parse_news(rows, board):
+    out, skipped = [], 0
+    for raw in rows:
+        r = norm_keys(raw)
+        sym = str(pick(r, NEWS_COLS["symbol"]) or "").strip()
+        d = roc_date(pick(r, NEWS_COLS["date"]))
+        subject = squeeze(pick(r, NEWS_COLS["subject"]), 200)
+        if not sym or not d or not subject:
+            skipped += 1
+            continue
+        out.append({"symbol": sym, "name": (str(pick(r, NEWS_COLS["name"]) or "").strip() or None),
+                    "board": board, "date": d, "time": clock(pick(r, NEWS_COLS["time"])),
+                    "subject": subject,
+                    "clause": (str(pick(r, NEWS_COLS["clause"]) or "").strip() or None),
+                    "event_date": roc_date(pick(r, NEWS_COLS["event_date"])),
+                    "detail": squeeze(pick(r, NEWS_COLS["detail"])) or None})
+    return out, skipped
+
+
+def _pct(v):
+    n = fd.parse_num(v)
+    return None if n is None else round(n, 2)
+
+
+def parse_revenue(rows, board):
+    out, skipped = [], 0
+    for raw in rows:
+        r = norm_keys(raw)
+        sym = str(pick(r, REVENUE_COLS["symbol"]) or "").strip()
+        period = roc_period(pick(r, REVENUE_COLS["period"]))
+        if not sym or not period:
+            skipped += 1
+            continue
+        k = fd.parse_num(pick(r, REVENUE_COLS["revenue"]))     # 千元
+        out.append({"symbol": sym, "name": (str(pick(r, REVENUE_COLS["name"]) or "").strip() or None),
+                    "board": board, "period": period,
+                    "revenue": None if k is None else int(round(k * 1000)),
+                    "mom_pct": _pct(pick(r, REVENUE_COLS["mom_pct"])),
+                    "yoy_pct": _pct(pick(r, REVENUE_COLS["yoy_pct"])),
+                    "ytd_yoy_pct": _pct(pick(r, REVENUE_COLS["ytd_yoy_pct"]))})
+    return out, skipped
+
+
+# --------------------------------------------------------------------------
+# The stores
+# --------------------------------------------------------------------------
+
+def load_store(path):
+    """{'fetched': {source: date}, 'items': [...]}; empty when absent or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            s = json.load(f)
+        if isinstance(s, dict) and isinstance(s.get("items"), list):
+            s.setdefault("fetched", {})
+            return s
+    except (OSError, ValueError):
+        pass
+    return {"fetched": {}, "items": []}
+
+
+def news_key(n):
+    return (n["symbol"], n["date"], n.get("time") or "", n["subject"])
+
+
+def merge_news(store, items, today, keep_days=KEEP_NEWS_DAYS):
+    """Add new announcements, drop ones older than keep_days. Returns how many were new."""
+    have = {news_key(n): n for n in store["items"]}
+    added = 0
+    for n in items:
+        k = news_key(n)
+        if k not in have:
+            added += 1
+        have[k] = n
+    cutoff = (today - timedelta(days=keep_days)).isoformat()
+    store["items"] = sorted((n for n in have.values() if n["date"] >= cutoff),
+                            key=lambda n: (n["date"], n.get("time") or "", n["symbol"]))
+    return added
+
+
+def merge_revenue(store, items, today, keep_months=KEEP_REVENUE_MONTHS):
+    """
+    Upsert by (symbol, period). first_seen is the day a report first appeared
+    here -- the feed carries no per-company filing date -- and is kept across
+    later runs that refresh its figures.
+    """
+    have = {(r["symbol"], r["period"]): r for r in store["items"]}
+    added = 0
+    for r in items:
+        k = (r["symbol"], r["period"])
+        old = have.get(k)
+        if old is None:
+            added += 1
+        have[k] = dict(r, first_seen=old["first_seen"] if old else today.isoformat())
+    periods = sorted({r["period"] for r in have.values()}, reverse=True)[:keep_months]
+    store["items"] = sorted((r for r in have.values() if r["period"] in periods),
+                            key=lambda r: (r["period"], r["symbol"]))
+    return added
+
+
+def save_store(path, store):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd.write_atomic(path, json.dumps(store, ensure_ascii=False, indent=1))
+
+
+# --------------------------------------------------------------------------
+# Fetching
+# --------------------------------------------------------------------------
+
+def get_rows(url, get=None):
+    """The endpoint's JSON array, with the same retry/backoff as fetch_data.fetch."""
+    get = get or fd.SESSION.get
+    delay, last = 2.0, None
+    for attempt in range(fd.MAX_RETRIES):
+        try:
+            r = get(url, timeout=60, headers={"Accept": "application/json"})
+            if r.status_code == 429 or r.status_code >= 500:
+                raise requests.HTTPError(f"HTTP {r.status_code}")
+            r.raise_for_status()
+            if r.text.lstrip().startswith("<"):
+                raise ValueError("got HTML instead of JSON (rate limited or under maintenance)")
+            rows = r.json()
+            if not isinstance(rows, list):
+                raise ValueError(f"expected a JSON array, got {type(rows).__name__}")
+            return rows
+        except Exception as e:  # noqa: BLE001 - retried, then reported
+            last = e
+            if attempt < fd.MAX_RETRIES - 1:
+                time.sleep(delay)
+                delay *= 2
+    raise RuntimeError(f"{url}: failed after {fd.MAX_RETRIES} attempts: {last}")
+
+
+def run(today=None, get=None, news_path=NEWS_STORE, revenue_path=REVENUE_STORE, pause=1.0):
+    """Fetch all four sources and merge them. Returns a list of failure messages."""
+    today = today or date.today()
+    stores = {"news": load_store(news_path), "revenue": load_store(revenue_path)}
+    parse = {"news": parse_news, "revenue": parse_revenue}
+    merge = {"news": merge_news, "revenue": merge_revenue}
+    failures = []
+    for i, ((kind, board), url) in enumerate(SOURCES.items()):
+        if i and pause:
+            time.sleep(pause)
+        try:
+            rows = get_rows(url, get=get)
+            items, skipped = parse[kind](rows, board)
+            if rows and not items:
+                raise ValueError(f"none of {len(rows)} rows parsed; columns: "
+                                 f"{sorted(norm_keys(rows[0]))}")
+        except Exception as e:  # noqa: BLE001 - one source down must not stop the rest
+            failures.append(f"{kind} {board}: {e}")
+            print(f"  !! mops {kind} {board}: {e}", file=sys.stderr)
+            continue
+        added = merge[kind](stores[kind], items, today)
+        stores[kind]["fetched"][f"{kind}-{board}"] = today.isoformat()
+        print(f"  mops {kind} {board}: {len(items)} rows, {added} new"
+              + (f", {skipped} skipped" if skipped else ""))
+    save_store(news_path, stores["news"])
+    save_store(revenue_path, stores["revenue"])
+    return failures
+
+
+def main():
+    failures = run()
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

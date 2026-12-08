@@ -24,6 +24,7 @@ pipeline/fetch_data.py     →   web/data/taiex-daily.{json,js}   →   web/inde
 pipeline/fetch_stocks.py   →   web/data/stocks/*.js             →   web/stock.html
 pipeline/screener.py       →   web/data/screener.js             →   web/screener.html
 pipeline/build_market_backtest.js → web/data/market-backtest.js →   web/backtest.html
+pipeline/fetch_announcements.py → web/data/raw/mops/*.json  →   export_daily.py
 pipeline/export_daily.py   →   $DAILY_DATA_DIR/market/*.json    →   每日簡報 app（私有 repo）
 ```
 
@@ -48,12 +49,15 @@ pipeline/export_daily.py   →   $DAILY_DATA_DIR/market/*.json    →   每日�
 ```cron
 0 20 * * 1-5 /path/to/tw-stock-flow/scripts/update_data.sh --bundle --deploy --quiet
 0 21 * * 1-5 /path/to/tw-stock-flow/scripts/update_data.sh --margin-only --bundle --deploy --export --quiet
+10 8 * * 1-5 /path/to/tw-stock-flow/scripts/update_data.sh --mops-only --export --quiet
 ```
 
 只在融資公布後（約 20:45）的那一次加 `--export`，每日摘要一天只 commit 一份完整的資料。
+早上 08:10 那行只補 MOPS 重大訊息與月營收（證交所開放資料一早更新前一日的重訊），趕在 08:30 的晨間簡報之前；
+不抓大盤與個股，只重寫同一個 `as_of` 的摘要。
 
 旗標：`--bundle` 重打包、`--commit` 資料有變才 commit、`--deploy` 發佈、`--export` 輸出每日摘要（見下方「每日摘要匯出」）、
-`--margin-only` 只補當晚的融資（約 20:45 公布）、`--start YYYY-MM` 限縮抓取範圍。個股更新成功後會接著以 node 重建全市場回測（`NODE` 可指定路徑）。
+`--margin-only` 只補當晚的融資（約 20:45 公布）、`--mops-only` 略過大盤與個股抓取（搭配 `--export` 只更新公告）、`--start YYYY-MM` 限縮抓取範圍。個股更新成功後會接著以 node 重建全市場回測（`NODE` 可指定路徑）。
 部署只上傳 `web/` 底下頁面用到的檔案（五個頁面、`css/`、`js/`、`data/` 輸出）；
 專案名稱可用 `CF_PAGES_PROJECT` 覆寫。
 
@@ -64,7 +68,12 @@ pipeline/export_daily.py   →   $DAILY_DATA_DIR/market/*.json    →   每日�
 ### 每日摘要匯出（`--export`）
 
 `pipeline/export_daily.py` 把最新交易日濃縮成一份 JSON，寫進私有 repo `wayne1204/daily-data`，給每日簡報 app 讀取。
-只讀管線已產生的檔案（`taiex-daily.json`、`screener.js`、`stocks/*.js`），**不另外連網**；`.js` 檔去掉賦值外殼後以 JSON 解析，不執行。
+只讀管線已產生的檔案（`taiex-daily.json`、`screener.js`、`stocks/*.js`、`raw/mops/*.json`），**不另外連網**；`.js` 檔去掉賦值外殼後以 JSON 解析，不執行。
+
+追蹤的股票 = `config/stocks.txt` + **目前持有的台股**。持股從同一個 daily-data clone 的 `portfolio/latest.json`
+（Portfolio-Tracker 的匯出，`holdings` 列出全部持股；舊版只有前 10 大 `positions`，此時改用 `positions` + `alerts` 並在 `errors` 註明）讀取，
+只取 `market: "TW"`、代號符合個股 / ETF 格式者。**持股只寫進這份私有摘要**：本 repo 與網站都是公開的，
+所以持股不進 `config/`、不影響網站的觀察清單或分點抓取。
 
 ```bash
 DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py   # 或 --out DIR
@@ -87,8 +96,9 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7   # 補最
 | `margin` | `balance`（上市融資餘額，含 ETF）、`change`（較前一交易日）、`maintenance_ratio` | 元、% |
 | `futures` | `foreign_net_oi` 外資台指期淨未平倉、`change` | 口 |
 | `drawdown` | `in_correction`、`peak_date`、`peak`、`trough`、`from_peak_pct`、`days`（自高點起的交易日數） | 點、% |
-| `watchlist` | `config/stocks.txt` 每檔的 `close`、`change_pct`、`foreign_net`、`trust_net`（買賣超金額）、`foreign_streak`（連買 + / 連賣 −）、`margin_change`（融資增減） | 元、天、張 |
+| `watchlist` | `config/stocks.txt` 加上持股，每檔的 `held`（是否持有）、`close`、`change_pct`、`foreign_net`、`trust_net`（買賣超金額）、`foreign_streak`（連買 + / 連賣 −）、`margin_change`（融資增減） | 元、天、張 |
 | `screener_highlights` | `foreign_buy_streak`、`trust_buy_streak`（連買天數）、`main_force_5d`（主力 5 日買超金額）各前 5 名 | 天、元 |
+| `announcements` | 追蹤股票的 MOPS 公告，期間為前一個工作日（`since`）到今天：`news`（重大訊息：`date`、`time`、`subject`、`clause` 符合條款、`event_date`、`detail` 說明前 300 字、`held`）、`revenue`（期間內首次出現的月營收：`period`、`revenue`、`mom_pct`、`yoy_pct`、`ytd_yoy_pct`、`first_seen`、`held`）。尚未抓過為 `null`；超過 3 天沒更新會在 `errors` 註明 | 元、% |
 | `staleness_days` | `as_of` 距今的日曆天數（即網站的「最新資料為 N 天前」） | 天 |
 
 - **修正波段**沿用網頁預設：7% 門檻、收盤價、嚴格收復。`detectEpisodes()` 移植為 Python，
@@ -101,7 +111,12 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7   # 補最
 - **缺漏一律 `null`，絕不轉 `0`**。籌碼於收盤後才陸續公布（法人約 15:00、融資約 20:45），之前執行時缺的欄位為 `null`，
   `status` 為 `"partial"`，`errors` 逐項說明原因（例如 `margin: not yet published …`）。漲跌、增減只和前一交易日比，前一日缺值即為 `null`。
 
-`update_data.sh --export` 在抓取（含個股）成功後執行：先在 `DAILY_DATA_DIR` 內 `git pull --rebase`，再寫檔，
+**MOPS 公告**（`pipeline/fetch_announcements.py`）：每次 4 個請求，抓證交所 `t187ap04_L`（上市重大訊息）、`t187ap05_L`（上市月營收）
+與櫃買中心 `mopsfin_t187ap04_O`、`mopsfin_t187ap05_O`。這些端點只回最新一批（重訊是最新一日、月營收是最新月份已申報的公司），
+所以每次併入 `web/data/raw/mops/news.json`（保留 60 天）與 `revenue.json`（保留 3 個月，記下每筆的 `first_seen`）。
+存的是全市場、不篩持股，`raw/` 不進 git、不部署。某一來源失敗只記警告，其他來源照常併入。
+
+`update_data.sh --export` 在抓取（含個股）成功後執行：先抓 MOPS 公告，再在 `DAILY_DATA_DIR` 內 `git pull --rebase`，再寫檔，
 以該 repo 的 `tools/validate.py` 驗證 `market/*.json`（不通過就丟棄這次輸出、不 commit），只 `git add market/`，有變才 commit `market: <as_of>`，然後 push；失敗時 rebase 後重試一次。整段在同一個 flock 內，
 任何一步失敗只記警告，**不影響**之後的部署。`DAILY_DATA_DIR` 未在環境變數中設定時，從 `.env` 讀取（只讀這一個值），
 cron 那行不必另外加；可與其他 exporter 共用同一個 clone。cron 沒有 ssh-agent，該 clone 的 remote 要能免密碼 push；
@@ -116,6 +131,8 @@ cron 那行不必另外加；可與其他 exporter 共用同一個 clone。cron 
 | 三大法人買賣金額 | `fund/BFI82U` | **日** |
 | 信用交易統計 | `marginTrading/MI_MARGN` | **日** |
 | 個股融資餘額 + 收盤價（維持率用） | `MI_MARGN` ALL + `afterTrading/MI_INDEX` | **日**（2017 起，2022 後與個股頁共用快取） |
+| 重大訊息（上市 / 上櫃） | openapi.twse.com.tw `t187ap04_L` / tpex.org.tw `mopsfin_t187ap04_O` | 最新一日（每日併入） |
+| 月營收（上市 / 上櫃） | openapi.twse.com.tw `t187ap05_L` / tpex.org.tw `mopsfin_t187ap05_O` | 最新月份（每日併入） |
 
 髒數值（`--`、`X`、空字串）一律轉 `null`，絕不轉 `0`。外資 = 「外資及陸資」+「外資自營商」
 （2022 年起拆兩列）。當月與近五日的「無資料」快取會自動重抓。
@@ -289,7 +306,8 @@ npm test      # 全部；node tests/js/run.js detect 只跑名稱含 detect 的�
 | `tests/js/deploy.test.js` | 部署清單涵蓋頁面載入的腳本、頁尾部署戳記、各頁分頁列 |
 | `tests/py/fetch_test.py` | 抓取腳本的解析與快取（不連網） |
 | `tests/py/stock_fetch_test.py` | 個股抓取的解析（不連網） |
-| `tests/py/export_test.py` | 每日摘要：JSON 結構、`null` 處理、寫檔，以及與 `detect.js` 的偵測一致性（需 node） |
+| `tests/py/export_test.py` | 每日摘要：JSON 結構、`null` 處理、寫檔、持股與公告，以及與 `detect.js` 的偵測一致性（需 node） |
+| `tests/py/mops_test.py` | MOPS 公告：民國日期與欄位解析、合併與保留期限、單一來源失敗（不連網） |
 | `tests/js/stock.test.js` | 在 jsdom 中實際執行 `stock.html`（含模擬 API 的登入 / 自選流程） |
 | `tests/js/screener.test.js` | 在 jsdom 中實際執行 `screener.html`（排行、排序、單位、篩選） |
 | `tests/js/account.test.js` | 帳號後端：Google token 驗證、session、自選（SQLite 模擬 D1） |
@@ -321,6 +339,7 @@ pipeline/            Python 資料管線
   stock_pages.py     第三方頁面：集保股權分散、富邦分點與主力
   stock_files.py     個股輸出檔的寫入與讀回、索引、維持率 < 130% 統計
   screener.py        籌碼排行：每檔股票濃縮成一列
+  fetch_announcements.py  MOPS 重大訊息與月營收（證交所 / 櫃買中心開放資料）
   export_daily.py    每日摘要 JSON（給每日簡報 app，寫入 DAILY_DATA_DIR）
   bundle.py          打包單檔離線 HTML
   build_market_backtest.js  全市場回測彙總（node）

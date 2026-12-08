@@ -7,6 +7,8 @@ Reads only what the pipeline has already written (no network):
     web/data/taiex-daily.json    market series (fetch_data.py)
     web/data/screener.js         one row per stock (screener.py)
     web/data/stocks/<code>.js    the watchlist stocks (fetch_stocks.py)
+    web/data/raw/mops/*.json     MOPS news and monthly revenue (fetch_announcements.py)
+    <out>/portfolio/latest.json  the holdings (Portfolio-Tracker's export, same repo)
 
 and writes, atomically, into $DAILY_DATA_DIR (a checkout of the private
 daily-data repo; scripts/update_data.sh --export commits and pushes it):
@@ -32,6 +34,11 @@ out hours after the close (institutional ~15:00, margin ~20:45), so a run
 before then marks the missing sections null, sets status "partial" and says
 why in errors.
 
+The stocks followed are config/stocks.txt plus every TW stock held, read
+from portfolio/latest.json in the output directory. Holdings go only into this
+private export: config/ and the deployed site never see them, since this repo
+and its pages are public.
+
 Files are rewritten only when something other than generated_at changed, so
 re-running on the same data leaves the daily-data repo with nothing to commit.
 """
@@ -43,6 +50,7 @@ import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 
+import fetch_announcements as mops
 import fetch_data as fd
 import fetch_stocks
 import screener
@@ -67,6 +75,9 @@ HIGHLIGHT_N = 5
 MIN_VALUE_YI = 0.5
 
 SCREENER_PREFIX = re.compile(r"^window\.SCREENER=")
+
+# A MOPS store not refreshed for this many days is reported as stale.
+MOPS_STALE_DAYS = 3
 
 
 # --------------------------------------------------------------------------
@@ -225,15 +236,16 @@ def market_sections(rows, errors):
     return {"taiex": taiex, "institutional": inst, "margin": margin, "futures": futures}
 
 
-def watchlist(codes, as_of, errors, load=files.load_previous):
-    """One entry per watchlist code, numbers as screener.py computes them."""
+def watchlist(codes, as_of, errors, load=files.load_previous, held=()):
+    """One entry per followed code, numbers as screener.py computes them."""
     out, missing = [], {}
+    held = set(held)
     for code in codes:
         s = load(code)
         row = screener.summarize(s) if s.get("daily") else None
-        entry = {"symbol": code, "name": s.get("name"), "close": None, "change_pct": None,
-                 "foreign_net": None, "trust_net": None, "foreign_streak": None,
-                 "margin_change": None}
+        entry = {"symbol": code, "name": s.get("name"), "held": code in held, "close": None,
+                 "change_pct": None, "foreign_net": None, "trust_net": None,
+                 "foreign_streak": None, "margin_change": None}
         if row is None:
             errors.append(f"watchlist {code}: no stock file")
         elif s["daily"][-1]["date"] != as_of:
@@ -254,6 +266,84 @@ def watchlist(codes, as_of, errors, load=files.load_previous):
     for k, cs in missing.items():
         errors.append(f"watchlist: {k} not yet published for {', '.join(cs)}")
     return out
+
+
+def read_holdings(out_dir, errors):
+    """
+    TW stock codes held, from Portfolio-Tracker's portfolio/latest.json in the
+    daily-data checkout. `holdings` lists every one; an older export without it
+    falls back to the top-10 `positions` plus the symbols `alerts` name.
+    """
+    path = os.path.join(out_dir, "portfolio", "latest.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = (json.load(f) or {}).get("data") or {}
+    except (OSError, ValueError) as e:
+        errors.append(f"holdings: cannot read portfolio/latest.json ({e.__class__.__name__})")
+        return []
+    if isinstance(data.get("holdings"), list):
+        cands = [h.get("symbol") for h in data["holdings"] if h.get("market") == "TW"]
+    else:
+        errors.append("holdings: portfolio export has no holdings list; using top positions")
+        cands = [p.get("symbol") for p in data.get("positions") or [] if p.get("market") == "TW"]
+        cands += [a.get("symbol") for a in data.get("alerts") or []]
+    out = []
+    for c in cands:
+        c = str(c or "").strip()
+        if fetch_stocks.UNIVERSE_RE.fullmatch(c) and c not in out:
+            out.append(c)
+    return out
+
+
+def followed(watch, held):
+    """config/stocks.txt first, then holdings not already on it."""
+    return list(watch) + [c for c in held if c not in watch]
+
+
+def previous_weekday(d):
+    d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def load_mops():
+    return {"news": mops.load_store(mops.NEWS_STORE),
+            "revenue": mops.load_store(mops.REVENUE_STORE)}
+
+
+def announcements(codes, held, upto, stores, errors):
+    """
+    Filings by the followed stocks since the previous weekday: material news
+    dated in [since, upto], and monthly revenue first seen in that window.
+    `held` marks the ones from the portfolio.
+    """
+    if not stores or not any(s.get("fetched") for s in stores.values()):
+        errors.append("announcements: no MOPS data yet (run pipeline/fetch_announcements.py)")
+        return None
+    for kind, s in stores.items():
+        last = max(s.get("fetched", {}).values(), default=None)
+        if last is None or (upto - date.fromisoformat(last)).days > MOPS_STALE_DAYS:
+            errors.append(f"announcements: {kind} last fetched {last or 'never'}")
+    since = previous_weekday(upto).isoformat()
+    until = upto.isoformat()
+    order = {c: i for i, c in enumerate(codes)}
+    held = set(held)
+    news = [{"symbol": n["symbol"], "name": n.get("name"), "held": n["symbol"] in held,
+             "date": n["date"], "time": n.get("time"), "subject": n["subject"],
+             "clause": n.get("clause"), "event_date": n.get("event_date"),
+             "detail": n.get("detail")}
+            for n in stores["news"]["items"]
+            if n["symbol"] in order and since <= n["date"] <= until]
+    news.sort(key=lambda n: (n["date"], n["time"] or ""), reverse=True)
+    revenue = [{"symbol": r["symbol"], "name": r.get("name"), "held": r["symbol"] in held,
+                "period": r["period"], "revenue": r.get("revenue"), "mom_pct": r.get("mom_pct"),
+                "yoy_pct": r.get("yoy_pct"), "ytd_yoy_pct": r.get("ytd_yoy_pct"),
+                "first_seen": r["first_seen"]}
+               for r in stores["revenue"]["items"]
+               if r["symbol"] in order and since <= r["first_seen"] <= until]
+    revenue.sort(key=lambda r: (order[r["symbol"]], r["period"]))
+    return {"since": since, "news": news, "revenue": revenue}
 
 
 def _rank(rows, key, tie=None):
@@ -324,14 +414,22 @@ def screeners_for(dates, codes=None, load=files.load_previous):
     return out
 
 
-def build(rows, sc, codes, now=None, load=files.load_previous):
+def build(rows, sc, codes, now=None, load=files.load_previous, held=(), stores=None,
+          upto=None):
+    """
+    `codes` is config/stocks.txt, `held` the TW holdings; both are followed.
+    `stores` are the MOPS stores (load_mops()), `upto` the last day of the
+    announcements window (default: today; a backfill passes its session).
+    """
     now = now or datetime.now(TAIPEI)
     as_of = rows[-1]["date"]
     errors = []
+    codes = followed(codes, held)
     data = market_sections(rows, errors)
     data["drawdown"] = drawdown(rows)
-    data["watchlist"] = watchlist(codes, as_of, errors, load=load)
+    data["watchlist"] = watchlist(codes, as_of, errors, load=load, held=held)
     data["screener_highlights"] = screener_highlights(sc, as_of, errors)
+    data["announcements"] = announcements(codes, held, upto or now.date(), stores, errors)
     data["staleness_days"] = (now.date() - date.fromisoformat(as_of)).days
     return {"schema_version": SCHEMA_VERSION, "source": SOURCE,
             "generated_at": now.isoformat(timespec="seconds"), "as_of": as_of,
@@ -363,6 +461,12 @@ def write(doc, out_dir, latest=True):
     return wrote
 
 
+def _note(doc, notes):
+    if notes:
+        doc["errors"] = notes + doc["errors"]
+        doc["status"] = "partial"
+
+
 def _report(doc, wrote):
     print(f"  export: {doc['as_of']} {doc['status']}"
           + (f" ({len(doc['errors'])} note(s))" if doc["errors"] else "")
@@ -384,8 +488,11 @@ def main(argv=None):
         raise SystemExit(f"ERROR: {args.out} is not a directory")
 
     rows, codes = load_taiex(), fetch_stocks.read_watchlist()
+    pre = []        # read once; noted in every day's errors
+    held, stores = read_holdings(args.out, pre), load_mops()
     if args.days <= 1:
-        doc = build(rows, load_screener(), codes)
+        doc = build(rows, load_screener(), codes, held=held, stores=stores)
+        _note(doc, pre)
         _report(doc, write(doc, args.out))
         return 0
 
@@ -393,7 +500,9 @@ def main(argv=None):
     scs = screeners_for([rows[i]["date"] for i in ends])
     for i in ends:
         d = rows[i]["date"]
-        doc = build(rows[:i + 1], scs[d], codes, load=lambda c, d=d: cut_at(files.load_previous(c), d))
+        doc = build(rows[:i + 1], scs[d], codes, load=lambda c, d=d: cut_at(files.load_previous(c), d),
+                    held=held, stores=stores, upto=date.fromisoformat(d))
+        _note(doc, pre)
         _report(doc, write(doc, args.out, latest=i == len(rows) - 1))
     return 0
 

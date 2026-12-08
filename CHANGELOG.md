@@ -2,6 +2,11 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## Unreleased
+
+- Add MOPS material news and monthly revenue to the daily export (`announcements`), refreshed on every `--export` run and by a new `--mops-only` morning run
+- Follow every TW stock held in the export's watchlist, read from Portfolio-Tracker's `portfolio/latest.json`; holdings stay out of the public site
+
 ## v1.6.0 — 2026-11-24: 籌碼排行 and the daily export
 
 - Add a 籌碼排行 page ranking every stock's latest chips
