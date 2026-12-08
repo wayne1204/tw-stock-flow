@@ -69,8 +69,8 @@ LOCAL="$ROOT/web/data"
 # Locks, fetch_data.py's write-then-rename temp files (<file>.<pid>.tmp) and
 # rclone's own in-flight downloads never leave the machine that made them.
 FILTERS=(--exclude '.fetch_stocks.lock' --exclude '*.lock' --exclude '*.tmp' --exclude '*.partial')
-# ~75k small files: many parallel transfers, one listing call per directory tree.
-TUNING=(--fast-list --transfers 32 --checkers 64 --stats 60s --stats-one-line --stats-log-level NOTICE)
+# ~77k small files: many parallel transfers, one listing call per directory tree.
+TUNING=(--fast-list --transfers 128 --checkers 128 --stats 60s --stats-one-line --stats-log-level NOTICE)
 
 case "${1:-}" in
   pull)

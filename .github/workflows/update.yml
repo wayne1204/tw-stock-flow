@@ -81,6 +81,16 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone/rclone" /usr/local/bin/rclone
           rclone version | head -n 1
 
+      # A copy of the last run's web/data/ (one archive), so the pull below only
+      # fetches what changed instead of all ~77k files. R2 stays the source of
+      # truth: the pull overwrites any file whose checksum differs from R2's.
+      - name: Restore web/data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: web/data
+          key: web-data-${{ github.run_id }}
+          restore-keys: web-data-
+
       - name: Pull web/data from R2
         id: pull
         env:
@@ -118,11 +128,20 @@ jobs:
       # Not after a failed pull: web/data/ would then hold the older, checked-in
       # taiex-daily.* and push them over the newer copies in R2.
       - name: Push web/data to R2
+        id: push
         if: always() && steps.pull.outcome == 'success'
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: scripts/r2_sync.sh push
+
+      # Only once R2 holds the same files, so the cache never runs ahead of it.
+      - name: Save web/data cache
+        if: always() && steps.push.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: web/data
+          key: web-data-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-artifact@v4
         if: always()
