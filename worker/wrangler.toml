@@ -1,0 +1,28 @@
+# Cloudflare Worker that triggers .github/workflows/update.yml via
+# workflow_dispatch on weekdays, replacing GitHub Actions' best-effort cron
+# scheduler (which regularly delays or drops runs).
+#
+# One-time setup:
+#   cd worker
+#   npx wrangler deploy
+#   npx wrangler secret put GITHUB_TOKEN
+#
+# GITHUB_TOKEN: fine-grained PAT scoped to wayne1204/tw-stock-flow with
+# Actions: Read and write.
+
+name = "tw-stock-flow-cron"
+main = "src/index.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+[triggers]
+# UTC times corresponding to Taipei (UTC+8) 20:00 and 21:00, Mon-Fri.
+crons = [
+  "0 12 * * 1-5",
+  "0 13 * * 1-5",
+]
+
+[vars]
+GITHUB_REPO = "wayne1204/tw-stock-flow"
+GITHUB_WORKFLOW = "update.yml"
+GITHUB_REF = "main"
