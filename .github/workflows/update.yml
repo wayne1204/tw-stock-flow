@@ -11,10 +11,9 @@
 
 name: Update data
 
+# Triggered via workflow_dispatch by the Cloudflare Worker in worker/
+# (20:00 and 21:00 Taipei, Mon-Fri) or manually from the Actions tab.
 on:
-  schedule:
-    - cron: '7 12 * * 1-5'   # 20:07 Taipei: full refresh
-    - cron: '7 13 * * 1-5'   # 21:07 Taipei: margin patch + daily-data export
   workflow_dispatch:
     inputs:
       run:
@@ -47,13 +46,9 @@ jobs:
       - name: Pick run type
         id: mode
         env:
-          EVENT: ${{ github.event_name }}
-          SCHEDULE: ${{ github.event.schedule }}
           INPUT_RUN: ${{ inputs.run }}
         run: |
-          if [[ "$EVENT" == workflow_dispatch ]]; then run="$INPUT_RUN"
-          elif [[ "$SCHEDULE" == '7 13 * * 1-5' ]]; then run=margin
-          else run=full; fi
+          run="${INPUT_RUN:-full}"
           case "$run" in
             full)   flags='--bundle --deploy';                         export=0 ;;
             margin) flags='--margin-only --bundle --deploy --export'; export=1 ;;

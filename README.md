@@ -52,9 +52,17 @@ pip install -r requirements.txt   # requests；--export 另需 jsonschema
 
 常用旗標：`--bundle`（重打包）、`--commit`（有變更才 commit）、`--deploy`（部署，可用 `CF_PAGES_PROJECT` 覆寫專案名）、`--export`（輸出每日摘要）、`--margin-only`（20:45 融資公布後補抓）、`--mops-only`（只更新重訊與月營收）、`--start YYYY-MM`。
 
-### GitHub Actions + Cloudflare R2
+### GitHub Actions + Cloudflare R2 + Worker Cron
 
-`.github/workflows/update.yml` 於 UTC 12:00 / 13:00（台北 20:00 / 21:00）執行，並支援手動 `workflow_dispatch`（`full` / `margin`）。`scripts/r2_sync.sh` 透過 `rclone copy`（不刪檔）將 `web/data/` 同步至 R2 bucket `tw-stock-flow-bucket`。
+`.github/workflows/update.yml` 透過 `workflow_dispatch`（`full` / `margin`）執行，`scripts/r2_sync.sh` 以 `rclone copy`（不刪檔）將 `web/data/` 同步至 R2 bucket `tw-stock-flow-bucket`。
+
+為避開 GitHub Actions `schedule` 尖峰延遲與漏跑，排程由 `worker/` 內的 Cloudflare Worker Cron Trigger（`tw-stock-flow-cron`，週一至五 UTC 12:00 / 13:00，即台北 20:00 / 21:00）呼叫 GitHub API 觸發 `workflow_dispatch`：
+
+```bash
+cd worker
+npx wrangler deploy
+npx wrangler secret put GITHUB_TOKEN   # fine-grained PAT，僅需本 repo 的 Actions: Read and write
+```
 
 - 本機 `.env`：`CLOUDFLARE_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（選用 `DAILY_DATA_DIR`）
 - Actions Secrets：上述三項加上 `CLOUDFLARE_API_TOKEN`、`DAILY_DATA_TOKEN`
@@ -111,6 +119,7 @@ web/               靜態網站與部署根目錄（五頁 HTML、css/、js/、d
 pipeline/          Python 資料管線（大盤、個股、排行、MOPS、每日匯出、離線打包）與全市場回測腳本
 config/            stocks.txt（觀察清單）、top200.txt（成交值前 200 名）
 functions/api/     Cloudflare Pages Functions 動態路由（實作於 server/account.mjs）
+worker/            Cloudflare Worker Cron Trigger（呼叫 GitHub workflow_dispatch）
 scripts/           daily_update.sh（排程更新）、r2_sync.sh（R2 同步）、verify.js（資料驗證）
 tests/             JS（tests/js/）與 Python（tests/py/）測試套件
 run.sh             本機啟動與部署入口
