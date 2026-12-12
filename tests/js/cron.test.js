@@ -23,8 +23,8 @@ module.exports = {
     const worker = mod.default;
 
     // 1. Cron expressions map to the expected run types
-    t.eq("12:00 UTC maps to full", runForCron("0 12 * * 1-5"), "full");
-    t.eq("13:00 UTC maps to margin", runForCron("0 13 * * 1-5"), "margin");
+    t.eq("12:00 UTC maps to full", runForCron("0 12 * * MON-FRI"), "full");
+    t.eq("13:00 UTC maps to margin", runForCron("0 13 * * MON-FRI"), "margin");
 
     let unknownErr = null;
     try {

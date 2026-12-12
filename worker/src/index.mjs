@@ -6,9 +6,11 @@
  * best-effort cron queue.
  */
 
+// Keys must match worker/wrangler.toml exactly. Cloudflare counts 1 = Sunday,
+// so day names are used: "1-5" would mean Sun-Thu and skip Fridays.
 export const CRON_TO_RUN = Object.freeze({
-  "0 12 * * 1-5": "full",
-  "0 13 * * 1-5": "margin",
+  "0 12 * * MON-FRI": "full",
+  "0 13 * * MON-FRI": "margin",
 });
 
 export function runForCron(cron) {

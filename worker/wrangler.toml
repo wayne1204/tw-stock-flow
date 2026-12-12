@@ -17,9 +17,10 @@ workers_dev = false
 
 [triggers]
 # UTC times corresponding to Taipei (UTC+8) 20:00 and 21:00, Mon-Fri.
+# Use day names: in Cloudflare cron 1 = Sunday, so "1-5" means Sun-Thu.
 crons = [
-  "0 12 * * 1-5",
-  "0 13 * * 1-5",
+  "0 12 * * MON-FRI",
+  "0 13 * * MON-FRI",
 ]
 
 [vars]
