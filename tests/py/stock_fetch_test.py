@@ -7,6 +7,7 @@ fail loudly if anything tries the network.
 Run with:  python3 tests/py/stock_fetch_test.py
 """
 
+import json
 import os
 import sys
 import unittest
@@ -603,6 +604,35 @@ class TestHistoryWindow(Base):
     def test_rejects_a_malformed_start(self):
         with self.assertRaises(SystemExit), patch("sys.stderr"):
             fs.parse_args(["--start", "2022"])
+
+
+class TestMissingQuotes(Base):
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        p = patch.object(fetch_data, "RAW_DIR", d)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _cache(self, endpoint, payload):
+        fetch_data.write_atomic(fetch_data._cache_path(endpoint, "20261214"), json.dumps(payload))
+
+    def test_both_cached_is_nothing_missing(self):
+        self._cache("MI_INDEX", {"stat": "OK", "rows": {"2330": [1, 1, 1, 1, 1]}})
+        self._cache("TPEX_QUOTES", {"stat": "OK", "rows": {"6488": [1, 1, 1, 1, 1]}})
+        self.assertEqual(tables.missing_quotes("20261214"), [])
+
+    def test_failed_fetch_leaves_no_file(self):
+        # fetch() writes nothing when every attempt fails (e.g. TPEx HTTP 525)
+        self._cache("MI_INDEX", {"stat": "OK", "rows": {"2330": [1, 1, 1, 1, 1]}})
+        self.assertEqual(tables.missing_quotes("20261214"), ["TPEx"])
+
+    def test_unpublished_day_counts_as_missing(self):
+        self._cache("MI_INDEX", {"stat": "OK", "_empty": True})
+        self._cache("TPEX_QUOTES", {"stat": "OK", "_empty": True})
+        self.assertEqual(tables.missing_quotes("20261214"), ["TWSE", "TPEx"])
 
 
 if __name__ == "__main__":

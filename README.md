@@ -56,7 +56,7 @@ pip install -r requirements.txt   # requests；--export 另需 jsonschema
 
 `.github/workflows/update.yml` 透過 `workflow_dispatch`（`full` / `margin`）執行，`scripts/r2_sync.sh` 以 `rclone copy`（不刪檔）將 `web/data/` 同步至 R2 bucket `tw-stock-flow-bucket`。
 
-為避開 GitHub Actions `schedule` 尖峰延遲與漏跑，排程由 `worker/` 內的 Cloudflare Worker Cron Trigger（`tw-stock-flow-cron`，週一至五 UTC 12:00 / 13:00，即台北 20:00 / 21:00）呼叫 GitHub API 觸發 `workflow_dispatch`：
+為避開 GitHub Actions `schedule` 尖峰延遲與漏跑，排程由 `worker/` 內的 Cloudflare Worker Cron Trigger（`tw-stock-flow-cron`，週一至五 UTC 12:00 / 13:00，即台北 20:00 / 21:00；另於週六台北 12:00 跑一次 `full`，把每週集保股東頁的整批重抓移出週一）呼叫 GitHub API 觸發 `workflow_dispatch`：
 
 ```bash
 cd worker

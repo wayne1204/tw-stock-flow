@@ -10,9 +10,12 @@
 #   DAILY_DATA_TOKEN       fine-grained PAT, contents: write on wayne1204/daily-data only
 
 name: Update data
+# Without run-name a dispatched run is titled with the workflow name alone.
+run-name: Update data (${{ inputs.run || 'full' }})
 
 # Triggered via workflow_dispatch by the Cloudflare Worker in worker/
-# (20:00 and 21:00 Taipei, Mon-Fri) or manually from the Actions tab.
+# (20:00 and 21:00 Taipei Mon-Fri, full at 12:00 Saturday) or manually from
+# the Actions tab.
 on:
   workflow_dispatch:
     inputs:

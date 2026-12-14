@@ -92,6 +92,12 @@ fi
 say() {  # progress line: always logged, echoed unless --quiet
   printf '%s\n' "$*" >>"$LOG"
   (( QUIET )) || printf '%s\n' "$*"
+  # Under GitHub Actions a WARNING line also becomes an annotation, shown on the
+  # run page: the run itself stays green, so a log line alone goes unnoticed.
+  if [[ "${GITHUB_ACTIONS:-}" == true && "$*" == "  WARNING: "* ]]; then
+    local msg="$*"
+    printf '::warning title=daily_update.sh::%s\n' "${msg#  WARNING: }"
+  fi
 }
 
 fail() {  # cron mails whatever lands on stderr, so make it worth reading
@@ -159,6 +165,20 @@ fi
 LATEST="$("$PYTHON" -c 'import json;d=json.load(open("web/data/taiex-daily.json"));print(d[-1]["date"], len(d))')" \
   || fail "could not read web/data/taiex-daily.json"
 say "[$(date '+%F %T')] latest trading day ${LATEST% *} (${LATEST#* } rows)"
+
+# A failed quote fetch is retried quietly on the next run, but until then that
+# exchange's stock pages stay a session behind (fetch_stocks.py builds from the
+# latest quotes). Say so, rather than leave it to one line deep in the log.
+if (( ! MOPS_ONLY )) && [[ -s config/stocks.txt ]]; then
+  if ! MISSING="$("$PYTHON" -c 'import sys; sys.path.insert(0, "pipeline"); import exchange_tables as t; print(*t.missing_quotes(sys.argv[1].replace("-", "")))' "${LATEST% *}" 2>>"$LOG")"; then
+    say "  WARNING: could not check the quote cache for ${LATEST% *} (see $LOG)"
+    MISSING=""
+  fi
+  for ex in $MISSING; do
+    say "  WARNING: $ex quotes for ${LATEST% *} not fetched; its stock pages stay at the previous session until a later full run gets them (see $LOG)"
+    echo "daily_update.sh: $ex quotes for ${LATEST% *} missing" >&2
+  done
+fi
 
 if (( DO_COMMIT )); then
   if git diff --quiet -- web/data/taiex-daily.json web/data/taiex-daily.js; then
