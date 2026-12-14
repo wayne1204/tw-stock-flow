@@ -25,6 +25,7 @@ module.exports = {
     // 1. Cron expressions map to the expected run types
     t.eq("12:00 UTC maps to full", runForCron("0 12 * * MON-FRI"), "full");
     t.eq("13:00 UTC maps to margin", runForCron("0 13 * * MON-FRI"), "margin");
+    t.eq("Saturday 04:00 UTC maps to full", runForCron("0 4 * * SAT"), "full");
 
     let unknownErr = null;
     try {

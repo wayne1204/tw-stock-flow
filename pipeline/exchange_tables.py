@@ -17,6 +17,7 @@ Note: Chinese string literals below are matched against response payloads
 """
 
 import calendar as calendar_mod
+import os
 import sys
 
 import fetch_data as fd
@@ -337,3 +338,24 @@ def fetch_tpex_day(ymd, rebuild_only=False):
                   "cached TPEx data only for the rest of this run", file=sys.stderr)
     q, i, m = q or {}, i or {}, m or {}
     return q.get("rows") or {}, q.get("names") or {}, i.get("rows") or {}, m.get("rows") or {}
+
+
+# The quote table of each exchange, by cache endpoint. fetch_stocks.py takes its
+# universe from the latest session's quotes, so an exchange whose table is
+# missing there has none of its stocks rebuilt (and its tracked ones lack the
+# day) until a later run fetches it. A failed fetch caches nothing, so the
+# next run asks again.
+QUOTE_ENDPOINTS = {"TWSE": "MI_INDEX", "TPEx": "TPEX_QUOTES"}
+
+
+def missing_quotes(ymd):
+    """
+    Exchanges with no quotes cached for session `ymd` (YYYYMMDD): never
+    fetched, every attempt failed, or not published yet. Reads the cache only.
+    """
+    out = []
+    for exchange, endpoint in QUOTE_ENDPOINTS.items():
+        p = fd.read_cache(os.path.join(fd.RAW_DIR, endpoint, f"{ymd}.json"))
+        if not (p or {}).get("rows"):
+            out.append(exchange)
+    return out
