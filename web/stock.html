@@ -258,6 +258,14 @@
         </div>
       </div>
       <div>
+        <span class="ctrl-label">買賣超單位</span>
+        <div class="seg" id="seg-unit" role="group" aria-label="法人與主力買賣超單位">
+          <button data-v="lots" aria-pressed="true">張</button>
+          <button data-v="amt">金額（億）</button>
+          <button data-v="vol">佔均量 %</button>
+        </div>
+      </div>
+      <div>
         <span class="ctrl-label">&nbsp;</span>
         <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
       </div>
@@ -270,7 +278,7 @@
     <div class="panel">
       <div class="panel-head">
         <h2>日 K 與籌碼</h2>
-        <span class="hint">單位：張 · 股東與大戶為每週集保資料 · 點圖表可切換日期</span>
+        <span class="hint"><span id="unit-hint">單位：張</span> · 股東與大戶為每週集保資料 · 點圖表可切換日期</span>
       </div>
       <!-- Each 法人 button toggles its own series; positioned by renderChart()
            on the flow panel's title row. -->
@@ -344,6 +352,9 @@
       <p><strong>主力買賣超</strong> = 當期買超前 15 名券商分點合計 − 賣超前 15 名合計（富邦 e-Broker 定義）；
       日序列以每日分點表回補整段期間。選擇過去日期時，近 1 日分點顯示當天資料，近 5/20 日統計只提供最新交易日。<strong>大戶</strong> = 集保持股 &gt; 400 張者，
       提示框另列 &gt; 1000 張。</p>
+      <p><strong>買賣超單位</strong>：法人與主力買賣超可改以金額（張數 × 當日收盤價，億元）或佔均量 %
+      （÷ 前 20 個交易日平均成交量）顯示，方便跨股比較；5/20 日合計以所選日的收盤價與均量換算，與籌碼排行相同。
+      成交量、融資與分點表仍為張。</p>
       <p><strong>融資維持率（估）</strong> = 融資餘額市值 ÷ 估計融資金額。交易所只公布張數，融資金額由每日餘額變化推估：
       增加的張數以當日收盤價 × 融資成數（上市 6 成、上櫃 5 成）計入，減少的張數按比例償還。
       資料起點已有的餘額成本未知，前 60 個交易日不顯示；低於 130% 會被追繳（虛線）。</p>

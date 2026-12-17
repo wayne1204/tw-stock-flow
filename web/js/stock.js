@@ -39,6 +39,20 @@
   const INST = {foreign:'外資', trust:'投信', dealer:'自營商', total:'合計'};
   const DEFAULT_CODE = '2330';
 
+  // ── Units ─────────────────────────────────────────────────
+  // 法人 and 主力 net buying arrive in lots, which says little across stocks
+  // of different size and price. Same three readings as 籌碼排行: lots, NT$
+  // (lots × that day's close, in 億) or a share of the 20 sessions' average
+  // volume before that day. Volume, margin and the broker tables stay in lots.
+  let unit = 'lots';
+  const UNITS = {
+    lots: { of: v => v,                                     d: 0, tail: '',  name: '張' },
+    amt:  { of: (v, i) => S.px[i] ? v * S.px[i] / 1e5 : null,  d: 2, tail: '',  name: '億' },
+    vol:  { of: (v, i) => S.avgVol[i] ? v / S.avgVol[i] * 100 : null, d: 1, tail: '%', name: '佔均量 %' }
+  };
+  const conv = (v, i) => has(v) ? UNITS[unit].of(v, i) : null;
+  const fsgn = v => has(v) ? sgn(v, UNITS[unit].d) + UNITS[unit].tail : '—';
+
   // ── Stock search ──────────────────────────────────────────
   // Every built stock is searchable by code or name: type it and press Enter.
   const q = document.getElementById('q'), qMsg = document.getElementById('q-msg');
@@ -130,7 +144,18 @@
       while(j+1 < dates.length && dates[j+1] <= h.date) j++;
       weekAt[j] = h;
     }
-    return { rows, dates, weekAt, ma5:ma(5), ma20:ma(20), ma60:ma(60), ma240:ma(240),
+    // Flows are the lots actually traded, so they convert at the traded
+    // price and against the traded volume, not the split-adjusted ones.
+    // Average volume: the 20 sessions before, at least 10 of them known,
+    // as pipeline/screener.py computes avgVol20.
+    const raw = rows.map(r => r.raw || r);
+    const px = raw.map(r => has(r.close) && r.close > 0 ? r.close : null);
+    const avgVol = raw.map((_,i) => {
+      const xs = raw.slice(Math.max(0, i-20), i).map(r=>r.volume).filter(has);
+      const v = xs.length >= 10 ? xs.reduce((a,b)=>a+b,0) / xs.length : 0;
+      return v > 0 ? v : null;
+    });
+    return { rows, dates, weekAt, px, avgVol, ma5:ma(5), ma20:ma(20), ma60:ma(60), ma240:ma(240),
       ohlc: rows.map(r => [r.open,r.close,r.low,r.high].every(has) ? [r.open,r.close,r.low,r.high] : '-'),
       instTotal: rows.map(r => sumOf([r.foreign, r.trust, r.dealer])) };
   }
@@ -154,17 +179,21 @@
 
     const card = (k, v, n, c='') =>
       `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="n">${n}</div></div>`;
-    const flow = (label, key) => card(label+'買賣超', sgn(last[key]),
-      `5 日 <span class="${cls(lastN(key,5))}">${sgn(lastN(key,5))}</span> · 20 日 <span class="${cls(lastN(key,20))}">${sgn(lastN(key,20))}</span>`,
-      cls(last[key]));
+    // A 5/20-day sum converts at the selected day's close and average
+    // volume, as 籌碼排行 does, so the two pages agree.
+    const flow = (label, key) => {
+      const v1 = conv(last[key], sel), v5 = conv(lastN(key,5), sel), v20 = conv(lastN(key,20), sel);
+      return card(label+'買賣超', fsgn(v1),
+        `5 日 <span class="${cls(v5)}">${fsgn(v5)}</span> · 20 日 <span class="${cls(v20)}">${fsgn(v20)}</span>`, cls(v1));
+    };
+    const mf1 = mfRow ? conv(mfRow.mainForce, mfIdx) : null, mf5u = conv(mf5, mfIdx);
 
     document.getElementById('kpis').innerHTML = [
       card(`收盤 · ${fd(last.date)}`, nf(last.close,2),
         `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · 量 ${nf(last.volume)} 張`, cls(chg)),
       flow('外資', 'foreign'), flow('投信', 'trust'), flow('自營商', 'dealer'),
       card(`主力買賣超${mfRow && mfRow!==last ? ' · '+fd(mfRow.date).slice(5) : ''}`,
-        sgn(mfRow ? mfRow.mainForce : null), `5 日 <span class="${cls(mf5)}">${sgn(mf5)}</span>`,
-        cls(mfRow ? mfRow.mainForce : null)),
+        fsgn(mf1), `5 日 <span class="${cls(mf5u)}">${fsgn(mf5u)}</span>`, cls(mf1)),
       card('融資餘額', nf(last.marginBalance),
         `增減 <span class="${cls(last.marginChange)}">${sgn(last.marginChange)}</span> · 5 日 <span class="${cls(lastN('marginChange',5))}">${sgn(lastN('marginChange',5))}</span>` +
         ` · 維持率 <span class="${has(last.marginRatio) && last.marginRatio < MARGIN_CALL ? 'neg' : ''}">${has(last.marginRatio) ? nf(last.marginRatio,1)+'%' : '—'}</span>`),
@@ -214,6 +243,7 @@
          <span style="color:${COLORS.ink3}">${color?`<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:6px"></i>`:''}${label}</span>
          <span style="font-variant-numeric:tabular-nums;color:${COLORS.ink}">${val}</span></div>`;
     const sv = v => has(v) ? `<span style="color:${colorOf(v)}">${sgn(v)}</span>` : '—';
+    const fv = v => { const u = conv(v, i); return has(u) ? `<span style="color:${colorOf(u)}">${fsgn(u)}</span>` : '—'; };
     const chg = p && has(r.close) && has(p.close) ? r.close-p.close : null;
     const h = S.weekAt[i];
     return `<div style="min-width:220px;font-size:12.5px">
@@ -224,11 +254,11 @@
       ${li('成交量', nf(r.volume)+' 張')}
       ${r.raw ? li('實際開 / 收（還原前）', `${nf(r.raw.open,2)} / ${nf(r.raw.close,2)}`) +
                 li('實際成交量', nf(r.raw.volume)+' 張') : ''}
-      ${li('外資', sv(r.foreign), COLORS.foreign)}
-      ${li('投信', sv(r.trust), COLORS.trust)}
-      ${li('自營商', sv(r.dealer), COLORS.dealer)}
-      ${li('三大法人合計', sv(S.instTotal[i]))}
-      ${li('主力買賣超', sv(r.mainForce))}
+      ${li('外資', fv(r.foreign), COLORS.foreign)}
+      ${li('投信', fv(r.trust), COLORS.trust)}
+      ${li('自營商', fv(r.dealer), COLORS.dealer)}
+      ${li('三大法人合計', fv(S.instTotal[i]))}
+      ${li('主力買賣超', fv(r.mainForce))}
       ${li('融資增減', sv(r.marginChange))}
       ${li('融資餘額', nf(r.marginBalance), COLORS.margin)}
       ${li('融資維持率（估）', has(r.marginRatio) ? nf(r.marginRatio,1)+'%' : '—', COLORS.margin)}
@@ -282,7 +312,7 @@
   function instSeries(){
     const R = S.rows;
     const on = Object.keys(INST).filter(k=>instOn[k]);
-    const val = k => k==='total' ? S.instTotal.map(gap) : R.map(r=>gap(r[k]));
+    const val = k => (k==='total' ? S.instTotal : R.map(r=>r[k])).map((v,i)=>gap(conv(v,i)));
     if(on.length === 1) return [signBars(INST[on[0]]+'買賣超', val(on[0]), P.INST)];
     return [
       ...on.filter(k=>k!=='total').map(k=>({
@@ -296,8 +326,10 @@
   }
   const instTitle = () => {
     const on = Object.keys(INST).filter(k=>instOn[k]);
-    return on.length === 1 ? `${on[0]==='total' ? '三大法人合計' : INST[on[0]]}買賣超（張）` : NAMES[P.INST];
+    const who = on.length === 1 ? (on[0]==='total' ? '三大法人合計' : INST[on[0]]) : '三大法人';
+    return `${who}買賣超（${UNITS[unit].name}）`;
   };
+  const mainTitle = () => S.stock.tracked ? `主力買賣超（${UNITS[unit].name}）` : '主力買賣超 · 此股未提供';
 
   function renderChart(){
     const L = layout();
@@ -311,7 +343,7 @@
       backgroundColor:'transparent', animation:false,
       textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
       title: L.grids.map((g,i)=>({text: i===P.INST ? instTitle()
-          : i===P.MAIN && !S.stock.tracked ? g.name + ' · 此股未提供' : g.name, left:L.narrow?8:L.left+4, top:g.top-(L.narrow?19:17),
+          : i===P.MAIN ? mainTitle() : g.name, left:L.narrow?8:L.left+4, top:g.top-(L.narrow?19:17),
         textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}})),
       grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
       xAxis: all.map(i=>({
@@ -332,6 +364,8 @@
           const a = Math.abs(v);
           if(a>=10000) return (v/10000).toFixed(v%10000===0 ? 0 : v%1000===0 ? 1 : 2)+'萬';
           if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
+          // 億 and % ticks on the flow panels can be fractions
+          if((i===P.INST || i===P.MAIN) && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
           return nf(v, i===P.K && a<100 ? 1 : 0);
         }}
       })),
@@ -369,7 +403,7 @@
 
         ...instSeries(),
 
-        signBars('主力買賣超', R.map(r=>gap(r.mainForce)), P.MAIN),
+        signBars('主力買賣超', R.map((r,i)=>gap(conv(r.mainForce,i))), P.MAIN),
         signBars('融資增減', R.map(r=>gap(r.marginChange)), P.MCHG),
         line('融資餘額', R.map(r=>gap(r.marginBalance)), P.MBAL, COLORS.margin,
           {areaStyle:{color:alpha(COLORS.margin,.10)}}),
@@ -474,6 +508,11 @@
 
   seg('seg-range', v=>{ range = +v; if(S) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
   seg('seg-period', v=>{ period = v; if(S) renderBrokers(); });
+  seg('seg-unit', v=>{
+    unit = v;
+    document.getElementById('unit-hint').textContent = unit === 'lots' ? '單位：張'
+      : `法人、主力：${UNITS[unit].name}，其餘：張`;
+  }, ()=>{ if(S){ renderKpis(); redrawChart(); } });
   // The period buttons sit in the 主力 panel's summary: picking one must not fold it
   document.getElementById('seg-period').addEventListener('click', e=>e.preventDefault());
 
@@ -596,13 +635,14 @@
     if(instOn[k] && Object.values(instOn).filter(Boolean).length === 1) return;  // keep one on
     instOn[k] = !instOn[k];
     b.setAttribute('aria-pressed', instOn[k] ? 'true' : 'false');
-    if(S){
-      // Rebuild, but keep the window the user is looking at.
-      const dz = (chart.getOption().dataZoom || [])[0];
-      renderChart();
-      if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
-    }
+    if(S) redrawChart();
   });
+  // Rebuild the chart, but keep the window the user is looking at.
+  function redrawChart(){
+    const dz = (chart.getOption().dataZoom || [])[0];
+    renderChart();
+    if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
+  }
   window.addEventListener('hashchange', ()=>{
     const c = location.hash.slice(1);
     if(c && (!S || c !== S.stock.code) && LIST.some(s=>s.code===c)) show(c);

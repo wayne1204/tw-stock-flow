@@ -181,6 +181,27 @@ module.exports = {
       t.eq("MA240 is blank until 240 sessions exist", legend().formatter("MA240"), "MA240");
       doc.getElementById("d-latest").click();
 
+      // ── Units: 法人 and 主力 in NT$ or as a share of average volume ──
+      const unitTo = v => doc.querySelector(`#seg-unit button[data-v="${v}"]`).click();
+      const kn = k => [...doc.querySelectorAll("#kpis .kpi")].find(x => x.querySelector(".k").textContent.startsWith(k)).querySelector(".n").textContent;
+      const D = fx.stock.daily, N = D.length;
+      const avg = D.slice(N - 21, N - 1).reduce((a, r) => a + r.volume, 0) / 20;   // the 20 sessions before
+      const f5 = D.slice(-5).reduce((a, r) => a + r.foreign, 0);
+      unitTo("amt");
+      t.eq("億: lots × that day's close", kv("外資"), "+" + (last.foreign * last.close / 1e5).toFixed(2));
+      unitTo("vol");
+      t.eq("佔均量: ÷ the 20 sessions' average volume", kv("外資"), "+" + (last.foreign / avg * 100).toFixed(1) + "%");
+      t.ok("5-day sum converts the same way", kn("外資").includes("+" + (f5 / avg * 100).toFixed(1) + "%"), kn("外資"));
+      t.eq("主力 card follows", kv("主力買賣超"), "+" + (last.mainForce / avg * 100).toFixed(1) + "%");
+      const mainBars = chart.getOption().series.find(s => s.name === "主力買賣超").data;
+      t.eq("chart bars are converted", +mainBars[N - 1].toFixed(4), +(last.mainForce / avg * 100).toFixed(4));
+      t.ok("panel titles name the unit", chart.getOption().title.some(x => x.text === "主力買賣超（佔均量 %）") &&
+        chart.getOption().title.some(x => x.text === "三大法人買賣超（佔均量 %）"));
+      t.eq("volume and margin stay in lots", kv("融資餘額"), last.marginBalance.toLocaleString("en-US"));
+      t.eq("the hint says which numbers moved", doc.getElementById("unit-hint").textContent, "法人、主力：佔均量 %，其餘：張");
+      unitTo("lots");
+      t.eq("back to lots", kv("外資"), (last.foreign > 0 ? "+" : "") + last.foreign.toLocaleString("en-US"));
+
       // ── 法人 toggles ──
       const instNames = () => chart.getOption().series.filter(x => x.xAxisIndex === 2 && x.data && x.data.length)
         .map(x => x.name);
