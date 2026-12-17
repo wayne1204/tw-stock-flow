@@ -113,6 +113,7 @@
   }
 
   const WARMUP = 20;   // sessions of history behind every daily factor value
+  const MIN_MARGIN = 100;   // lots of margin balance a % change is measured from
 
   // `def` is the formula as the panel prints it, for the chosen L and MA
   const flowDef = o => `近 ${o.lookback} 日買賣超 ÷ 前 20 日均量`;
@@ -123,7 +124,7 @@
     { key: "volume", label: "量能變化", def: () => "當日成交量 ÷ 前 20 日均量" },
     { key: "foreign", label: "外資", def: flowDef },
     { key: "trust", label: "投信", def: flowDef },
-    { key: "margin", label: "融資", def: o => `融資餘額近 ${o.lookback} 日增減 %` },
+    { key: "margin", label: "融資", def: o => `融資餘額近 ${o.lookback} 日增減 %（基期至少 100 張）` },
     { key: "mainForce", label: "主力", def: o => `近 ${o.lookback} 日主力買賣超 ÷ 前 20 日均量` },
     // TDCC dates a week by its last business day and publishes it that
     // evening, so the next session's open is the first tradable price here too
@@ -169,9 +170,10 @@
       mainForce: flow("mainForce"),
       volume: i => { const v = baseVol(i); return v && has(rows[i].volume) ? rows[i].volume / v : null; },
       ma: i => { const xs = win(i, M, "close"); return xs ? rows[i].close / (sum(xs) / M) - 1 : null; },
+      // A base under MIN_MARGIN lots turns a few lots into hundreds of percent
       margin: i => {
         const a = rows[i - L] && rows[i - L].marginBalance, b = rows[i].marginBalance;
-        return has(a) && has(b) && a > 0 ? b / a - 1 : null;
+        return has(a) && has(b) && a >= MIN_MARGIN ? b / a - 1 : null;
       }
     };
 

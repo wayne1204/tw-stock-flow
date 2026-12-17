@@ -15,12 +15,16 @@
  *                  of the factor with the forward return; averaged by month
  *
  * Lookback L and the MA are fixed at the stock panel's defaults (5, MA20).
+ *
+ * The same file carries `conditions`, the 條件回測 table: every combination
+ * of a few chip conditions and what followed (pipeline/conditions.js).
  */
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
 const B = require("../web/js/backtest.js");
+const { conditions } = require("./conditions.js");
 
 const HORIZONS = [5, 20, 60];
 const LOOKBACK = 5, MA = 20;
@@ -139,7 +143,8 @@ function main() {
   const stocks = fs.readdirSync(dir).filter(f => f.endsWith(".js") && f !== "index.js")
     .map(f => readStock(path.join(dir, f)));
   const taiex = JSON.parse(fs.readFileSync(path.join(root, "taiex-daily.json"), "utf8"));
-  const res = { generatedAt: new Date().toISOString().slice(0, 19), ...aggregate(stocks, taiex) };
+  const res = { generatedAt: new Date().toISOString().slice(0, 19), ...aggregate(stocks, taiex),
+               conditions: conditions(stocks, taiex) };
   const file = path.join(root, "market-backtest.js");
   fs.writeFileSync(file, `window.MARKET_BACKTEST=${JSON.stringify(res)};\n`);
   console.log(`market backtest: ${res.stocks} stocks · ${res.span.join(" – ")} · ` +

@@ -58,7 +58,50 @@
 
   .muted{color:var(--ink-3)}
 
-  @media (max-width: 900px){ .read{grid-template-columns:1fr} }
+  /* 條件回測 */
+  #cond{margin-bottom:22px}
+  .cond-ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;padding:2px 10px 10px}
+  .cond-dim .ctrl-label{display:block;margin-bottom:4px}
+  .seg.wrap{flex-wrap:wrap}
+  .presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 10px 12px}
+  .presets .ctrl-label{margin-right:4px}
+  .chip{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:999px;
+    padding:3px 10px;font-size:12.5px;cursor:pointer;font-family:inherit;text-decoration:none;
+    display:inline-flex;align-items:center;gap:6px;line-height:1.5}
+  .chip:hover{color:var(--ink);border-color:var(--ink-4)}
+  .chip.ghost{border-style:dashed}
+  .cond-res{border-top:1px solid var(--line-2);padding:12px 10px 4px}
+  .cond-rank{padding:0 10px}
+  .cond-head h3{margin:0 0 4px;font-size:15px;color:var(--ink)}
+  .cond-meta{color:var(--ink-3);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+  .cond-meta .defs{flex-basis:100%;color:var(--ink-3);font-size:12px}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:11.5px;color:var(--ink-2)}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 6px}
+  .tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 13px}
+  .tile.dim{opacity:.6}
+  .tile-h{display:flex;justify-content:space-between;color:var(--ink-3);font-size:12px;margin-bottom:6px}
+  .tile-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tile-val{font-size:22px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.2}
+  .tile-base{color:var(--ink-3);font-size:11.5px;margin-top:2px}
+  .tile-foot{border-top:1px solid var(--line-2);margin-top:8px;padding-top:6px;color:var(--ink-3);font-size:12px;line-height:1.7}
+  .tile-foot b{font-weight:600}
+  .tt{display:inline-block;border-radius:4px;padding:0 5px;font-size:11.5px;color:var(--ink-3);border:1px solid var(--line-2)}
+  .tt.edge{color:var(--ink-2);border-color:var(--ink-4)}
+  .tt.strong{color:var(--ink);border-color:var(--ink-2);font-weight:600}
+  .sub-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:14px 0 6px}
+  .sub-head h3{margin:0;font-size:13.5px;color:var(--ink-2);font-weight:600}
+  #cond .tbl{margin:0 0 6px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .chip.stock span{font-size:11.5px}
+  .chip .new{font-style:normal;font-size:10.5px;color:var(--c-up);border:1px solid var(--c-up);border-radius:4px;padding:0 3px}
+  table.rank tbody tr{cursor:pointer}
+  table.rank tbody tr:hover td,table.rank tr.cur td{background:var(--surface-2)}
+  .cond-note{color:var(--ink-3);font-size:12px;line-height:1.7;padding:4px 10px 6px;margin:0}
+  .section-head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px 18px;
+    border-top:1px solid var(--line);padding:18px 2px 12px}
+  .section-head h2{margin:0 0 2px}
+
+  @media (max-width: 900px){ .read{grid-template-columns:1fr} .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
     .wrap{padding:14px 12px 40px}
     .tabs{width:100%;margin-bottom:12px}
@@ -79,27 +122,67 @@
 
   <header>
     <div>
-      <h1>全市場回測 · 籌碼因子與後續報酬</h1>
+      <h1>全市場回測 · 籌碼條件與後續報酬</h1>
       <div class="sub num" id="meta">載入中…</div>
     </div>
     <div class="controls">
-      <div><span class="ctrl-label">持有天數</span>
-        <div class="seg" id="seg-h" role="group" aria-label="持有天數">
-          <button data-v="5">5 日</button><button data-v="20" aria-pressed="true">20 日</button><button data-v="60">60 日</button>
-        </div></div>
-      <div><span class="ctrl-label">報酬</span>
-        <div class="seg" id="seg-rel" role="group" aria-label="報酬基準">
-          <button data-v="raw" aria-pressed="true">原始</button><button data-v="rel">相對加權指數</button>
-        </div></div>
       <div><span class="ctrl-label">&nbsp;</span>
         <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button></div>
     </div>
   </header>
 
   <div id="app" hidden>
+    <section class="panel" id="cond" aria-labelledby="cond-h">
+      <div class="panel-head">
+        <h2 id="cond-h">條件回測</h2>
+        <span class="hint">選幾個籌碼條件，看過去符合之後 5 / 20 / 60 日的上漲機率與報酬</span>
+      </div>
+      <div class="cond-ctl" id="cond-ctl"></div>
+      <div class="presets" id="cond-presets"></div>
+
+      <div class="cond-res">
+        <div class="cond-head">
+          <h3 id="cond-title"></h3>
+          <div class="cond-meta" id="cond-meta"></div>
+        </div>
+        <p class="muted" id="cond-empty" hidden>這個組合的事件太少（少於 20 次），換個條件試試。</p>
+        <div id="cond-body">
+          <div class="tiles" id="cond-tiles"></div>
+          <div class="sub-head"><h3>之後報酬分布</h3><span class="hint">箱為 25–75%，鬚為 10–90%，線為中位數 · 紅框：符合條件 · 灰框：基準</span></div>
+          <div class="chart" id="c-cond" style="height:260px"></div>
+          <div class="sub-head"><h3>逐年</h3><span class="hint">依訊號日所在年度 · 事件少於 20 次只列次數</span></div>
+          <div class="tbl"><table id="t-cond-years" class="num"></table></div>
+        </div>
+        <div class="sub-head"><h3>最新符合的股票</h3></div>
+        <div id="cond-today"></div>
+      </div>
+
+      <div class="cond-rank">
+        <div class="sub-head"><h3>所有條件組合 · 顯著性排行</h3><span class="hint" id="cond-rank-hint"></span></div>
+        <div class="tbl"><table id="t-cond-rank" class="num rank"></table></div>
+      </div>
+      <p class="cond-note" id="cond-note"></p>
+    </section>
+
+    <div class="section-head">
+      <div>
+        <h2>單因子分析</h2>
+        <span class="hint">每個籌碼因子單獨看：因子高低與往後報酬的排名相關（IC）</span>
+      </div>
+      <div class="controls">
+        <div><span class="ctrl-label">持有天數</span>
+          <div class="seg" id="seg-h" role="group" aria-label="持有天數">
+            <button data-v="5">5 日</button><button data-v="20" aria-pressed="true">20 日</button><button data-v="60">60 日</button>
+          </div></div>
+        <div><span class="ctrl-label">報酬</span>
+          <div class="seg" id="seg-rel" role="group" aria-label="報酬基準">
+            <button data-v="raw" aria-pressed="true">原始</button><button data-v="rel">相對加權指數</button>
+          </div></div>
+      </div>
+    </div>
     <div class="read">
       <div><b>IC 是什麼</b>因子值與往後報酬的排名相關係數，−1 到 +1。正值：因子愈高，之後報酬愈高；負值相反；0 為無關。
-        個股報酬的 |IC| 超過 0.05 已算明顯。</div>
+        橫斷面 IC 的 |IC| 超過 0.05 已算明顯；個股 IC 的相鄰區間重疊，門檻要更高。</div>
       <div><b>個股 IC</b>每檔股票用自己的歷史各算一個 IC（同個股頁的回測面板），再看全市場的分布：
         多數股票落在同一側，關係才算普遍。</div>
       <div><b>橫斷面 IC</b>每個交易日比較所有股票：當天因子較高的股票，之後是否漲得較多。按月平均，
@@ -125,7 +208,7 @@
     <div class="panel">
       <div class="panel-head">
         <h2>橫斷面 IC · 月平均</h2>
-        <span class="hint">每日跨股票的 IC，按訊號日所在月份平均 · 空白為該月無資料</span>
+        <span class="hint">每日跨股票的 IC，按訊號日所在月份平均 · 空白為該月無資料 · 同一天所有股票扣除同一個指數報酬，排名不變，所以不受「報酬」切換影響</span>
       </div>
       <div class="chart" id="c-xs"></div>
       <div class="key"><span><i class="ramp"></i>綠：負 IC · 紅：正 IC（±0.15 以上同色）</span></div>
@@ -140,7 +223,7 @@
       <p id="note"></p>
       <p><strong>樣本限制</strong>：只涵蓋目前仍有資料檔的股票，開始蒐集資料前已下市者不在其中（存活者偏差）；
       報酬為價格報酬，已還原分割與減資，但<strong>未還原除權息</strong>，高殖利率股票跨除息日的報酬會被低估。</p>
-      <p>本頁僅描述歷史關聯，不構成投資建議，亦不產生買賣訊號；因子目前的數值不在此呈現。</p>
+      <p>本頁僅描述歷史關聯，不構成投資建議，亦不產生買賣訊號；單因子分析不呈現因子目前的數值，條件回測的「最新符合的股票」僅供觀察。</p>
       <p class="deployed"><!--DEPLOYED--></p>
     </footer>
   </div>
@@ -151,5 +234,6 @@
 <script src="data/market-backtest.js"></script>
 <script src="js/common.js"></script>
 <script src="js/backtest-page.js"></script>
+<script src="js/conditions-page.js"></script>
 </body>
 </html>

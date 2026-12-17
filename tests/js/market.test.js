@@ -7,6 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const { aggregate } = require("../../pipeline/build_market_backtest.js");
+const { conditions } = require("../../pipeline/conditions.js");
 
 const { read, inlinePage } = require("./page.js");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -20,13 +21,14 @@ function sessions(n) {
   }
   return out;
 }
-// Stock k: volume cycles every 20 sessions, shifted by k, and every session
+// Stock k: volume cycles every 20 sessions, shifted by k (10k+ lots, liquid
+// enough for 條件回測's pool), and every session
 // opens at 100 and closes 5 sessions later's cycle position above it, so on
 // any day the stocks with the larger volume ratio return more over 5 days.
 function stock(code, n, k) {
   return { code, name: code, holders: [], daily: sessions(n).map((date, i) => ({
     date, open: 100, high: 130, low: 90, close: 100 + ((i - 5 + k) % 20 + 20) % 20,
-    volume: 100 + 5 * ((i + k) % 20), foreign: (i * 7 + k) % 11 - 5, trust: 1,
+    volume: 100 * (100 + 5 * ((i + k) % 20)), foreign: (i * 7 + k) % 11 - 5, trust: 1,
     marginBalance: 1000 + ((i * 3 + k) % 13), mainForce: null })) };
 }
 const STOCKS = [...Array.from({ length: 40 }, (_, k) => stock(String(1000 + k), 150, k)),
@@ -80,7 +82,7 @@ module.exports = {
     const vc = new VirtualConsole();
     vc.on("jsdomError", e => errors.push(e.message));
     vc.on("error", (...a) => errors.push(a.join(" ")));
-    const data = { generatedAt: "2026-10-25T20:00:00", ...res };
+    const data = { generatedAt: "2026-10-25T20:00:00", ...res, conditions: conditions(STOCKS, FLAT) };
     let dom = new JSDOM(buildHtml(data), { runScripts: "dangerously", pretendToBeVisual: true,
       virtualConsole: vc, url: "http://localhost/backtest.html" });
     let { window } = dom, doc = window.document;
@@ -111,6 +113,61 @@ module.exports = {
         /扣除同期加權指數/.test(doc.getElementById("note").textContent));
       t.ok("no-advice footer", /不構成投資建議/.test(doc.querySelector("footer").textContent));
       t.ok("still no errors after toggling", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+
+      // 條件回測: defaults to the first preset (融資增＋法人買)
+      t.ok("condition panel is shown", !doc.getElementById("cond").hidden);
+      t.eq("five condition groups", doc.querySelectorAll("#cond-ctl [data-dim]").length, 5);
+      t.eq("the first preset is pressed",
+        [...doc.querySelectorAll("#cond-ctl [data-dim]")].map(g => g.querySelector('[aria-pressed="true"]').dataset.v),
+        ["1", "1", "0", "0", "0"]);
+      t.ok("the URL carries the selection", window.location.hash === "#c=1.1.0.0.0", window.location.hash);
+      // 近 5 日上漲: the synthetic closes cycle, so this one has events
+      doc.querySelector('#cond-ctl [data-dim="0"] button[data-v="0"]').click();
+      doc.querySelector('#cond-ctl [data-dim="1"] button[data-v="0"]').click();
+      doc.querySelector('#cond-ctl [data-dim="2"] button[data-v="1"]').click();
+      t.eq("title names the condition", doc.getElementById("cond-title").textContent, "近 5 日上漲");
+      t.eq("one tile per horizon", [...doc.querySelectorAll("#cond-tiles .tile")].map(e => e.dataset.h), ["5", "20", "60"]);
+      t.ok("tiles show the up-probability against the baseline",
+        /上漲機率 · 基準/.test(doc.getElementById("cond-tiles").textContent));
+      const dist = window.echarts.getInstanceByDom(doc.getElementById("c-cond")).getOption();
+      t.eq("distribution chart: condition and baseline boxes", dist.series.map(x => x.type), ["boxplot", "boxplot"]);
+      t.ok("per-year table has rows", doc.querySelectorAll("#t-cond-years tbody tr").length > 0);
+      const chips = [...doc.querySelectorAll("#cond-today a.chip")];
+      t.ok("today's matches link to the stock page",
+        chips.length > 0 && chips.every(a => /^stock\.html#\d{4}$/.test(a.getAttribute("href"))), chips.length);
+      // ranked combinations need 300+ events; this small market has none, and says so
+      t.ok("ranking states how many combinations clear |t| ≥ 3",
+        /組條件（事件 ≥ 300）中，20 日超額 \|t\| ≥ 3 的有 \d+ 組/.test(doc.getElementById("cond-rank-hint").textContent),
+        doc.getElementById("cond-rank-hint").textContent);
+      doc.querySelector('#cond-presets button[data-i="clear"]').click();
+      t.eq("clearing shows every stock", doc.getElementById("cond-title").textContent, "全部股票（不設條件）");
+      t.ok("the baseline shows no excess or t against itself",
+        !doc.querySelector("#cond-tiles .tt") && /選條件後才有超額與 t 值/.test(doc.getElementById("cond-tiles").textContent));
+      t.ok("no errors in the condition panel", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+    } finally {
+      window.close();
+    }
+
+    // A shared link opens on its combination
+    dom = new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: conditions(STOCKS, FLAT) }),
+      { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+        url: "http://localhost/backtest.html#c=0.0.2.0.0" });
+    ({ window } = dom); doc = window.document;
+    try {
+      await sleep(300);
+      t.eq("a #c= link selects its combination", doc.getElementById("cond-title").textContent, "近 5 日下跌");
+    } finally {
+      window.close();
+    }
+
+    // Data built before 條件回測 existed: the panel hides, the rest still works
+    dom = new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res }),
+      { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/backtest.html" });
+    ({ window } = dom); doc = window.document;
+    try {
+      await sleep(300);
+      t.ok("without conditions data the panel hides",
+        doc.getElementById("cond").hidden && doc.querySelectorAll("#t-sum tbody tr").length === 4);
     } finally {
       window.close();
     }

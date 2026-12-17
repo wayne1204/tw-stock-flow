@@ -1,0 +1,260 @@
+/**
+ * 條件回測 (backtest.html): pick chip conditions, read what liquid stocks did
+ * over the next 5 / 20 / 60 sessions. Draws the table pipeline/conditions.js
+ * precomputed for every combination (MARKET_BACKTEST.conditions).
+ *
+ * Plain script, no module system, so the page still opens from file://.
+ */
+(function(){
+  "use strict";
+
+  const D = window.MARKET_BACKTEST && window.MARKET_BACKTEST.conditions;
+  const root = document.getElementById('cond');
+  if(!D || !root){ if(root) root.hidden = true; return; }
+
+  const { COLORS, has, nf, sgn, pct, cls, esc, fd } = window.TWF;
+  const DIMS = D.dims, SIZES = DIMS.map(d => d.states.length), HS = D.horizons;
+  const DAILY = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
+  const WEEKLY = DIMS.map((d, i) => d.weekly ? i : -1).filter(i => i >= 0);
+  const MIN_N = 20, THIN_N = 100;          // below MIN_N nothing is shown; below THIN_N it is dimmed
+  const RANK_MIN_N = 300;
+
+  // Same mixed-radix id as pipeline/conditions.js cellId()
+  const idOf = st => st.reduce((id, s, d) => id * SIZES[d] + s, 0);
+  const statesOf = id => {
+    const out = new Array(DIMS.length);
+    for(let d = DIMS.length - 1; d >= 0; d--){ out[d] = id % SIZES[d]; id = Math.floor(id / SIZES[d]); }
+    return out;
+  };
+  const isWeekly = st => st.some((s, d) => s && DIMS[d].weekly);
+  const labelOf = st => st.map((s, d) => s ? DIMS[d].states[s].label : null).filter(Boolean).join(' ＋ ') || '全部股票（不設條件）';
+
+  const PRESETS = [
+    ['融資增＋法人買', {inst:1, margin:1}],
+    ['融資減＋法人買', {inst:1, margin:2}],
+    ['融資增＋法人賣', {inst:2, margin:1}],
+    ['散戶增＋大戶減', {holders:1, big:2}],
+    ['散戶減＋大戶增', {holders:2, big:1}],
+    ['投信連買', {inst:4}],
+    ['外資投信同買', {inst:3}]
+  ];
+  const fromObj = o => DIMS.map(d => o[d.key] || 0);
+
+  // ── state & URL (#c=1.1.0.0.0, shareable) ──────────────
+  let st = DIMS.map(() => 0);
+  const fromHash = () => {
+    const m = /(?:^|&)c=([\d.]+)/.exec(location.hash.slice(1));
+    if(!m) return null;
+    const xs = m[1].split('.').map(Number);
+    return xs.length === DIMS.length && xs.every((x, d) => Number.isInteger(x) && x >= 0 && x < SIZES[d]) ? xs : null;
+  };
+  st = fromHash() || fromObj(PRESETS[0][1]);
+
+  // ── controls ──────────────────────────────────────────
+  const ctl = document.getElementById('cond-ctl');
+  ctl.innerHTML = DIMS.map((d, i) =>
+    `<div class="cond-dim"><span class="ctrl-label">${esc(d.label)}${d.weekly ? '・週' : '・日'}</span>` +
+    `<div class="seg wrap" role="group" aria-label="${esc(d.label)}" data-dim="${i}">` +
+    d.states.map((s, k) => `<button type="button" data-v="${k}" title="${esc(s.def || '')}">${esc(s.label)}</button>`).join('') +
+    `</div></div>`).join('');
+  ctl.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if(!b) return;
+    const g = b.closest('[data-dim]');
+    st[+g.dataset.dim] = +b.dataset.v;
+    apply();
+  });
+  const pre = document.getElementById('cond-presets');
+  pre.innerHTML = '<span class="ctrl-label">常用組合</span>' +
+    PRESETS.map(([n], i) => `<button type="button" class="chip" data-i="${i}">${esc(n)}</button>`).join('') +
+    '<button type="button" class="chip ghost" data-i="clear">清除條件</button>';
+  pre.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if(!b) return;
+    st = b.dataset.i === 'clear' ? DIMS.map(() => 0) : fromObj(PRESETS[+b.dataset.i][1]);
+    apply();
+  });
+
+  // ── helpers ───────────────────────────────────────────
+  const pct1 = v => has(v) ? nf(v * 100, 1) + '%' : '—';
+  const pp = v => has(v) ? sgn(v * 100, 1) + ' pp' : '—';
+  const tTag = t => !has(t) ? '<span class="tt">t —</span>'
+    : `<span class="tt ${Math.abs(t) >= 3 ? 'strong' : Math.abs(t) >= 2 ? 'edge' : ''}" title="${
+        Math.abs(t) >= 3 ? '|t| ≥ 3：在多組條件中仍較可信' : Math.abs(t) >= 2 ? '2 ≤ |t| < 3：邊緣，條件組合很多，可能是巧合' : '|t| < 2：與隨機無異'}">t ${sgn(t, 2)}</span>`;
+  const baseOf = s => isWeekly(s) ? D.weeklyBase : D.cells[0];
+
+  let chart;
+  const chartOf = () => chart || (chart = echarts.init(document.getElementById('c-cond'), null, {renderer:'canvas'}));
+
+  // ── render ────────────────────────────────────────────
+  function apply(){
+    [...ctl.querySelectorAll('[data-dim]')].forEach(g =>
+      [...g.children].forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.v === st[+g.dataset.dim]))));
+    try { history.replaceState(null, '', '#c=' + st.join('.')); } catch(e) {}
+    render();
+  }
+
+  function render(){
+    const cell = D.cells[idOf(st)], base = baseOf(st), weekly = isWeekly(st);
+    const defs = st.map((s, d) => s ? DIMS[d].states[s].def : null).filter(Boolean);
+    document.getElementById('cond-title').textContent = labelOf(st);
+    document.getElementById('cond-meta').innerHTML =
+      `<span class="badge">${weekly ? '每週（集保公布日）' : '每日'}</span>` +
+      (cell ? `事件 ${nf(cell.events)} 次 · ${fd(cell.span[0])} – ${fd(cell.span[1])}` : '這個組合沒有任何事件') +
+      (defs.length ? `<span class="defs">${defs.map(esc).join('；')}</span>` : '');
+
+    const ok = cell && cell.h.some(h => h.n >= MIN_N);
+    document.getElementById('cond-body').hidden = !ok;
+    document.getElementById('cond-empty').hidden = !!ok;
+    if(ok){ drawTiles(cell, base); drawDist(cell, base); drawYears(cell); }
+    drawToday();
+    drawRank();
+  }
+
+  function drawTiles(cell, base){
+    // no conditions: the cell is the baseline, so nothing to compare against
+    const isBase = cell === base;
+    document.getElementById('cond-tiles').innerHTML = HS.map((h, k) => {
+      const s = cell.h[k], b = base.h[k];
+      if(s.n < MIN_N) return `<div class="tile dim"><div class="tile-h"><span>之後 ${h} 日</span><span>n = ${nf(s.n)}</span></div>` +
+        `<div class="tile-base">樣本不足</div></div>`;
+      const dUp = s.up - b.up;
+      return `<div class="tile${s.n < THIN_N ? ' dim' : ''}" data-h="${h}">` +
+        `<div class="tile-h"><span>之後 ${h} 日</span><span>n = ${nf(s.n)}${s.n < THIN_N ? '・樣本少' : ''}</span></div>` +
+        `<div class="tile-pair">` +
+          `<div><div class="tile-val" data-k="up">${pct1(s.up)}</div>` +
+            `<div class="tile-base">上漲機率${isBase ? '' : ` · 基準 ${pct1(b.up)}（<span class="${cls(dUp)}">${pp(dUp)}</span>）`}</div></div>` +
+          `<div><div class="tile-val ${cls(s.q[2])}" data-k="med">${pct(s.q[2])}</div>` +
+            `<div class="tile-base">中位數報酬${isBase ? '' : ` · 基準 ${pct(b.q[2])}`}</div></div>` +
+        `</div>` +
+        `<div class="tile-foot">平均 <b class="${cls(s.mean)}">${pct(s.mean)}</b>` +
+          (isBase ? '（這是所有股票的基準，選條件後才有超額與 t 值）'
+            : `（基準 ${pct(b.mean)}） · 超額 <b class="${cls(s.ex)}" data-k="ex">${pct(s.ex)}</b> ${tTag(s.t)}` +
+              ` · 跑贏同日 ${pct1(s.exUp)}`) + `</div>` +
+      `</div>`;
+    }).join('');
+  }
+
+  function drawDist(cell, base){
+    const cats = HS.map(h => `之後 ${h} 日`);
+    const box = q => q ? [q[0], q[1], q[2], q[3], q[4]].map(v => has(v) ? v * 100 : null) : [null, null, null, null, null];
+    const tip = (name, s) => `<div style="font-weight:600;margin-bottom:4px">${name}（n = ${nf(s.n)}）</div>` +
+      `10% ${pct(s.q[0])} · 25% ${pct(s.q[1])}<br>中位數 ${pct(s.q[2])} · 平均 ${pct(s.mean)}<br>75% ${pct(s.q[3])} · 90% ${pct(s.q[4])}`;
+    chartOf().setOption({
+      animation:false,
+      legend:{top:0, right:8, textStyle:{color:COLORS.ink3, fontSize:11.5}, itemWidth:12, itemHeight:9},
+      grid:{left:52, right:16, top:28, bottom:28},
+      tooltip:{trigger:'item', confine:true, backgroundColor:COLORS.surface, borderColor:COLORS.line,
+        textStyle:{color:COLORS.ink, fontSize:12}, extraCssText:'box-shadow:none;border-radius:8px;'},
+      xAxis:{type:'category', data:cats, axisTick:{show:false}, axisLine:{lineStyle:{color:COLORS.ink4}},
+        axisLabel:{color:COLORS.ink3, fontSize:11.5}},
+      yAxis:{type:'value', axisLabel:{color:COLORS.ink3, fontSize:11, formatter:v => sgn(v, 0) + '%'},
+        splitLine:{lineStyle:{color:COLORS.line2}}},
+      series:[
+        {name:'符合條件', type:'boxplot', data:HS.map((_, k) => box(cell.h[k].n >= MIN_N ? cell.h[k].q : null)),
+          boxWidth:[10, 34], itemStyle:{color:COLORS.surface2, borderColor:COLORS.up, borderWidth:1.5},
+          tooltip:{formatter:p => tip('符合條件 · ' + cats[p.dataIndex], cell.h[p.dataIndex])},
+          markLine:{silent:true, symbol:'none', data:[{yAxis:0}], lineStyle:{color:COLORS.ink4, type:'solid'}, label:{show:false}}},
+        {name:'基準（所有股票）', type:'boxplot', data:HS.map((_, k) => box(base.h[k].q)),
+          boxWidth:[10, 34], itemStyle:{color:COLORS.surface2, borderColor:COLORS.ink3, borderWidth:1.2},
+          tooltip:{formatter:p => tip('基準 · ' + cats[p.dataIndex], base.h[p.dataIndex])}}
+      ]
+    }, true);
+  }
+
+  function drawYears(cell){
+    const years = [...new Set(cell.h.flatMap(s => s.years.map(y => y[0])))].sort();
+    const head = '<thead><tr><th>年度</th>' + HS.map(h => `<th>${h} 日上漲機率</th><th>${h} 日平均超額</th>`).join('') + '</tr></thead>';
+    const body = years.map(y => '<tr><td>' + y + '</td>' + cell.h.map(s => {
+      const r = s.years.find(x => x[0] === y);
+      if(!r || r[1] < MIN_N) return `<td class="muted">${r ? 'n=' + r[1] : '—'}</td><td></td>`;
+      return `<td title="n = ${nf(r[1])}">${pct1(r[2])}</td><td class="${cls(r[3])}">${pct(r[3])}</td>`;
+    }).join('') + '</tr>').join('');
+    document.getElementById('t-cond-years').innerHTML = head + `<tbody>${body}</tbody>`;
+  }
+
+  // 今日符合: daily states from the latest session, TDCC from the latest week
+  const holds = (mask, s) => !!mask && ((mask >> s) & 1) === 1;
+  // A condition with a TDCC state is read on the snapshot's own session, as
+  // in the backtest; a daily-only one on the latest session
+  function matchToday(r, prev){
+    const weekly = isWeekly(st);
+    const m = weekly ? (prev ? r.pwm : r.wm) : (prev ? r.pm : r.m), w = prev ? r.pw : r.w;
+    if(!m) return false;
+    return st.every((s, d) => {
+      if(!s) return true;
+      const j = DAILY.indexOf(d);
+      if(j >= 0) return holds(m[j], s);
+      return !!w && holds(w[WEEKLY.indexOf(d)], s);
+    });
+  }
+  function drawToday(){
+    const el = document.getElementById('cond-today');
+    if(st.every(s => !s)){ el.innerHTML = '<p class="muted">設定條件後，這裡列出最新交易日符合的股票。</p>'; return; }
+    const hits = D.today.filter(r => matchToday(r, false));
+    // new = did not hold on the session (week) before; unknown counts as not new
+    const isNew = r => {
+      if(isWeekly(st) && (!r.pw || !r.pwm)) return false;
+      return !matchToday(r, true);
+    };
+    hits.sort((a, b) => (isNew(b) - isNew(a)) || (a.code < b.code ? -1 : 1));
+    const SHOW = 80;
+    el.innerHTML =
+      `<p class="hint">${isWeekly(st)
+        ? `含集保條件：以最新集保週 ${fd(D.lastWeek)} 當天的籌碼判斷（與回測相同），符合 ${nf(hits.length)} 檔`
+        : `${fd(D.span[1])} 收盤後符合 ${nf(hits.length)} 檔`}（${fd(D.span[1])} 仍在流動性門檻內）` +
+      `。<b>新</b> = 前一${isWeekly(st) ? '週' : '個交易日'}不符合。僅供觀察，不是買賣訊號。</p>` +
+      (hits.length ? '<div class="chips">' + hits.slice(0, SHOW).map(r =>
+        `<a class="chip stock" href="stock.html#${encodeURIComponent(r.code)}">` +
+        `${isNew(r) ? '<i class="new">新</i>' : ''}<b>${esc(r.code)}</b> ${esc(r.name)}` +
+        `<span class="${cls(r.ret5)}">${pct(r.ret5, 1)}</span></a>`).join('') +
+        (hits.length > SHOW ? `<span class="muted">…另 ${nf(hits.length - SHOW)} 檔</span>` : '') + '</div>' : '');
+  }
+
+  const posYears = s => {
+    const ys = s.years.filter(y => y[1] >= MIN_N);
+    return ys.length ? `${ys.filter(y => y[3] > 0).length} / ${ys.length}` : '—';
+  };
+  // Every combination's 20-day excess t, so one lucky cell is read against the rest
+  function drawRank(){
+    const k = HS.indexOf(20) >= 0 ? HS.indexOf(20) : 0;
+    const rows = D.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t));
+    const strong = rows.filter(x => Math.abs(x.c.h[k].t) >= 3).length;
+    rows.sort((a, b) => Math.abs(b.c.h[k].t) - Math.abs(a.c.h[k].t));
+    document.getElementById('cond-rank-hint').textContent =
+      `${nf(rows.length)} 組條件（事件 ≥ ${RANK_MIN_N}）中，${HS[k]} 日超額 |t| ≥ 3 的有 ${strong} 組 · ` +
+      `「週」組合只涵蓋集保資料開始後的幾年，年數較少 · 點一列套用`;
+    const cur = idOf(st);
+    document.getElementById('t-cond-rank').innerHTML =
+      `<thead><tr><th>條件</th><th>事件</th><th>${HS[k]} 日上漲機率</th><th>平均超額</th>` +
+      `<th title="事件至少 ${MIN_N} 次的年度中，平均超額為正的年數">正超額年數</th><th>t</th></tr></thead><tbody>` +
+      rows.slice(0, 12).map(({c, id}) => {
+        const s = c.h[k], ss = statesOf(id);
+        return `<tr data-id="${id}" class="${id === cur ? 'cur' : ''}"><td>${esc(labelOf(ss))}${isWeekly(ss) ? ' <span class="badge">週</span>' : ''}</td>` +
+          `<td>${nf(c.events)}</td><td>${pct1(s.up)}</td><td class="${cls(s.ex)}">${pct(s.ex)}</td>` +
+          `<td>${posYears(s)}</td><td>${tTag(s.t)}</td></tr>`;
+      }).join('') + '</tbody>';
+  }
+  document.getElementById('t-cond-rank').addEventListener('click', ev => {
+    const tr = ev.target.closest('tr[data-id]'); if(!tr) return;
+    st = statesOf(+tr.dataset.id);
+    apply();
+    document.getElementById('cond').scrollIntoView({behavior:'smooth', block:'start'});
+  });
+
+  document.getElementById('cond-note').textContent =
+    `事件 = 條件「開始成立」的那一天（前一個交易日、或前一週集保不成立）。籌碼於收盤後公布，` +
+    `次一交易日開盤進場、第 5 / 20 / 60 個交易日收盤計算報酬；開盤一字漲停買不到則略過。` +
+    `只納入 20 日均成交值 ≥ ${nf(D.rules.minTurnover / 1e8, 1)} 億元、股價 ≥ ${D.rules.minPrice} 元的上市櫃股票（不含 ETF）。` +
+    `基準 = 同樣門檻下的所有股票、所有交易日（集保條件則為所有集保公布日）。` +
+    `超額 = 報酬減去同一天所有股票的平均報酬，可排除大盤漲跌；t 值以日曆時間組合計算（Newey-West），` +
+    `這裡共有數百組條件，|t| ≥ 3 才算較可信。個股報酬右偏（少數大漲拉高平均），所以連基準的上漲機率都低於 50%、` +
+    `中位數略負，請看與基準的差距。報酬為價格報酬，已還原分割減資、未還原除權息；` +
+    `未計手續費與證交稅（一買一賣約 0.585%）。集保資料約自 ${D.weeklyBase ? fd(D.weeklyBase.span[0]).slice(0, 7) : '—'} 起，期間短，多空循環不完整。`;
+
+  window.addEventListener('hashchange', () => { const s = fromHash(); if(s){ st = s; apply(); } });
+  window.addEventListener('resize', () => { if(chart) chart.resize(); });
+  // the theme button belongs to backtest-page.js; repaint on its change too
+  new MutationObserver(() => { if(chart && !document.getElementById('cond-body').hidden) render(); })
+    .observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
+
+  apply();
+})();
