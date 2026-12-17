@@ -2,10 +2,13 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
-## Unreleased
+## v1.7.0 — 2026-12-17: MOPS filings and the daily update on GitHub Actions
 
+- Switch the stock page's 法人 and 主力 net buying between 張, 億 and 佔均量 % to compare across stocks
 - Add MOPS material news and monthly revenue to the daily export (`announcements`), refreshed on every `--export` run and by a new `--mops-only` morning run
 - Follow every TW stock held in the export's watchlist, read from Portfolio-Tracker's `portfolio/latest.json`; holdings stay out of the public site
+- Run the daily update on GitHub Actions with `web/data` in R2, dispatched by a Cloudflare Worker cron on weekdays plus a Saturday full run
+- Warn when an exchange's quotes are missing after a run, so a stale stock page no longer passes silently
 
 ## v1.6.0 — 2026-11-24: 籌碼排行 and the daily export
 
