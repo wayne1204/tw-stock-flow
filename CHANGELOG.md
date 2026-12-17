@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.7.1 — 2026-12-17
+
+- Support multiple named 自選股 groups in the stock sidebar and account API (add, rename, switch, delete)
+- Remove the 修正波段 tab from the top navigation; 修正波段 is now entered from the 大盤今日「距收盤歷史高點」tile
+- Add 買超金額 / 賣超金額 presets (and 今日主力) to 籌碼排行
+
 ## v1.7.0 — 2026-12-17: MOPS filings and the daily update on GitHub Actions
 
 - Switch the stock page's 法人 and 主力 net buying between 張, 億 and 佔均量 % to compare across stocks
