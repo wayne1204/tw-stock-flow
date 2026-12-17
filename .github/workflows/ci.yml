@@ -4,6 +4,9 @@
 # suites read the data snapshot committed under web/data/ plus the raw-cache
 # fixtures in tests/fixtures/raw/.
 #
+# A push to main that passes is then deployed to Cloudflare Pages (the deploy
+# job), with the site's data pulled from R2 as update.yml leaves it.
+#
 # The snapshot must carry every field the page tests expect; after adding a
 # column to taiex-daily, commit a fresh chore(data) snapshot or CI goes red.
 
@@ -52,3 +55,67 @@ jobs:
         run: mkdir -p web/data/raw && cp -r tests/fixtures/raw/. web/data/raw/
 
       - run: npm test
+
+  # The code just pushed, with today's data. web/data/ lives in R2 (see
+  # update.yml), never in this checkout's stale snapshot, so the site keeps its
+  # data. Reads R2 only: nothing is pushed back.
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Room to wait out a long full update run (it has taken up to ~2 h).
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TZ: Asia/Taipei
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      # A data run in progress may have checked out the older code and would
+      # deploy over this one, and the R2 copy is half-updated until it ends.
+      # Wait for it, then pull what it pushed.
+      - name: Wait for any data update run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          busy() { gh run list --workflow update.yml -L 10 --json status \
+                     --jq 'map(select(.status != "completed")) | length'; }
+          while [ "$(busy)" != 0 ]; do
+            echo "An Update data run is in progress; waiting…"; sleep 60
+          done
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm i -g wrangler@4
+
+      - name: Install rclone
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/rclone.zip" https://downloads.rclone.org/rclone-current-linux-amd64.zip
+          unzip -q -j "$RUNNER_TEMP/rclone.zip" '*/rclone' -d "$RUNNER_TEMP/rclone"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone/rclone" /usr/local/bin/rclone
+
+      # The last data run's copy, so the pull only fetches what changed.
+      - name: Restore web/data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: web/data
+          key: web-data-${{ github.run_id }}
+          restore-keys: web-data-
+
+      - name: Pull web/data from R2
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: scripts/r2_sync.sh pull
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: ./run.sh deploy
