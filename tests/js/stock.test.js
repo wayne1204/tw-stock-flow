@@ -130,6 +130,9 @@ module.exports = {
       t.ok("main force before coverage is a gap", series("主力買賣超").data[0] === "-");
       const hold = series("股東人數").data.filter(v => v !== "-").length;
       t.eq("every in-range holder week is plotted", hold, fx.stock.holders.length);
+      const bigPts = series("大戶持有佔比").data.filter(v => v !== "-");
+      t.eq("big holder panel plots big400Pct", bigPts[bigPts.length - 1],
+        fx.stock.holders[fx.stock.holders.length - 1].big400Pct);
       const dz = opt.dataZoom[0];
       t.eq("default range is 6M (or all when shorter)", [dz.start, dz.end], [0, 100]);
 

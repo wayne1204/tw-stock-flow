@@ -527,8 +527,8 @@ class TestScreener(Base):
                           "dealer": 0, "marginBalance": 500 + i, "marginChange": 1,
                           "marginRatio": 150.0, "mainForce": None})
         return {"code": code, "name": "測試", "exchange": "TWSE", "tracked": False, "daily": daily,
-                "holders": [{"date": "2026-10-23", "holders": 1000, "big400Pct": 50.0},
-                            {"date": "2026-10-30", "holders": 990, "big400Pct": 50.5}], **over}
+                "holders": [{"date": "2026-10-23", "holders": 1000, "avgLots": 10.0, "big400Pct": 50.0},
+                            {"date": "2026-10-30", "holders": 990, "avgLots": 10.1, "big400Pct": 50.5}], **over}
 
     def test_windows_streaks_and_gaps(self):
         r = screener.summarize(self.stock())
@@ -542,7 +542,7 @@ class TestScreener(Base):
         self.assertEqual(r["ret5"], round((129 / 124 - 1) * 100, 2))
         self.assertEqual(r["mChg5Pct"], round((529 / 524 - 1) * 100, 2))
         self.assertIsNone(r["mf5"])
-        self.assertEqual((r["hChgPct"], r["big400Chg"], r["hDate"]), (-1.0, 0.5, "2026-10-30"))
+        self.assertEqual((r["hChgPct"], r["big400Chg"], r["hDate"], r["totalLots"]), (-1.0, 0.5, "2026-10-30", 9999))
         self.assertEqual(set(r), set(screener.COLS))
 
     def test_sell_streak_and_short_history(self):

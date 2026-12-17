@@ -36,11 +36,11 @@
   // different size and price. The flow columns can be read three ways.
   const FLOW = new Set(['f1','f5','f20','t1','t5','t20','mf1','mf5']);
   const UNITS = {
-    lots: { of: v => v,                                   d: 0, tail: '' },
-    amt:  { of: (v, r) => has(r.close) ? v * r.close / 1e5 : null, d: 2, tail: '' },
-    vol:  { of: (v, r) => r.avgVol20 ? v / r.avgVol20 * 100 : null, d: 1, tail: '%' }
+    lots:  { of: v => v,                                                d: 0, tail: '' },
+    amt:   { of: (v, r) => has(r.close) ? v * r.close / 1e5 : null,     d: 2, tail: '' },
+    share: { of: (v, r) => r.totalLots ? v / r.totalLots * 100 : null,  d: 2, tail: '%' }
   };
-  const UNIT_NAME = { lots: '張', amt: '億', vol: '佔均量 %' };
+  const UNIT_NAME = { lots: '張', amt: '億', share: '佔總發行量 %' };
 
   const state = { unit: 'lots', market: 'all', type: 'stock', minValue: 0.5, q: '',
                   preset: null, key: null, dir: -1, shown: 100 };

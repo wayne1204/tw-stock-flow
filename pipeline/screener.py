@@ -37,7 +37,7 @@ COLS = [
     "d1", "d5",                             # dealers
     "m1", "m5", "mBal", "mChg5Pct", "mRatio",   # margin: change, balance, maintenance ratio
     "mf1", "mf5",                           # main force (tracked stocks only)
-    "hDate", "hChgPct", "big400Pct", "big400Chg",   # weekly TDCC shareholders
+    "hDate", "hChgPct", "big400Pct", "big400Chg", "totalLots",   # weekly TDCC shareholders
 ]
 
 PRICE = ("open", "high", "low", "close")
@@ -141,6 +141,7 @@ def summarize(s):
         "hChgPct": _pct(h1.get("holders"), h0.get("holders")),
         "big400Pct": big,
         "big400Chg": _r(big - h0["big400Pct"]) if big is not None and h0.get("big400Pct") is not None else None,
+        "totalLots": _r(h1["holders"] * h1["avgLots"], 0) if h1.get("holders") and h1.get("avgLots") else None,
     }
 
 

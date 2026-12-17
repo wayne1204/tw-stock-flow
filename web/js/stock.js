@@ -199,8 +199,8 @@
         ` · 維持率 <span class="${has(last.marginRatio) && last.marginRatio < MARGIN_CALL ? 'neg' : ''}">${has(last.marginRatio) ? nf(last.marginRatio,1)+'%' : '—'}</span>`),
       card(`股東人數${h1 ? ' · '+fd(h1.date).slice(5) : ''}`, nf(h1 && h1.holders),
         `較前週 <span class="${cls(hd('holders'))}">${sgn(hd('holders'))}</span>`),
-      card('大戶人數 (>400張)', nf(h1 && h1.big400),
-        `較前週 <span class="${cls(hd('big400'))}">${sgn(hd('big400'))}</span> · 持股 ${nf(h1 && h1.big400Pct,2)}% (<span class="${cls(hd('big400Pct'))}">${sgn(hd('big400Pct'),2)}</span>)`)
+      card('大戶持有佔比 (>400張)', has(h1 && h1.big400Pct) ? nf(h1.big400Pct,2)+'%' : '—',
+        `較前週 <span class="${cls(hd('big400Pct'))}">${sgn(hd('big400Pct'),2)}%</span> · 人數 ${nf(h1 && h1.big400)} (<span class="${cls(hd('big400'))}">${sgn(hd('big400'))}</span>)`)
     ].join('');
   }
 
@@ -208,7 +208,7 @@
   // Stacked panels on one shared trading-day axis, each metric in its own
   // panel rather than sharing a dual y-axis.
   const NAMES = ['日 K','成交量（張）','三大法人買賣超（張）','主力買賣超（張）',
-                 '融資增減（張）','融資餘額（張）','融資維持率（%）','股東人數','大戶人數（>400 張）'];
+                 '融資增減（張）','融資餘額（張）','融資維持率（%）','股東人數','大戶持有佔比（>400 張，%）'];
   const P = {K:0, VOL:1, INST:2, MAIN:3, MCHG:4, MBAL:5, MRATIO:6, HOLD:7, BIG:8};
   const LAST = NAMES.length - 1;
 
@@ -366,6 +366,7 @@
           if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
           // 億 and % ticks on the flow panels can be fractions
           if((i===P.INST || i===P.MAIN) && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
+          if(i===P.BIG && !Number.isInteger(v)) return nf(v, 1);
           return nf(v, i===P.K && a<100 ? 1 : 0);
         }}
       })),
@@ -412,7 +413,7 @@
             lineStyle:{color:COLORS.down, width:1, type:'dashed'}, label:{show:false}}}),
         // Weekly points on a daily axis: connect across the days in between.
         line('股東人數', weekly('holders'), P.HOLD, COLORS.holders, {connectNulls:true, showSymbol:true, symbolSize:4}),
-        line('大戶人數', weekly('big400'), P.BIG, COLORS.big, {connectNulls:true, showSymbol:true, symbolSize:4}),
+        line('大戶持有佔比', weekly('big400Pct'), P.BIG, COLORS.big, {connectNulls:true, showSymbol:true, symbolSize:4}),
         ...selMarks()
       ]
     }, {notMerge:true});

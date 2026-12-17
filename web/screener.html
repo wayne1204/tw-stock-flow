@@ -92,7 +92,7 @@
     <div class="controls">
       <div><span class="ctrl-label">買賣超單位</span>
         <div class="seg" id="seg-unit" role="group" aria-label="買賣超單位">
-          <button data-v="lots" aria-pressed="true">張</button><button data-v="amt">金額（億）</button><button data-v="vol">佔均量 %</button>
+          <button data-v="lots" aria-pressed="true">張</button><button data-v="amt">金額（億）</button><button data-v="share">佔總發行量 %</button>
         </div></div>
       <div><span class="ctrl-label">&nbsp;</span>
         <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button></div>
@@ -127,7 +127,7 @@
 
     <footer>
       <p><strong>怎麼讀</strong>：每一列是該股最新交易日的籌碼。<strong>連續</strong> = 到最新交易日為止連續買超（連買）或賣超（連賣）的天數；
-      <strong>5 日 / 20 日</strong> = 近 5 / 20 個交易日買賣超合計。買賣超可切換為張數、金額（張數 × 最新收盤價，估算值）或佔前 20 日均量的比例，
+      <strong>5 日 / 20 日</strong> = 近 5 / 20 個交易日買賣超合計。買賣超可切換為張數、金額（張數 × 最新收盤價，估算值）或佔總發行量的比例（依最新集保總股東人數 × 平均張數推估），
       後者讓大小型股可以放在一起比。<strong>量比</strong> = 當日成交量 ÷ 前 20 日均量。</p>
       <p><strong>融資 5 日</strong> = 融資餘額較 5 個交易日前的增減 %；<strong>維持率</strong>為估計值（見個股頁說明），低於 130% 會被追繳。
       <strong>主力</strong>只有追蹤股（觀察清單 + 成交值前 200 名）。<strong>大戶</strong> = 集保持股 &gt; 400 張者，每週更新一次，

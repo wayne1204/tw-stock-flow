@@ -11,21 +11,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const COLS = ["code", "name", "otc", "tracked", "close", "chgPct", "volume", "avgVol20", "ret5", "ret20", "ma20Pct",
   "f1", "f5", "f20", "fStreak", "t1", "t5", "t20", "tStreak", "d1", "d5",
-  "m1", "m5", "mBal", "mChg5Pct", "mRatio", "mf1", "mf5", "hDate", "hChgPct", "big400Pct", "big400Chg"];
+  "m1", "m5", "mBal", "mChg5Pct", "mRatio", "mf1", "mf5", "hDate", "hChgPct", "big400Pct", "big400Chg", "totalLots"];
 
 // close 100 and volume 10,000 lots is 10 億 of trading value
 function row(over) {
   const r = { code: "1000", name: "股", otc: 0, tracked: 0, close: 100, chgPct: 1, volume: 10000, avgVol20: 10000,
     ret5: 0, ret20: 0, ma20Pct: 0, f1: 0, f5: 0, f20: 0, fStreak: 0, t1: 0, t5: 0, t20: 0, tStreak: 0, d1: 0, d5: 0,
     m1: 0, m5: 0, mBal: 100, mChg5Pct: 0, mRatio: 160, mf1: null, mf5: null,
-    hDate: "2026-11-13", hChgPct: 0, big400Pct: 50, big400Chg: 0, ...over };
+    hDate: "2026-11-13", hChgPct: 0, big400Pct: 50, big400Chg: 0, totalLots: 100000, ...over };
   return COLS.map(c => r[c]);
 }
 const ROWS = [
   row({ code: "1101", name: "甲", f1: 100, f5: 900, fStreak: 5 }),
   row({ code: "1102", name: "乙", f1: 50, f5: 2000, fStreak: 2, close: 10 }),            // 1 億
   row({ code: "1103", name: "丙", f1: -80, f5: -400, fStreak: -4, mRatio: 125 }),
-  row({ code: "6488", name: "丁", otc: 1, f1: 10, f5: 300, fStreak: 5, avgVol20: 1000 }),
+  row({ code: "6488", name: "丁", otc: 1, f1: 10, f5: 300, fStreak: 5, avgVol20: 1000, totalLots: 10000 }),
   row({ code: "0050", name: "ETF", f1: 999, f5: 9999, fStreak: 9 }),
   row({ code: "1104", name: "<img src=x onerror=\"window.PWNED=1\">", f5: 5, fStreak: 1, volume: 100 }),   // 0.1 億
   row({ code: "1105", name: "戊", f1: null, f5: null, fStreak: 0, mRatio: null })
@@ -88,10 +88,10 @@ module.exports = {
       seg("seg-unit", "amt");
       t.eq("…in NT$ the cheap stock drops behind", codes(), ["1101", "6488", "1102"]);
       t.eq("amount = lots × close", cellOf("1101", "f5").textContent, "+0.90");
-      seg("seg-unit", "vol");
-      t.eq("…as a share of average volume the small one leads", codes(), ["6488", "1102", "1101"]);
-      t.eq("share of 20-day volume", cellOf("6488", "f5").textContent, "+30.0%");
-      t.ok("the group header names the unit", doc.querySelector("#t thead tr.grp").textContent.includes("外資（佔均量 %）"));
+      seg("seg-unit", "share");
+      t.eq("…as a share of total issued lots the small-cap leads", codes(), ["6488", "1102", "1101"]);
+      t.eq("share of total issued lots", cellOf("6488", "f5").textContent, "+3.00%");
+      t.ok("the group header names the unit", doc.querySelector("#t thead tr.grp").textContent.includes("外資（佔總發行量 %）"));
       seg("seg-unit", "lots");
 
       preset("f-buy-amt");
