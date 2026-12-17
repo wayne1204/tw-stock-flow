@@ -2,6 +2,13 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.0 — 2026-12-18: 條件回測
+
+- Add 條件回測 to 全市場回測: pick 法人, 融資, 股價, 股東人數 and 大戶持股 conditions and read the up-probability and 5 / 20 / 60-day returns against all stocks, by year, with today's matches
+- Rank every condition combination by significance, so one lucky combination reads against the rest
+- Show 籌碼排行 holdings as a % of total issued lots, and 大戶持股 % on the stock page
+- Measure 融資 % changes only from a base of 100 lots or more
+
 ## v1.7.1 — 2026-12-17
 
 - Support multiple named 自選股 groups in the stock sidebar and account API (add, rename, switch, delete)
