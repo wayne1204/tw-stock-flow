@@ -406,16 +406,21 @@ async function accountFlow(t, fx) {
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
   const API = `<script>
-    window.__api = { signedIn: true, favs: ["8888"], calls: [] };
+    window.__api = { signedIn: true, groups: [{ name: "預設", codes: ["8888"] }], calls: [] };
     window.fetch = async function(url, o) {
       o = o || {};
       const A = window.__api, path = String(url).split("api/").pop();
       A.calls.push({ path, method: o.method || "GET", body: o.body });
       const res = (status, body) => ({ ok: status < 300, status, json: async () => body });
+      const flat = () => [...new Set(A.groups.flatMap(g => g.codes))];
       if (path === "config") return res(200, { accounts: true, googleClientId: "cid" });
-      if (path === "me") return A.signedIn ? res(200, { user: { name: "Ann", email: "a@x" }, favourites: A.favs })
+      if (path === "me") return A.signedIn ? res(200, { user: { name: "Ann", email: "a@x" }, favourites: flat(), groups: A.groups })
                                            : res(401, { error: "not signed in" });
-      if (path === "favourites") { A.favs = JSON.parse(o.body).codes; return res(200, { favourites: A.favs }); }
+      if (path === "favourites") {
+        const b = JSON.parse(o.body);
+        A.groups = Array.isArray(b.groups) ? b.groups : [{ name: "預設", codes: b.codes }];
+        return res(200, { favourites: flat(), groups: A.groups });
+      }
       if (path === "logout") { A.signedIn = false; return res(200, { ok: true }); }
       return res(404, {});
     };
@@ -444,7 +449,8 @@ async function accountFlow(t, fx) {
     fav.click();
     await sleep(50);
     const put = window.__api.calls.filter(c => c.path === "favourites").pop();
-    t.eq("[account] ☆ saves the list with this stock added", put && JSON.parse(put.body), { codes: ["8888", "9999"] });
+    t.eq("[account] ☆ saves the group with this stock added", put && JSON.parse(put.body),
+      { groups: [{ name: "預設", codes: ["8888", "9999"] }] });
     t.eq("[account] button and chips follow", [fav.textContent, chipCodes()], ["★ 已自選", ["8888", "9999"]]);
     // Drag 9999 above 8888 with a mouse; jsdom has no layout, so the drop
     // target comes from a stubbed elementFromPoint.
@@ -461,13 +467,44 @@ async function accountFlow(t, fx) {
     await sleep(50);
     const order = window.__api.calls.filter(c => c.path === "favourites").pop();
     t.eq("[account] dragging a chip reorders and saves the list",
-      [chipCodes(), JSON.parse(order.body)], [["9999", "8888"], { codes: ["9999", "8888"] }]);
+      [chipCodes(), JSON.parse(order.body)], [["9999", "8888"], { groups: [{ name: "預設", codes: ["9999", "8888"] }] }]);
     t.eq("[account] the drop does not open the dragged stock", doc.getElementById("title").textContent, "9999 測試股");
     doc.querySelector('#chips button[data-code="9999"] .rm').click();
     await sleep(50);
     t.eq("[account] × removes the stock without opening another",
       [chipCodes(), JSON.parse(window.__api.calls.filter(c => c.path === "favourites").pop().body),
-       doc.getElementById("title").textContent], [["8888"], { codes: ["8888"] }, "9999 測試股"]);
+       doc.getElementById("title").textContent],
+      [["8888"], { groups: [{ name: "預設", codes: ["8888"] }] }, "9999 測試股"]);
+
+    // ── Watchlist groups: add, add stock, switch, rename, delete ──
+    const groupNames = () => [...doc.querySelectorAll("#fav-groups button")].map(b => b.textContent);
+    t.eq("[account] starts with one default group and delete disabled",
+      [groupNames(), doc.getElementById("btn-grp-del").disabled], [["預設"], true]);
+    doc.getElementById("btn-grp-add").click();
+    doc.getElementById("fav-edit-input").value = "半導體";
+    doc.getElementById("fav-edit").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await sleep(50);
+    t.eq("[account] creating a group switches to it",
+      [groupNames(), chipCodes(), doc.getElementById("btn-grp-del").disabled],
+      [["預設", "半導體"], [], false]);
+    fav.click();
+    await sleep(50);
+    t.eq("[account] ☆ adds stock to the active group only",
+      [chipCodes(), window.__api.groups],
+      [["9999"], [{ name: "預設", codes: ["8888"] }, { name: "半導體", codes: ["9999"] }]]);
+    doc.getElementById("btn-grp-ren").click();
+    doc.getElementById("fav-edit-input").value = "AI 股";
+    doc.getElementById("fav-edit").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await sleep(50);
+    t.eq("[account] renaming updates the active group", groupNames(), ["預設", "AI 股"]);
+    // Deleting a non-empty group asks for inline confirmation first
+    doc.getElementById("btn-grp-del").click();
+    t.ok("[account] deleting a non-empty group shows inline confirmation", !doc.getElementById("fav-confirm").hidden);
+    doc.getElementById("fav-confirm-ok").click();
+    await sleep(50);
+    t.eq("[account] confirming deletes the group and falls back to 預設",
+      [groupNames(), chipCodes()], [["預設"], ["8888"]]);
+
     doc.getElementById("btn-fav").click();         // back to 8888, 9999 for the steps below
     await sleep(50);
     doc.querySelector('#chips button[data-code="8888"]').click();
@@ -479,8 +516,9 @@ async function accountFlow(t, fx) {
     doc.getElementById("btn-logout").click();
     await sleep(50);
     t.ok("[account] logout hides the list and asks to sign in",
-      doc.getElementById("chips").hidden && doc.getElementById("acct-user").hidden && !doc.getElementById("gsi").hidden &&
-      !doc.getElementById("fav-signin").hidden && !doc.getElementById("side").hidden);
+      doc.getElementById("chips").hidden && doc.getElementById("fav-groups").hidden &&
+      doc.getElementById("fav-acts").hidden && doc.getElementById("acct-user").hidden &&
+      !doc.getElementById("gsi").hidden && !doc.getElementById("fav-signin").hidden && !doc.getElementById("side").hidden);
     fav.click();
     t.ok("[account] ☆ while signed out asks to sign in first",
       /請先登入/.test(doc.getElementById("acct-msg").textContent));

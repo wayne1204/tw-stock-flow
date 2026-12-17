@@ -34,7 +34,7 @@
   // ── Units ─────────────────────────────────────────────────
   // Net buying is reported in lots, which says little across stocks of
   // different size and price. The flow columns can be read three ways.
-  const FLOW = new Set(['f1','f5','f20','t1','t5','t20','mf5']);
+  const FLOW = new Set(['f1','f5','f20','t1','t5','t20','mf1','mf5']);
   const UNITS = {
     lots: { of: v => v,                                   d: 0, tail: '' },
     amt:  { of: (v, r) => has(r.close) ? v * r.close / 1e5 : null, d: 2, tail: '' },
@@ -65,7 +65,7 @@
       { key: 'volRatio', label: '量比', fmt: v => nf(v, 2) } ] },
     { label: '外資', flow: true, cols: [ flow('f1', '今日'), flow('f5', '5 日'), flow('f20', '20 日'), streak('fStreak') ] },
     { label: '投信', flow: true, cols: [ flow('t1', '今日'), flow('t5', '5 日'), flow('t20', '20 日'), streak('tStreak') ] },
-    { label: '主力', flow: true, cols: [ flow('mf5', '5 日') ] },
+    { label: '主力', flow: true, cols: [ flow('mf1', '今日'), flow('mf5', '5 日') ] },
     { label: '融資', cols: [
       { key: 'mChg5Pct', label: '5 日 %', fmt: v => sgn(v, 1), signed: true },
       { key: 'mRatio', label: '維持率 %', fmt: v => nf(v, 1), css: v => v < 130 ? 'neg' : '' } ] },
@@ -82,18 +82,24 @@
   const pos = k => r => r[k] > 0, neg = k => r => r[k] < 0;
   const PRESETS = [
     { group: '外資', items: [
-      { id: 'f-buy',  label: '連買', key: 'fStreak', dir: -1, keep: pos('fStreak'), tie: 'f5' },
-      { id: 'f-sell', label: '連賣', key: 'fStreak', dir: 1,  keep: neg('fStreak'), tie: 'f5' },
-      { id: 'f5-buy', label: '5 日買超', key: 'f5', dir: -1, keep: pos('f5') },
-      { id: 'f5-sell', label: '5 日賣超', key: 'f5', dir: 1, keep: neg('f5') } ] },
+      { id: 'f-buy',      label: '連買', key: 'fStreak', dir: -1, keep: pos('fStreak'), tie: 'f5' },
+      { id: 'f-sell',     label: '連賣', key: 'fStreak', dir: 1,  keep: neg('fStreak'), tie: 'f5' },
+      { id: 'f-buy-amt',  label: '買超金額', key: 'f1', dir: -1, keep: pos('f1'), unit: 'amt' },
+      { id: 'f-sell-amt', label: '賣超金額', key: 'f1', dir: 1,  keep: neg('f1'), unit: 'amt' },
+      { id: 'f5-buy',     label: '5 日買超', key: 'f5', dir: -1, keep: pos('f5') },
+      { id: 'f5-sell',    label: '5 日賣超', key: 'f5', dir: 1,  keep: neg('f5') } ] },
     { group: '投信', items: [
-      { id: 't-buy',  label: '連買', key: 'tStreak', dir: -1, keep: pos('tStreak'), tie: 't5' },
-      { id: 't-sell', label: '連賣', key: 'tStreak', dir: 1,  keep: neg('tStreak'), tie: 't5' },
-      { id: 't5-buy', label: '5 日買超', key: 't5', dir: -1, keep: pos('t5') },
-      { id: 't5-sell', label: '5 日賣超', key: 't5', dir: 1, keep: neg('t5') } ] },
+      { id: 't-buy',      label: '連買', key: 'tStreak', dir: -1, keep: pos('tStreak'), tie: 't5' },
+      { id: 't-sell',     label: '連賣', key: 'tStreak', dir: 1,  keep: neg('tStreak'), tie: 't5' },
+      { id: 't-buy-amt',  label: '買超金額', key: 't1', dir: -1, keep: pos('t1'), unit: 'amt' },
+      { id: 't-sell-amt', label: '賣超金額', key: 't1', dir: 1,  keep: neg('t1'), unit: 'amt' },
+      { id: 't5-buy',     label: '5 日買超', key: 't5', dir: -1, keep: pos('t5') },
+      { id: 't5-sell',    label: '5 日賣超', key: 't5', dir: 1,  keep: neg('t5') } ] },
     { group: '主力', items: [
-      { id: 'mf-buy', label: '5 日買超', key: 'mf5', dir: -1, keep: pos('mf5') },
-      { id: 'mf-sell', label: '5 日賣超', key: 'mf5', dir: 1, keep: neg('mf5') } ] },
+      { id: 'mf-buy-amt',  label: '買超金額', key: 'mf1', dir: -1, keep: pos('mf1'), unit: 'amt' },
+      { id: 'mf-sell-amt', label: '賣超金額', key: 'mf1', dir: 1,  keep: neg('mf1'), unit: 'amt' },
+      { id: 'mf-buy',      label: '5 日買超', key: 'mf5', dir: -1, keep: pos('mf5') },
+      { id: 'mf-sell',     label: '5 日賣超', key: 'mf5', dir: 1,  keep: neg('mf5') } ] },
     { group: '融資', items: [
       { id: 'm-up', label: '增加', key: 'mChg5Pct', dir: -1, keep: pos('mChg5Pct') },
       { id: 'm-down', label: '減少', key: 'mChg5Pct', dir: 1, keep: neg('mChg5Pct') },
@@ -180,9 +186,15 @@
   }
 
   // ── Wiring ────────────────────────────────────────────────
+  function setUnit(u){
+    state.unit = u;
+    document.querySelectorAll('#seg-unit button').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === u)));
+  }
   function applyPreset(id, remember){
     const p = PRESET[id];
     Object.assign(state, { preset: id, key: p.key, dir: p.dir, shown: PAGE });
+    if(p.unit) setUnit(p.unit);
     // The choice goes in the URL so a ranking can be bookmarked or shared.
     if(remember) history.replaceState(null, '', '#' + id);
     render();

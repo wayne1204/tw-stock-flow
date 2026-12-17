@@ -22,6 +22,9 @@ const GOOGLE_ISSUERS = ["accounts.google.com", "https://accounts.google.com"];
 const COOKIE = "atlas_session";
 const SESSION_DAYS = 30;
 const MAX_FAVOURITES = 100;
+const MAX_GROUPS = 20;
+const MAX_GROUP_NAME = 20;
+const DEFAULT_GROUP = "預設";
 const CODE_RE = /^[0-9A-Z]{4,6}$/;
 const CLOCK_SKEW = 60;   // seconds of leeway on exp / iat
 
@@ -147,6 +150,46 @@ export function cleanFavourites(codes) {
   return out;
 }
 
+export function cleanGroups(groups) {
+  if (!Array.isArray(groups)) throw new Error("groups must be an array");
+  if (groups.length === 0) return [{ name: DEFAULT_GROUP, codes: [] }];
+  if (groups.length > MAX_GROUPS) throw new Error(`at most ${MAX_GROUPS} groups`);
+  const out = [];
+  const seen = new Set();
+  let total = 0;
+  for (const g of groups) {
+    if (!g || typeof g !== "object") throw new Error("invalid group");
+    const name = String(g.name ?? "").trim();
+    if (!name) throw new Error("group name cannot be empty");
+    if (name.length > MAX_GROUP_NAME) throw new Error(`group name at most ${MAX_GROUP_NAME} characters`);
+    if (seen.has(name)) throw new Error(`duplicate group name: ${name}`);
+    seen.add(name);
+    const codes = cleanFavourites(g.codes ?? []);
+    total += codes.length;
+    if (total > MAX_FAVOURITES * 2) throw new Error(`at most ${MAX_FAVOURITES * 2} total entries`);
+    out.push({ name, codes });
+  }
+  return out;
+}
+
+// Legacy rows store a flat array of stock codes (e.g. ["2330", "6488"]);
+// group rows store [{ name, codes }, ...]. Both normalise to groups on read.
+function parseGroups(raw) {
+  let data;
+  try { data = JSON.parse(raw || "[]"); } catch { return [{ name: DEFAULT_GROUP, codes: [] }]; }
+  if (!Array.isArray(data) || data.length === 0) return [{ name: DEFAULT_GROUP, codes: [] }];
+  if (typeof data[0] === "string") return [{ name: DEFAULT_GROUP, codes: data }];
+  return data;
+}
+
+function flattenGroups(groups) {
+  const out = [];
+  for (const g of groups) {
+    for (const c of g.codes || []) if (!out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
 async function currentUser(request, db) {
   const token = cookieOf(request, COOKIE);
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
@@ -158,10 +201,14 @@ async function currentUser(request, db) {
   return row || null;
 }
 
-const publicUser = u => ({
-  user: { email: u.email, name: u.name, picture: u.picture },
-  favourites: JSON.parse(u.favourites || "[]")
-});
+const publicUser = u => {
+  const groups = parseGroups(u.favourites);
+  return {
+    user: { email: u.email, name: u.name, picture: u.picture },
+    favourites: flattenGroups(groups),
+    groups
+  };
+};
 
 // A state-changing request must come from this site: same Origin (when the
 // browser sends one) and a JSON body, which a cross-site form cannot send.
@@ -237,12 +284,19 @@ export async function handle(route, { request, env }, opts = {}) {
   if (route === "favourites" && method === "PUT") {
     if (!user) return fail(401, "not signed in");
     if (!sameSite(request)) return fail(403, "cross-site request");
-    let codes;
-    try { codes = cleanFavourites((await request.json()).codes); }
-    catch (e) { return fail(400, e.message); }
+    let body;
+    try { body = await request.json(); } catch { return fail(400, "invalid JSON"); }
+    let groups;
+    try {
+      if (body && Array.isArray(body.groups)) {
+        groups = cleanGroups(body.groups);
+      } else {
+        groups = [{ name: DEFAULT_GROUP, codes: cleanFavourites(body && body.codes) }];
+      }
+    } catch (e) { return fail(400, e.message); }
     await db.prepare(`UPDATE users SET favourites = ?, updated_at = ? WHERE id = ?`)
-      .bind(JSON.stringify(codes), now(), user.id).run();
-    return json({ favourites: codes });
+      .bind(JSON.stringify(groups), now(), user.id).run();
+    return json({ favourites: flattenGroups(groups), groups });
   }
 
   return fail(405, "method not allowed");

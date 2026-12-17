@@ -69,6 +69,9 @@ module.exports = {
           !doc.getElementById("app").hidden && doc.getElementById("error").hidden);
         t.eq("大盤今日 tab is current",
           doc.querySelector('.tabs a[aria-current="page"]').getAttribute("href"), "index.html");
+        t.eq("修正波段 is only reachable from 距收盤歷史高點",
+          [...doc.querySelectorAll('a[href="drawdown.html"]')].map(a => a.closest(".kpi")?.querySelector(".k")?.textContent),
+          ["距收盤歷史高點"]);
 
         const groups = ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length);
         t.eq("tile groups: index 3, 法人 4, 融資 3, 期貨 2", groups, [3, 4, 3, 2]);

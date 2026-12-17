@@ -94,6 +94,15 @@ module.exports = {
       t.ok("the group header names the unit", doc.querySelector("#t thead tr.grp").textContent.includes("外資（佔均量 %）"));
       seg("seg-unit", "lots");
 
+      preset("f-buy-amt");
+      t.eq("外資買超金額 switches unit to 金額（億） and sorts by today's amount",
+        [doc.querySelector('#seg-unit [data-v="amt"]').getAttribute("aria-pressed"), codes()],
+        ["true", ["1101", "6488", "1102"]]);
+      t.eq("today's amount = f1 × close", cellOf("1101", "f1").textContent, "+0.10");
+      preset("f-sell-amt");
+      t.eq("外資賣超金額 lists sellers sorted by amount", codes(), ["1103"]);
+      seg("seg-unit", "lots");
+
       preset("m-ratio");
       t.eq("維持率低: lowest first, stocks without a ratio left out", codes().slice(0, 2), ["1103", "1101"]);
       t.ok("a ratio under 130% is flagged", cellOf("1103", "mRatio").classList.contains("neg") && !codes().includes("1105"));

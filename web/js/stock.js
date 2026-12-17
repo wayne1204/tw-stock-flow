@@ -61,7 +61,7 @@
   const chips = document.getElementById('chips');
   chips.addEventListener('click', e=>{
     const b = e.target.closest('button'); if(!b) return;
-    if(e.target.closest('.rm')) return saveFavs(acct.favs.filter(c=>c!==b.dataset.code));
+    if(e.target.closest('.rm')) return saveCurCodes(curCodes().filter(c=>c!==b.dataset.code));
     if(b === dropped.b && performance.now() - dropped.at < 400) return;   // the drop, not a pick
     pickStock(b.dataset.code);
   });
@@ -663,23 +663,68 @@
     if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
   });
 
-  // ── Account: Google sign-in + 自選 list ─────────────────────
+  // ── Account: Google sign-in + 自選 list (with groups) ───────
   // Talks to the Pages Functions under /api (server/account.mjs). Anywhere they
   // don't exist (./run.sh, file://) the account UI just stays hidden.
-  const acct = {enabled:false, user:null, favs:[]};
+  const DEFAULT_GROUP = '預設';
+  const MAX_GROUPS = 20;
+  const GRP_KEY = 'atlas-fav-group';
+  const acct = {enabled:false, user:null, groups:[{name:DEFAULT_GROUP, codes:[]}], active:0};
   const acctMsg = document.getElementById('acct-msg');
+  const favActs = document.getElementById('fav-acts');
+  const favGroups = document.getElementById('fav-groups');
+  const favEdit = document.getElementById('fav-edit');
+  const favEditInput = document.getElementById('fav-edit-input');
+  const favConfirm = document.getElementById('fav-confirm');
+  const favConfirmMsg = document.getElementById('fav-confirm-msg');
+  const btnGrpAdd = document.getElementById('btn-grp-add');
+  const btnGrpRen = document.getElementById('btn-grp-ren');
+  const btnGrpDel = document.getElementById('btn-grp-del');
+  let editMode = null;
   const api = (path, opts={}) => fetch('api/' + path, {credentials:'same-origin', ...opts,
     headers:{'Content-Type':'application/json', ...(opts.headers||{})}});
+
+  const curGroup = () => acct.groups[acct.active] || acct.groups[0];
+  const curCodes = () => curGroup().codes;
+  function normalizeGroups(data){
+    if(data && Array.isArray(data.groups) && data.groups.length){
+      return data.groups.map(g => ({name: String(g.name), codes: [...(g.codes || [])]}));
+    }
+    if(data && Array.isArray(data.favourites)){
+      return [{name: DEFAULT_GROUP, codes: [...data.favourites]}];
+    }
+    return [{name: DEFAULT_GROUP, codes: []}];
+  }
+  function saveActiveGroupName(){
+    try { localStorage.setItem(GRP_KEY, curGroup().name); } catch {}
+  }
+  function closeGroupForms(){
+    editMode = null;
+    favEdit.hidden = true;
+    favConfirm.hidden = true;
+  }
 
   function renderChips(){
     const on = !!acct.user;
     chips.hidden = !on;
+    favActs.hidden = !on;
+    favGroups.hidden = !on;
     document.getElementById('fav-signin').hidden = on;
-    document.getElementById('fav-count').textContent = on && acct.favs.length ? acct.favs.length : '';
-    if(!on) return;
+    if(!on){
+      document.getElementById('fav-count').textContent = '';
+      closeGroupForms();
+      return;
+    }
+    btnGrpDel.disabled = acct.groups.length <= 1;
+    btnGrpAdd.disabled = acct.groups.length >= MAX_GROUPS;
+    favGroups.innerHTML = acct.groups.map((g, i) =>
+      `<button type="button" role="tab" data-idx="${i}" aria-selected="${i === acct.active}" title="${esc(g.name)}">${esc(g.name)}</button>`
+    ).join('');
+    const codes = curCodes();
+    document.getElementById('fav-count').textContent = codes.length ? codes.length : '';
     const cur = S && S.stock.code;
-    chips.innerHTML = acct.favs.length
-      ? acct.favs.map(c=>{
+    chips.innerHTML = codes.length
+      ? codes.map(c=>{
           const s = LIST.find(x=>x.code===c) || {code:c};
           return `<button data-code="${esc(c)}" aria-pressed="${c===cur}" title="${esc(label(s))}">` +
             `<span class="code">${esc(c)}</span><span class="nm">${esc(s.name)}</span>` +
@@ -691,13 +736,18 @@
   function syncFav(){
     const b = document.getElementById('btn-fav');
     b.hidden = !acct.enabled || !S;
-    const on = !!(S && acct.favs.includes(S.stock.code));
+    const on = !!(S && curCodes().includes(S.stock.code));
     b.textContent = on ? '★ 已自選' : '☆ 加入自選';
+    b.title = acct.groups.length > 1 ? (on ? `從「${curGroup().name}」移除` : `加入「${curGroup().name}」`) : '';
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
   function setUser(data){
     acct.user = data ? data.user : null;
-    acct.favs = data ? data.favourites || [] : [];
+    acct.groups = data ? normalizeGroups(data) : [{name:DEFAULT_GROUP, codes:[]}];
+    let saved = null;
+    try { saved = localStorage.getItem(GRP_KEY); } catch {}
+    const idx = saved ? acct.groups.findIndex(g => g.name === saved) : -1;
+    acct.active = idx >= 0 ? idx : 0;
     document.getElementById('gsi').hidden = !!acct.user;
     document.getElementById('acct-user').hidden = !acct.user;
     if(acct.user){
@@ -707,6 +757,7 @@
       if(acct.user.picture) pic.src = acct.user.picture;
     }
     acctMsg.textContent = '';
+    closeGroupForms();
     renderChips(); syncFav();
   }
   function loadGoogleButton(clientId){
@@ -747,25 +798,98 @@
     } catch { /* no API here: stay a plain static page */ }
     syncFav();
   }
-  async function saveFavs(next){
-    const before = acct.favs.slice();
-    acct.favs = next;
+  async function saveGroups(nextGroups, nextActive = acct.active){
+    const before = acct.groups.map(g => ({name: g.name, codes: g.codes.slice()}));
+    const beforeActive = acct.active;
+    acct.groups = nextGroups;
+    acct.active = Math.max(0, Math.min(nextActive, nextGroups.length - 1));
+    acctMsg.textContent = '';
+    saveActiveGroupName();
     renderChips(); syncFav();                    // optimistic; undone on failure
     try {
-      const r = await api('favourites', {method:'PUT', body:JSON.stringify({codes:acct.favs})});
+      const r = await api('favourites', {method:'PUT', body:JSON.stringify({groups:acct.groups})});
       if(!r.ok) throw new Error();
-      acct.favs = (await r.json()).favourites;
+      acct.groups = normalizeGroups(await r.json());
+      acct.active = Math.max(0, Math.min(acct.active, acct.groups.length - 1));
+      saveActiveGroupName();
     } catch {
-      acct.favs = before;
+      acct.groups = before;
+      acct.active = beforeActive;
       acctMsg.textContent = '自選儲存失敗';
     }
     renderChips(); syncFav();
   }
+  function saveCurCodes(nextCodes){
+    saveGroups(acct.groups.map((g, i) => i === acct.active ? {name: g.name, codes: nextCodes} : g));
+  }
+  favGroups.addEventListener('click', e=>{
+    const b = e.target.closest('button[data-idx]'); if(!b) return;
+    acct.active = +b.dataset.idx;
+    saveActiveGroupName();
+    acctMsg.textContent = '';
+    closeGroupForms();
+    renderChips(); syncFav();
+  });
+  btnGrpAdd.addEventListener('click', ()=>{
+    if(!acct.user || acct.groups.length >= MAX_GROUPS) return;
+    closeGroupForms();
+    editMode = 'add';
+    favEditInput.value = '';
+    favEdit.hidden = false;
+    favEditInput.focus();
+  });
+  btnGrpRen.addEventListener('click', ()=>{
+    if(!acct.user) return;
+    closeGroupForms();
+    editMode = 'rename';
+    favEditInput.value = curGroup().name;
+    favEdit.hidden = false;
+    favEditInput.focus();
+    favEditInput.select();
+  });
+  document.getElementById('fav-edit-cancel').addEventListener('click', ()=>{
+    acctMsg.textContent = '';
+    closeGroupForms();
+  });
+  favEdit.addEventListener('submit', e=>{
+    e.preventDefault();
+    if(!acct.user || !editMode) return;
+    const name = favEditInput.value.trim();
+    if(!name){ acctMsg.textContent = '請輸入群組名稱'; return; }
+    if(acct.groups.some((g, i) => g.name === name && (editMode === 'add' || i !== acct.active))){
+      acctMsg.textContent = '已有相同名稱的群組'; return;
+    }
+    const mode = editMode;
+    closeGroupForms();
+    if(mode === 'add'){
+      saveGroups([...acct.groups, {name, codes:[]}], acct.groups.length);
+    } else if(name !== curGroup().name){
+      saveGroups(acct.groups.map((g, i) => i === acct.active ? {name, codes: g.codes.slice()} : g));
+    }
+  });
+  btnGrpDel.addEventListener('click', ()=>{
+    if(!acct.user || acct.groups.length <= 1) return;
+    closeGroupForms();
+    const g = curGroup();
+    if(!g.codes.length){
+      saveGroups(acct.groups.filter((_, i) => i !== acct.active), Math.max(0, acct.active - 1));
+      return;
+    }
+    favConfirmMsg.textContent = `刪除「${g.name}」（${g.codes.length} 檔）？`;
+    favConfirm.hidden = false;
+  });
+  document.getElementById('fav-confirm-ok').addEventListener('click', ()=>{
+    if(!acct.user || acct.groups.length <= 1) return;
+    closeGroupForms();
+    saveGroups(acct.groups.filter((_, i) => i !== acct.active), Math.max(0, acct.active - 1));
+  });
+  document.getElementById('fav-confirm-no').addEventListener('click', ()=>closeGroupForms());
   document.getElementById('btn-fav').addEventListener('click', ()=>{
     if(!S) return;
     if(!acct.user){ acctMsg.textContent = '請先登入再加入自選'; return; }
     const code = S.stock.code;
-    saveFavs(acct.favs.includes(code) ? acct.favs.filter(c=>c!==code) : [...acct.favs, code]);
+    const codes = curCodes();
+    saveCurCodes(codes.includes(code) ? codes.filter(c=>c!==code) : [...codes, code]);
   });
 
   // Drag a chip to reorder the list. A mouse drags once it moves a few px; a
@@ -784,7 +908,7 @@
       drag.b.classList.remove('dragging'); chips.classList.remove('sorting');
       dropped = {b:drag.b, at:performance.now()};
       const next = [...chips.querySelectorAll('button[data-code]')].map(b=>b.dataset.code);
-      if(save && next.join() !== acct.favs.join()) saveFavs(next);
+      if(save && next.join() !== curCodes().join()) saveCurCodes(next);
       else renderChips();
     }
     drag = null;

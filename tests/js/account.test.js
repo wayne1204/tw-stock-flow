@@ -116,8 +116,9 @@ module.exports = {
     t.ok("session cookie is HttpOnly, Secure, SameSite=Lax",
       /HttpOnly/.test(setCookie) && /Secure/.test(setCookie) && /SameSite=Lax/.test(setCookie), setCookie.replace(/=[0-9a-f]{64}/, "=…"));
     const cookie = setCookie.split(";")[0];
-    t.eq("login returns the profile and an empty list", await body(r),
-      { user: { email: "a@example.com", name: "Ann", picture: "https://example.com/p.png" }, favourites: [] });
+    t.eq("login returns the profile and an empty default group", await body(r),
+      { user: { email: "a@example.com", name: "Ann", picture: "https://example.com/p.png" },
+        favourites: [], groups: [{ name: "預設", codes: [] }] });
     const stored = await env.DB.prepare("SELECT token_hash FROM sessions").first();
     t.ok("only a hash of the session token is stored", stored && !cookie.includes(stored.token_hash));
 
@@ -128,11 +129,40 @@ module.exports = {
     r = await call("me", req("GET", "me", { cookie: "atlas_session=" + "0".repeat(64) }));
     t.eq("me with a made-up token is 401", r.status, 401);
 
-    // ── favourites ──
+    // ── favourites (legacy flat codes + groups) ──
     r = await call("favourites", req("PUT", "favourites", { body: { codes: ["2330", "6488", "2330", " 0050 "] }, cookie }));
-    t.eq("favourites saved, normalised, de-duplicated", await body(r), { favourites: ["2330", "6488", "0050"] });
+    t.eq("favourites saved, normalised, de-duplicated", await body(r),
+      { favourites: ["2330", "6488", "0050"], groups: [{ name: "預設", codes: ["2330", "6488", "0050"] }] });
     r = await call("me", req("GET", "me", { cookie }));
     t.eq("favourites persist", (await body(r)).favourites, ["2330", "6488", "0050"]);
+
+    r = await call("favourites", req("PUT", "favourites", {
+      body: { groups: [{ name: " 核心 ", codes: ["2330", "2317", "2330"] }, { name: "半導體", codes: ["2330", " 6488 "] }] },
+      cookie
+    }));
+    t.eq("groups saved, normalised, same code allowed across groups", await body(r), {
+      favourites: ["2330", "2317", "6488"],
+      groups: [{ name: "核心", codes: ["2330", "2317"] }, { name: "半導體", codes: ["2330", "6488"] }]
+    });
+    r = await call("me", req("GET", "me", { cookie }));
+    t.eq("groups persist", (await body(r)).groups,
+      [{ name: "核心", codes: ["2330", "2317"] }, { name: "半導體", codes: ["2330", "6488"] }]);
+
+    // Legacy flat array already in DB reads back as the default group
+    await env.DB.prepare("UPDATE users SET favourites = ? WHERE id = ?").bind(JSON.stringify(["2330", "6488", "0050"]), "g-123").run();
+    const legacy = await body(await call("me", req("GET", "me", { cookie })));
+    t.eq("legacy flat DB row reads as default group", [legacy.favourites, legacy.groups],
+      [["2330", "6488", "0050"], [{ name: "預設", codes: ["2330", "6488", "0050"] }]]);
+
+    r = await call("favourites", req("PUT", "favourites", { body: { groups: [{ name: "  ", codes: [] }] }, cookie }));
+    t.eq("empty group name rejected", r.status, 400);
+    r = await call("favourites", req("PUT", "favourites", { body: { groups: [{ name: "A", codes: [] }, { name: "A", codes: [] }] }, cookie }));
+    t.eq("duplicate group name rejected", r.status, 400);
+    r = await call("favourites", req("PUT", "favourites", { body: { groups: [{ name: "x".repeat(21), codes: [] }] }, cookie }));
+    t.eq("overlong group name rejected", r.status, 400);
+    r = await call("favourites", req("PUT", "favourites", { body: { groups: Array.from({ length: 21 }, (_, i) => ({ name: `G${i}`, codes: [] })) }, cookie }));
+    t.eq("more than 20 groups rejected", r.status, 400);
+
     r = await call("favourites", req("PUT", "favourites", { body: { codes: ["2330; DROP TABLE users"] }, cookie }));
     t.eq("non-code rejected", r.status, 400);
     r = await call("favourites", req("PUT", "favourites", { body: { codes: Array.from({ length: 101 }, (_, i) => String(1000 + i)) }, cookie }));
