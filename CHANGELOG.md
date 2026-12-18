@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.2 — 2026-12-18
+
+- Find ETFs from the 籌碼排行 search whatever 類型 is set to, and say which ranking or filter hides a match, with one tap to show it
+- Mark the mean as a dot on 條件回測's 報酬分布, and drop the info cards from 單因子分析
+- Show the version in the deploy footer, and move GitHub Actions to their Node 24 releases
+
 ## v1.8.1 — 2026-12-18
 
 - Redesign the phone layout: tabs in a bottom bar, compact headers, folded notes, and denser cards so more data fits on screen
