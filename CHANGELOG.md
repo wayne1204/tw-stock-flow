@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.3 — 2026-12-18
+
+- Align 修正波段 phone layout with the bottom tab bar, responsive context strips, folded footer notes, and a back link to 大盤今日
+- Give subplot titles breathing room above top Y-axis ticks on both the market and stock charts
+- Share horizontal touch-swipe panning with the stock K chart on phones
+
 ## v1.8.2 — 2026-12-18
 
 - Find ETFs from the 籌碼排行 search whatever 類型 is set to, and say which ranking or filter hides a match, with one tap to show it
