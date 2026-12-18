@@ -147,10 +147,22 @@ module.exports = {
       const chips = [...doc.querySelectorAll("#cond-today a.chip")];
       t.ok("today's matches link to the stock page",
         chips.length > 0 && chips.every(a => /^stock\.html#\d{4}$/.test(a.getAttribute("href"))), chips.length);
+      const scLink = doc.getElementById("cond-screener-link");
+      t.ok("today's matches link to screener with #codes=",
+        !scLink.hidden && scLink.getAttribute("href").startsWith("screener.html#codes="),
+        scLink.getAttribute("href"));
+      doc.querySelector("#cond-today [data-only-new]").click();
+      t.ok("只看「新」符合 narrows to new chips",
+        [...doc.querySelectorAll("#cond-today a.chip")].every(a => a.querySelector(".new")));
+      doc.querySelector("#cond-today [data-only-new]").click();
       // ranked combinations need 300+ events; this small market has none, and says so
       t.ok("ranking states how many combinations clear |t| ≥ 3",
         /組條件（事件 ≥ 300）中，20 日超額 \|t\| ≥ 3 的有 \d+ 組/.test(doc.getElementById("cond-rank-hint").textContent),
         doc.getElementById("cond-rank-hint").textContent);
+      doc.querySelector('#cond-rank-bar [data-rh="5"]').click();
+      t.ok("rank horizon switch updates the ranking heading to 5 日",
+        doc.getElementById("cond-rank-hint").textContent.includes("5 日超額"));
+      doc.querySelector('#cond-rank-bar [data-rh="20"]').click();
       doc.querySelector('#cond-presets button[data-i="clear"]').click();
       t.eq("clearing shows every stock", doc.getElementById("cond-title").textContent, "全部股票（不設條件）");
       t.ok("the baseline shows no excess or t against itself",

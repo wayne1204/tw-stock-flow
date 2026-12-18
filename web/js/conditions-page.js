@@ -42,6 +42,8 @@
 
   // ── state & URL (#c=1.1.0.0.0, shareable) ──────────────
   let st = DIMS.map(() => 0);
+  const todayOpt = { onlyNew: false, sort: 'new' };
+  const rankOpt = { h: HS.includes(20) ? 20 : HS[0], side: 'all', showAll: false };
   const fromHash = () => {
     const m = /(?:^|&)c=([\d.]+)/.exec(location.hash.slice(1));
     if(!m) return null;
@@ -211,50 +213,121 @@
   }
   function drawToday(){
     const el = document.getElementById('cond-today');
-    if(st.every(s => !s)){ el.innerHTML = '<p class="muted">設定條件後，這裡列出最新交易日符合的股票。</p>'; return; }
-    const hits = D.today.filter(r => matchToday(r, false));
+    const scLink = document.getElementById('cond-screener-link');
+    if(st.every(s => !s)){
+      if(scLink) scLink.hidden = true;
+      el.innerHTML = '<p class="muted">設定條件後，這裡列出最新交易日符合的股票。</p>';
+      return;
+    }
+    const allHits = D.today.filter(r => matchToday(r, false));
     // new = did not hold on the session (week) before; unknown counts as not new
     const isNew = r => {
       if(isWeekly(st) && (!r.pw || !r.pwm)) return false;
       return !matchToday(r, true);
     };
-    hits.sort((a, b) => (isNew(b) - isNew(a)) || (a.code < b.code ? -1 : 1));
+    const newCount = allHits.filter(isNew).length;
+    const hits = todayOpt.onlyNew ? allHits.filter(isNew) : allHits.slice();
+    hits.sort((a, b) => {
+      if(todayOpt.sort === 'ret5d') return ((has(b.ret5) ? b.ret5 : -Infinity) - (has(a.ret5) ? a.ret5 : -Infinity)) || (a.code < b.code ? -1 : 1);
+      if(todayOpt.sort === 'ret5a') return ((has(a.ret5) ? a.ret5 : Infinity) - (has(b.ret5) ? b.ret5 : Infinity)) || (a.code < b.code ? -1 : 1);
+      return (isNew(b) - isNew(a)) || (a.code < b.code ? -1 : 1);
+    });
+    if(scLink){
+      scLink.hidden = !hits.length;
+      if(hits.length) scLink.href = 'screener.html#codes=' + hits.map(r => encodeURIComponent(r.code)).join(',');
+    }
     const SHOW = 80;
+    const bar = allHits.length
+      ? `<div class="today-bar">` +
+          `<button type="button" class="chip" data-only-new="1" aria-pressed="${todayOpt.onlyNew}">只看「新」符合（${nf(newCount)}）</button>` +
+          `<div class="seg" role="group" aria-label="排序">` +
+            [['new', '新符合優先'], ['ret5d', '5 日漲幅'], ['ret5a', '5 日跌幅']].map(([v, l]) =>
+              `<button type="button" data-tsort="${v}" aria-pressed="${todayOpt.sort === v}">${l}</button>`).join('') +
+          `</div></div>`
+      : '';
     el.innerHTML =
       `<p class="hint">${isWeekly(st)
-        ? `含集保條件：以最新集保週 ${fd(D.lastWeek)} 當天的籌碼判斷（與回測相同），符合 ${nf(hits.length)} 檔`
-        : `${fd(D.span[1])} 收盤後符合 ${nf(hits.length)} 檔`}（${fd(D.span[1])} 仍在流動性門檻內）` +
+        ? `含集保條件：以最新集保週 ${fd(D.lastWeek)} 當天的籌碼判斷（與回測相同），符合 ${nf(allHits.length)} 檔`
+        : `${fd(D.span[1])} 收盤後符合 ${nf(allHits.length)} 檔`}（${fd(D.span[1])} 仍在流動性門檻內）` +
       `。<b>新</b> = 前一${isWeekly(st) ? '週' : '個交易日'}不符合。僅供觀察，不是買賣訊號。</p>` +
+      bar +
       (hits.length ? '<div class="chips">' + hits.slice(0, SHOW).map(r =>
         `<a class="chip stock" href="stock.html#${encodeURIComponent(r.code)}">` +
         `${isNew(r) ? '<i class="new">新</i>' : ''}<b>${esc(r.code)}</b> ${esc(r.name)}` +
         `<span class="${cls(r.ret5)}">${pct(r.ret5, 1)}</span></a>`).join('') +
-        (hits.length > SHOW ? `<span class="muted">…另 ${nf(hits.length - SHOW)} 檔</span>` : '') + '</div>' : '');
+        (hits.length > SHOW ? `<span class="muted">…另 ${nf(hits.length - SHOW)} 檔</span>` : '') + '</div>'
+        : (allHits.length && todayOpt.onlyNew ? '<p class="muted">沒有「新」符合的股票。</p>' : ''));
   }
+  document.getElementById('cond-today').addEventListener('click', ev => {
+    const nBtn = ev.target.closest('[data-only-new]');
+    if(nBtn){ todayOpt.onlyNew = !todayOpt.onlyNew; drawToday(); return; }
+    const sBtn = ev.target.closest('[data-tsort]');
+    if(sBtn){ todayOpt.sort = sBtn.dataset.tsort; drawToday(); }
+  });
 
   const posYears = s => {
     const ys = s.years.filter(y => y[1] >= MIN_N);
     return ys.length ? `${ys.filter(y => y[3] > 0).length} / ${ys.length}` : '—';
   };
-  // Every combination's 20-day excess t, so one lucky cell is read against the rest
+  // Every combination's excess t, so one lucky cell is read against the rest
+  const rankBar = document.getElementById('cond-rank-bar');
+  const rankMore = document.getElementById('btn-rank-more');
   function drawRank(){
-    const k = HS.indexOf(20) >= 0 ? HS.indexOf(20) : 0;
-    const rows = D.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t));
-    const strong = rows.filter(x => Math.abs(x.c.h[k].t) >= 3).length;
+    const k = Math.max(0, HS.indexOf(rankOpt.h));
+    const allRows = D.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t));
+    const strong = allRows.filter(x => Math.abs(x.c.h[k].t) >= 3).length;
+    const rows = allRows.filter(x =>
+      rankOpt.side === 'pos' ? x.c.h[k].ex > 0 :
+      rankOpt.side === 'neg' ? x.c.h[k].ex < 0 : true);
     rows.sort((a, b) => Math.abs(b.c.h[k].t) - Math.abs(a.c.h[k].t));
     document.getElementById('cond-rank-hint').textContent =
-      `${nf(rows.length)} 組條件（事件 ≥ ${RANK_MIN_N}）中，${HS[k]} 日超額 |t| ≥ 3 的有 ${strong} 組 · ` +
+      `${nf(allRows.length)} 組條件（事件 ≥ ${RANK_MIN_N}）中，${HS[k]} 日超額 |t| ≥ 3 的有 ${strong} 組 · ` +
       `「週」組合只涵蓋集保資料開始後的幾年，年數較少 · 點一列套用`;
+    if(rankBar){
+      rankBar.innerHTML =
+        `<div class="seg" role="group" aria-label="排行持有天數">` +
+          HS.map(h => `<button type="button" data-rh="${h}" aria-pressed="${rankOpt.h === h}">${h} 日</button>`).join('') +
+        `</div>` +
+        `<div class="seg" role="group" aria-label="超額方向">` +
+          [['all', '全部'], ['pos', '正超額'], ['neg', '負超額']].map(([v, l]) =>
+            `<button type="button" data-rside="${v}" aria-pressed="${rankOpt.side === v}">${l}</button>`).join('') +
+        `</div>`;
+    }
+    const shown = rankOpt.showAll ? rows : rows.slice(0, 12);
     const cur = idOf(st);
     document.getElementById('t-cond-rank').innerHTML =
       `<thead><tr><th>條件</th><th>事件</th><th>${HS[k]} 日上漲機率</th><th>平均超額</th>` +
       `<th title="事件至少 ${MIN_N} 次的年度中，平均超額為正的年數">正超額年數</th><th>t</th></tr></thead><tbody>` +
-      rows.slice(0, 12).map(({c, id}) => {
+      shown.map(({c, id}) => {
         const s = c.h[k], ss = statesOf(id);
         return `<tr data-id="${id}" class="${id === cur ? 'cur' : ''}"><td>${esc(labelOf(ss))}${isWeekly(ss) ? ' <span class="badge">週</span>' : ''}</td>` +
           `<td>${nf(c.events)}</td><td>${pct1(s.up)}</td><td class="${cls(s.ex)}">${pct(s.ex)}</td>` +
           `<td>${posYears(s)}</td><td>${tTag(s.t)}</td></tr>`;
       }).join('') + '</tbody>';
+    if(rankMore){
+      rankMore.hidden = rows.length <= 12;
+      rankMore.textContent = rankOpt.showAll ? '收合至前 12 組' : `顯示全部 ${nf(rows.length)} 組`;
+    }
+  }
+  if(rankBar){
+    rankBar.addEventListener('click', ev => {
+      const hBtn = ev.target.closest('[data-rh]');
+      if(hBtn){ rankOpt.h = +hBtn.dataset.rh; drawRank(); return; }
+      const sBtn = ev.target.closest('[data-rside]');
+      if(sBtn){ rankOpt.side = sBtn.dataset.rside; drawRank(); }
+    });
+  }
+  if(rankMore){
+    rankMore.addEventListener('click', () => { rankOpt.showAll = !rankOpt.showAll; drawRank(); });
+  }
+  const secJump = document.getElementById('sec-jump');
+  if(secJump){
+    secJump.addEventListener('click', ev => {
+      const a = ev.target.closest('a[href^="#"]'); if(!a) return;
+      ev.preventDefault();
+      const target = document.getElementById(a.getAttribute('href').slice(1));
+      if(target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   }
   document.getElementById('t-cond-rank').addEventListener('click', ev => {
     const tr = ev.target.closest('tr[data-id]'); if(!tr) return;

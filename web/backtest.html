@@ -99,6 +99,14 @@
   .section-head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:10px 18px;
     border-top:1px solid var(--line);padding:18px 2px 12px}
   .section-head h2{margin:0 0 2px}
+  .sec-jump{display:inline-flex;gap:6px;align-items:center}
+  .today-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px}
+  .today-bar .seg{background:var(--bg)}
+  .today-link{color:var(--ink-2);font-size:12.5px;text-decoration:none;margin-left:auto}
+  .today-link:hover{color:var(--ink);text-decoration:underline}
+  .rank-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px}
+  .rank-bar .seg{background:var(--bg)}
+  .rank-more{display:flex;justify-content:center;padding:4px 0 8px}
 
   @media (max-width: 900px){ .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
@@ -132,6 +140,10 @@
       <div class="sub num" id="meta">載入中…</div>
     </div>
     <div class="controls">
+      <div class="sec-jump" id="sec-jump" aria-label="頁內區塊">
+        <a class="chip" href="#cond">條件回測</a>
+        <a class="chip" href="#single-factor">單因子分析</a>
+      </div>
       <div><span class="ctrl-label">&nbsp;</span>
         <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button></div>
     </div>
@@ -159,18 +171,20 @@
           <div class="sub-head"><h3>逐年</h3><span class="hint">依訊號日所在年度 · 事件少於 20 次只列次數</span></div>
           <div class="tbl"><table id="t-cond-years" class="num"></table></div>
         </div>
-        <div class="sub-head"><h3>最新符合的股票</h3></div>
+        <div class="sub-head"><h3>最新符合的股票</h3><a class="today-link" id="cond-screener-link" hidden>在籌碼排行檢視 →</a></div>
         <div id="cond-today"></div>
       </div>
 
       <div class="cond-rank">
         <div class="sub-head"><h3>所有條件組合 · 顯著性排行</h3><span class="hint" id="cond-rank-hint"></span></div>
+        <div class="rank-bar" id="cond-rank-bar"></div>
         <div class="tbl"><table id="t-cond-rank" class="num rank"></table></div>
+        <div class="rank-more"><button class="btn" type="button" id="btn-rank-more" hidden></button></div>
       </div>
       <p class="cond-note" id="cond-note"></p>
     </section>
 
-    <div class="section-head">
+    <div class="section-head" id="single-factor">
       <div>
         <h2>單因子分析</h2>
         <span class="hint">每個籌碼因子單獨看：因子高低與往後報酬的排名相關（IC）</span>
