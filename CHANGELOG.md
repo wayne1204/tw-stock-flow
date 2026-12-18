@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.4 — 2026-12-18
+
+- Add quick range buttons (3M / 6M / 1Y / 3Y / 全部) and optional 今日籌碼焦點 (market breadth and top foreign/trust buying and selling) to 大盤今日
+- Add sticky table headers, multi-condition chip filters, 5-day return column, localStorage unit persistence, `#codes=` list view, and CSV export to 籌碼排行
+- Add in-page section jump, new-only & sort filters with a direct link to 籌碼排行, and horizon/direction/expand controls on the significance ranking in 全市場回測
+
 ## v1.8.3 — 2026-12-18
 
 - Align 修正波段 phone layout with the bottom tab bar, responsive context strips, folded footer notes, and a back link to 大盤今日
