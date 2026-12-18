@@ -86,7 +86,6 @@ module.exports = {
     let dom = new JSDOM(buildHtml(data), { runScripts: "dangerously", pretendToBeVisual: true,
       virtualConsole: vc, url: "http://localhost/backtest.html" });
     let { window } = dom, doc = window.document;
-    const cell = (key, col) => doc.querySelector(`#t-sum tr[data-key="${key}"] td[data-col="${col}"]`).textContent;
     try {
       await sleep(300);
       t.ok("page renders without errors", errors.length === 0 && doc.getElementById("error").hidden,
@@ -95,24 +94,14 @@ module.exports = {
         doc.querySelector('.tabs a[aria-current="page"]').getAttribute("href") === "backtest.html");
       t.ok("meta names the universe and span", /40 檔/.test(doc.getElementById("meta").textContent) &&
         /2024\/01\/01/.test(doc.getElementById("meta").textContent), doc.getElementById("meta").textContent);
-      t.eq("table rows follow the fixed order",
-        [...doc.querySelectorAll("#t-sum tbody tr")].map(r => r.dataset.key), ["ma", "volume", "foreign", "margin"]);
-      const ic = window.echarts.getInstanceByDom(doc.getElementById("c-ic")).getOption();
-      t.eq("IC chart: one box per factor, same order", ic.yAxis[0].data, ["均線位置", "量能變化", "外資", "融資"]);
-      const q = window.echarts.getInstanceByDom(doc.getElementById("c-q")).getOption();
-      t.eq("quintile chart: one small chart per factor", q.series.length, 4);
-      t.ok("cross-section heatmap is drawn",
-        window.echarts.getInstanceByDom(doc.getElementById("c-xs")).getOption().series[0].data.length > 0);
-      t.eq("defaults to 20 days, raw", doc.getElementById("t-hint").textContent, "往後 20 日 · 原始報酬");
-
-      doc.querySelector('#seg-h button[data-v="5"]').click();
-      t.eq("horizon toggle switches the view", cell("volume", "xs"),
-        (vol.cross.meanIC > 0 ? "+" : "") + vol.cross.meanIC.toFixed(3));
-      doc.querySelector('#seg-rel button[data-v="rel"]').click();
-      t.ok("relative toggle says so", /相對加權指數/.test(doc.getElementById("t-hint").textContent) &&
-        /扣除同期加權指數/.test(doc.getElementById("note").textContent));
+      t.ok("single-factor analysis section is removed",
+        !doc.getElementById("single-factor") && !doc.getElementById("c-ic") &&
+        !doc.getElementById("c-q") && !doc.getElementById("c-xs") && !doc.getElementById("t-sum"));
       t.ok("no-advice footer", /不構成投資建議/.test(doc.querySelector("footer").textContent));
-      t.ok("still no errors after toggling", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+      doc.getElementById("btn-theme").click();
+      t.eq("theme toggle switches to light", doc.documentElement.dataset.theme, "light");
+      doc.getElementById("btn-theme").click();
+      t.eq("theme toggle switches back to dark", doc.documentElement.dataset.theme, "dark");
 
       // 條件回測: defaults to the first preset (融資增＋法人買)
       t.ok("condition panel is shown", !doc.getElementById("cond").hidden);
@@ -184,14 +173,14 @@ module.exports = {
       window.close();
     }
 
-    // Data built before 條件回測 existed: the panel hides, the rest still works
+    // Data built before 條件回測 existed: shows the build notice
     dom = new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res }),
       { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/backtest.html" });
     ({ window } = dom); doc = window.document;
     try {
-      await sleep(300);
-      t.ok("without conditions data the panel hides",
-        doc.getElementById("cond").hidden && doc.querySelectorAll("#t-sum tbody tr").length === 4);
+      await sleep(100);
+      t.ok("without conditions data the error banner is shown",
+        !doc.getElementById("error").hidden && doc.getElementById("app").hidden);
     } finally {
       window.close();
     }

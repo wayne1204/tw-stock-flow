@@ -8,11 +8,31 @@
 (function(){
   "use strict";
 
-  const D = window.MARKET_BACKTEST && window.MARKET_BACKTEST.conditions;
+  const M = window.MARKET_BACKTEST;
+  const D = M && M.conditions;
   const root = document.getElementById('cond');
-  if(!D || !root){ if(root) root.hidden = true; return; }
+  if(!D || !root){
+    const e = document.getElementById('error');
+    if(e){
+      e.innerHTML = '<strong>找不到全市場回測資料。</strong><br>請先執行 <code>python3 pipeline/fetch_stocks.py</code>，' +
+        '再執行 <code>node pipeline/build_market_backtest.js</code> 產生 <code>data/market-backtest.js</code>。';
+      e.hidden = false;
+    }
+    const meta = document.getElementById('meta');
+    if(meta) meta.textContent = '';
+    return;
+  }
 
-  const { COLORS, has, nf, sgn, pct, cls, esc, fd } = window.TWF;
+  const { COLORS, has, nf, sgn, pct, cls, esc, fd, initTheme, staleNote } = window.TWF;
+  const metaEl = document.getElementById('meta');
+  if(metaEl){
+    const parts = [];
+    if(has(M.stocks)) parts.push(`${nf(M.stocks)} 檔上市櫃股票（不含 ETF）`);
+    if(D.span) parts.push(`${fd(D.span[0])} – ${fd(D.span[1])}`);
+    if(M.generatedAt) parts.push(`更新於 ${M.generatedAt.replace('T', ' ')}`);
+    metaEl.textContent = parts.join(' · ');
+  }
+  document.getElementById('app').hidden = false;
   const DIMS = D.dims, SIZES = DIMS.map(d => d.states.length), HS = D.horizons;
   const DAILY = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
   const WEEKLY = DIMS.map((d, i) => d.weekly ? i : -1).filter(i => i >= 0);
@@ -320,15 +340,6 @@
   if(rankMore){
     rankMore.addEventListener('click', () => { rankOpt.showAll = !rankOpt.showAll; drawRank(); });
   }
-  const secJump = document.getElementById('sec-jump');
-  if(secJump){
-    secJump.addEventListener('click', ev => {
-      const a = ev.target.closest('a[href^="#"]'); if(!a) return;
-      ev.preventDefault();
-      const target = document.getElementById(a.getAttribute('href').slice(1));
-      if(target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  }
   document.getElementById('t-cond-rank').addEventListener('click', ev => {
     const tr = ev.target.closest('tr[data-id]'); if(!tr) return;
     st = statesOf(+tr.dataset.id);
@@ -348,9 +359,8 @@
 
   window.addEventListener('hashchange', () => { const s = fromHash(); if(s){ st = s; apply(); } });
   window.addEventListener('resize', () => { if(chart) chart.resize(); });
-  // the theme button belongs to backtest-page.js; repaint on its change too
-  new MutationObserver(() => { if(chart && !document.getElementById('cond-body').hidden) render(); })
-    .observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
+  initTheme(document.getElementById('btn-theme'), () => { if(!document.getElementById('cond-body').hidden) render(); });
+  staleNote(D.span[1]);
 
   apply();
 })();
