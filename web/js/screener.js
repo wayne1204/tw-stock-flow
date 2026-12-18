@@ -114,10 +114,25 @@
   const DEFAULT_PRESET = 'f-buy';
 
   const presetBox = document.getElementById('presets');
-  presetBox.innerHTML = PRESETS.map(g =>
-    `<div><span class="ctrl-label">${g.group}</span><div class="seg" role="group" aria-label="${g.group}排行">` +
+  // A phone shows one group's presets at a time, picked from a row of group
+  // tabs (.preset-tabs, hidden on wide screens where every group fits).
+  presetBox.innerHTML =
+    '<div class="preset-tabs" role="tablist" aria-label="排行類別">' +
+    PRESETS.map(g => `<button type="button" role="tab" data-group="${g.group}">${g.group}</button>`).join('') + '</div>' +
+    PRESETS.map(g =>
+    `<div class="preset-grp" data-group="${g.group}"><span class="ctrl-label">${g.group}</span><div class="seg" role="group" aria-label="${g.group}排行">` +
     g.items.map(p => `<button data-preset="${p.id}" aria-pressed="false">${p.label}</button>`).join('') +
     '</div></div>').join('');
+  const groupOf = id => PRESETS.find(g => g.items.some(p => p.id === id)).group;
+  let shownGroup = null;
+  function showGroup(name){
+    shownGroup = name;
+    presetBox.querySelectorAll('[data-group]').forEach(el => {
+      const on = el.dataset.group === name;
+      el.classList.toggle('on', on);
+      if(el.getAttribute('role') === 'tab') el.setAttribute('aria-selected', String(on));
+    });
+  }
 
   // ── Filter + sort ─────────────────────────────────────────
   function visibleRows(){
@@ -147,7 +162,7 @@
     thead.innerHTML =
       '<tr class="grp"><th class="stk" rowspan="2">股票</th>' +
       GROUPS.map(g => `<th colspan="${g.cols.length}">${g.label}${g.flow ? `（${unit}）` : ''}</th>`).join('') + '</tr><tr>' +
-      COLS.map(c => `<th data-key="${c.key}" class="${c.edge ? 'edge' : ''}" tabindex="0"` +
+      COLS.map(c => `<th data-key="${c.key}" class="${c.edge ? 'edge' : ''}${c.key === state.key ? ' sorted' : ''}" tabindex="0"` +
         (c.key === state.key ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '') +
         `>${c.label}</th>`).join('') + '</tr>';
   }
@@ -155,7 +170,7 @@
   function cell(r, c){
     const v = val(r, c.key);
     const k = !has(v) ? '' : c.css ? c.css(v) : c.signed ? cls(v) : '';
-    return `<td class="${k}${c.edge ? ' edge' : ''}">${has(v) ? c.fmt(v, r) : '—'}</td>`;
+    return `<td class="${k}${c.edge ? ' edge' : ''}${c.key === state.key ? ' sorted' : ''}">${has(v) ? c.fmt(v, r) : '—'}</td>`;
   }
 
   function render(){
@@ -171,18 +186,26 @@
     document.getElementById('count').textContent =
       `符合 ${nf(rows.length)} 檔` + (rows.length > shown.length ? `，顯示前 ${nf(shown.length)} 檔` : '');
     moreBtn.hidden = rows.length <= shown.length;
-    presetBox.querySelectorAll('button').forEach(b =>
+    presetBox.querySelectorAll('button[data-preset]').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.preset === state.preset)));
+    if(state.preset) showGroup(groupOf(state.preset));
+    else if(!shownGroup) showGroup(PRESETS[0].group);
   }
 
   // On a narrow screen the ranked column can sit off to the right of the
   // sticky stock column; bring it alongside so the ranking is what shows.
+  // Start from its group's first column when the whole run up to it fits,
+  // so the group heading (外資, 投信 …) is on screen too.
   function revealSorted(){
     const box = table.parentElement, th = thead.querySelector('th[aria-sort]');
     if(!th || box.scrollWidth <= box.clientWidth) return;
     const pinned = thead.querySelector('th.stk').offsetWidth;
+    let first = th;
+    while(!first.classList.contains('edge') && first.previousElementSibling) first = first.previousElementSibling;
+    const room = box.clientWidth - pinned;
+    const from = th.offsetLeft + th.offsetWidth - first.offsetLeft <= room ? first : th;
     const left = th.offsetLeft - box.scrollLeft, right = left + th.offsetWidth;
-    if(left < pinned || right > box.clientWidth) box.scrollLeft = Math.max(0, th.offsetLeft - pinned - 8);
+    if(left < pinned || right > box.clientWidth || from !== th) box.scrollLeft = Math.max(0, from.offsetLeft - pinned);
   }
 
   // ── Wiring ────────────────────────────────────────────────
@@ -202,7 +225,9 @@
   }
   presetBox.addEventListener('click', e => {
     const b = e.target.closest('button[data-preset]');
-    if(b) applyPreset(b.dataset.preset, true);
+    if(b) return applyPreset(b.dataset.preset, true);
+    const tab = e.target.closest('button[role="tab"]');
+    if(tab) showGroup(tab.dataset.group);
   });
 
   // A header click sorts by that column over every stock: it leaves the

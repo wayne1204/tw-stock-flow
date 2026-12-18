@@ -2,7 +2,7 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>台股大盤今日 · TW Stock Flow</title>
 <!-- Inline so the icon survives file://, the offline bundle and the 3-file deploy:
      dashed prior high, a green fall to the trough, a red recovery back to it. -->
@@ -51,13 +51,6 @@
     --c-band-on:rgba(209,60,60,.22); --band-label:#b02a2a; --band-label-off:#b08a8a;
     --tag-bg:#fdf1dc; --tag-ink:#8a5a00; --tag-line:#eed6a8;
     --tag2-bg:#e6f0fb; --tag2-ink:#1f5fae; --tag2-line:#bcd4ef;
-  }
-
-  /* ── Header ─────────────────────────────── */
-
-  @media (max-width: 720px){
-    .tabs{width:100%;margin-bottom:12px}
-    .tabs a{flex:1;justify-content:center;padding:8px 4px;font-size:12.5px;gap:4px}
   }
 
   .btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
@@ -111,21 +104,30 @@
   }
 
   @media (max-width: 720px){
-    .wrap{padding:14px 12px 40px}
-    h1{font-size:17px}
-    .sub{font-size:11.5px}
-    header{gap:12px;padding-bottom:12px;margin-bottom:14px}
-    .btn{padding:6px 11px;font-size:12.5px}
-    .seg button{padding:6px 9px;font-size:12.5px}
-    .groups{gap:14px;margin-bottom:14px}
+    .btn{padding:7px 12px;font-size:13px}
+    /* 回到最新交易日 only appears with a past session picked: full width, easy to hit */
+    #btn-latest{width:100%;border-color:var(--ink-4);color:var(--ink)}
+    .controls > div:has(> #btn-latest[hidden]){display:none}
+    .groups{gap:16px;margin-bottom:16px}
     .group,.group.g-flow{grid-column:span 12}
+    .group h2{font-size:12.5px;color:var(--ink-2);font-weight:600;margin-bottom:8px}
     .group .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-    .kpi{padding:10px 11px}
-    .kpi .v,.kpi .v.sm{font-size:19px}
-    .kpi .k,.kpi .n{font-size:10.5px}
-    .panel{padding:4px 2px 2px}
-    .panel-head{padding:6px 8px 8px}
-    .legend{gap:10px;font-size:11px;padding:6px 8px 8px}
+    /* A group with an odd number of tiles leads with a full-width one, so no
+       row is left half empty and the headline figure reads first. */
+    .group .kpis > .kpi:first-child:nth-last-child(odd){grid-column:1 / -1}
+    .group .kpis > .kpi:first-child:nth-last-child(odd) .v{font-size:26px}
+    .kpi{padding:10px 12px;border-radius:12px}
+    .kpi .v,.kpi .v.sm{font-size:20px;margin-top:3px}
+    .kpi .k{font-size:11.5px}
+    .kpi .n{font-size:11px;line-height:1.45}
+    .panel-head{padding:8px 8px 8px;gap:8px}
+    .panel-head h2{width:100%}
+    .panel-tools{gap:8px;width:100%;flex-wrap:nowrap}
+    .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
+    .date-pick input{min-width:0;width:100%;padding:6px 6px}
+    .panel-tools .seg{flex:0 0 auto}
+    .panel-tools .seg button{padding:6px 9px}
+    .legend{gap:6px 12px;font-size:11px;padding:6px 8px 10px}
   }
 </style>
 </head>
@@ -140,10 +142,8 @@
       <div class="sub" id="meta">載入中…</div>
     </div>
     <div class="controls">
-      <div>
-        <button class="btn" id="btn-latest" hidden>回到最新交易日</button>
-        <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
-      </div>
+      <div><button class="btn" id="btn-latest" hidden>回到最新交易日</button></div>
+      <div><button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button></div>
     </div>
   </header>
 
@@ -209,22 +209,25 @@
     </div>
 
     <footer>
-      <p><strong>大盤融資維持率</strong> = Σ（上市個股融資餘額張數 × 1000 × 當日收盤價）÷ 上市融資金額。
-      個股維持率低於 130% 會被追繳，大盤跌近此線時常伴隨斷頭賣壓；圖上虛線即為 130%。
-      <strong>排除 ETF</strong>：ETF 部分由每日融資張數變化推估後自總額扣除。</p>
-      <p><strong>外資台指期淨未平倉</strong> = 外資及陸資在臺股期貨（大台）的多方未平倉口數減空方未平倉口數；
-      正值為淨多單、負值為淨空單。期交所僅提供近 3 年資料，更早的交易日在圖上為空白。</p>
-      <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
-      分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
-      與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
-      <p><strong>週 K</strong>：每根為一個日曆週，開高低收取該週第一個開盤、最高、最低與最後一個收盤；
-      成交金額與法人買賣超為週合計，融資餘額、維持率與期貨未平倉取該週最後一筆；均線以週計（MA5 = 5 週）。
-      本週尚未結束時，最後一根為至今的部分週。</p>
-      <p>點選圖上任一交易日，卡片即改為顯示該日的數據（週 K 為該週最後一個交易日）；按「回到最新交易日」返回。</p>
-      <p>各卡片顯示該項目最新一筆資料；若晚於最新交易日公布（例如維持率），卡片會標出資料日期。</p>
-      <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
-      <p>資料來源：臺灣證券交易所（加權指數日 K、市場成交資訊、三大法人買賣金額、信用交易統計）、
-      臺灣期貨交易所（三大法人區分各期貨契約）。金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
+      <details class="notes" open>
+        <summary>說明與資料來源</summary>
+        <p><strong>大盤融資維持率</strong> = Σ（上市個股融資餘額張數 × 1000 × 當日收盤價）÷ 上市融資金額。
+        個股維持率低於 130% 會被追繳，大盤跌近此線時常伴隨斷頭賣壓；圖上虛線即為 130%。
+        <strong>排除 ETF</strong>：ETF 部分由每日融資張數變化推估後自總額扣除。</p>
+        <p><strong>外資台指期淨未平倉</strong> = 外資及陸資在臺股期貨（大台）的多方未平倉口數減空方未平倉口數；
+        正值為淨多單、負值為淨空單。期交所僅提供近 3 年資料，更早的交易日在圖上為空白。</p>
+        <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
+        分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
+        與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
+        <p><strong>週 K</strong>：每根為一個日曆週，開高低收取該週第一個開盤、最高、最低與最後一個收盤；
+        成交金額與法人買賣超為週合計，融資餘額、維持率與期貨未平倉取該週最後一筆；均線以週計（MA5 = 5 週）。
+        本週尚未結束時，最後一根為至今的部分週。</p>
+        <p>點選圖上任一交易日，卡片即改為顯示該日的數據（週 K 為該週最後一個交易日）；按「回到最新交易日」返回。</p>
+        <p>各卡片顯示該項目最新一筆資料；若晚於最新交易日公布（例如維持率），卡片會標出資料日期。</p>
+        <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
+        <p>資料來源：臺灣證券交易所（加權指數日 K、市場成交資訊、三大法人買賣金額、信用交易統計）、
+        臺灣期貨交易所（三大法人區分各期貨契約）。金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
+      </details>
       <p class="deployed"><!--DEPLOYED--></p>
     </footer>
   </div>

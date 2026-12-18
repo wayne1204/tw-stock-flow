@@ -2,7 +2,7 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>全市場回測 · TW Stock Flow</title>
 <!-- Inline so the icon survives file:// and the deploy: one red and one green candle. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a1a19'/%3E%3Cpath d='M11 5V27M21 8V24' stroke='%238a897e' stroke-width='1.5'/%3E%3Crect x='7' y='10' width='8' height='12' rx='1' fill='%23e66767'/%3E%3Crect x='17' y='12' width='8' height='8' rx='1' fill='%231baf7a'/%3E%3C/svg%3E">
@@ -62,7 +62,8 @@
   #cond{margin-bottom:22px}
   .cond-ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;padding:2px 10px 10px}
   .cond-dim .ctrl-label{display:block;margin-bottom:4px}
-  .seg.wrap{flex-wrap:wrap}
+  /* Not .wrap: that is the page container's class, padding and all */
+  .seg.seg-wrap{flex-wrap:wrap}
   .presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 10px 12px}
   .presets .ctrl-label{margin-right:4px}
   .chip{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:999px;
@@ -103,16 +104,24 @@
 
   @media (max-width: 900px){ .read{grid-template-columns:1fr} .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
-    .wrap{padding:14px 12px 40px}
-    .tabs{width:100%;margin-bottom:12px}
-    .tabs a{flex:1;justify-content:center;padding:8px 4px;font-size:12.5px;gap:4px}
-    h1{font-size:17px}
-    header{gap:12px;padding-bottom:12px;margin-bottom:14px}
-    .controls{gap:10px 14px;width:100%}
-    .seg button{padding:6px 9px;font-size:12.5px}
-    .panel{padding:4px 2px 2px}
+    header{margin-bottom:12px}
+    /* A header with nothing but the theme button needs no rule under it */
+    header .controls:has(> div:only-child > #btn-theme){display:contents}
+    .panel-head{padding:8px 8px 8px}
+    .cond-ctl{grid-template-columns:minmax(0,1fr);gap:10px;padding:2px 8px 10px}
+    .seg.seg-wrap{overflow:visible}
+    .seg.seg-wrap button{padding:6px 10px}
+    .presets{padding:0 8px 12px;gap:6px}
+    .presets .ctrl-label{flex-basis:100%;margin:0}
+    .chip{padding:5px 11px;font-size:13px}
+    .cond-res{padding:12px 8px 4px}
+    .cond-rank{padding:0 8px}
+    .tile-val{font-size:21px}
+    .section-head .controls{width:100%}
     th,td{padding:5px 6px;font-size:12px}
     .tbl{margin:0 4px 8px}
+    #cond .tbl{margin:0 0 6px}
+    .read div{padding:10px 12px}
   }
 </style>
 </head>
@@ -220,10 +229,13 @@
     </div>
 
     <footer>
-      <p id="note"></p>
-      <p><strong>樣本限制</strong>：只涵蓋目前仍有資料檔的股票，開始蒐集資料前已下市者不在其中（存活者偏差）；
-      報酬為價格報酬，已還原分割與減資，但<strong>未還原除權息</strong>，高殖利率股票跨除息日的報酬會被低估。</p>
-      <p>本頁僅描述歷史關聯，不構成投資建議，亦不產生買賣訊號；單因子分析不呈現因子目前的數值，條件回測的「最新符合的股票」僅供觀察。</p>
+      <details class="notes" open>
+        <summary>說明與資料來源</summary>
+        <p id="note"></p>
+        <p><strong>樣本限制</strong>：只涵蓋目前仍有資料檔的股票，開始蒐集資料前已下市者不在其中（存活者偏差）；
+        報酬為價格報酬，已還原分割與減資，但<strong>未還原除權息</strong>，高殖利率股票跨除息日的報酬會被低估。</p>
+        <p>本頁僅描述歷史關聯，不構成投資建議，亦不產生買賣訊號；單因子分析不呈現因子目前的數值，條件回測的「最新符合的股票」僅供觀察。</p>
+      </details>
       <p class="deployed"><!--DEPLOYED--></p>
     </footer>
   </div>

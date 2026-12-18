@@ -76,9 +76,11 @@
   // The theme button. The saved choice is applied before first paint by the
   // inline script in each page's <head>; this only flips it.
   function initTheme(btn, redraw){
+    // Glyph and word in their own spans: a phone shows the glyph alone.
     const sync = () => {
       const dark = document.documentElement.dataset.theme !== 'light';
-      btn.textContent = dark ? '☀ 淺色' : '☾ 深色';
+      btn.innerHTML = `<span class="ico" aria-hidden="true">${dark ? '☀' : '☾'}</span>` +
+                      `<span class="lbl"> ${dark ? '淺色' : '深色'}</span>`;
       btn.setAttribute('aria-pressed', dark ? 'false' : 'true');
     };
     sync();
@@ -119,6 +121,13 @@
     }
     if(el) el.textContent = msg;
   }
+
+  // Page notes start open on a wide screen and folded on a phone.
+  function foldNotes(){
+    if(isNarrow()) document.querySelectorAll('details.notes').forEach(d => { d.open = false; });
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', foldNotes);
+  else foldNotes();
 
   window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, pct, cls, esc,
                  isNarrow, segHandler, initTheme, showNoData, staleNote };

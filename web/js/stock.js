@@ -188,6 +188,11 @@
     };
     const mf1 = mfRow ? conv(mfRow.mainForce, mfIdx) : null, mf5u = conv(mf5, mfIdx);
 
+    // The phone's quick bar repeats who and where, as of the same session
+    document.getElementById('qbar-name').textContent = `${S.stock.code} ${S.stock.name}`;
+    document.getElementById('qbar-px').innerHTML = `${nf(last.close,2)} ` +
+      `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · ${fd(last.date).slice(5)}`;
+
     document.getElementById('kpis').innerHTML = [
       card(`收盤 · ${fd(last.date)}`, nf(last.close,2),
         `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · 量 ${nf(last.volume)} 張`, cls(chg)),
@@ -465,7 +470,7 @@
     // Sell-side "net" arrives as a positive 賣超 count; the column says so.
     const table = (title, list, c) => `<div class="tbl"><table>
       <caption>${title}</caption>
-      <thead><tr><th>券商分點</th><th>買進</th><th>賣出</th><th>${c==='pos'?'買超':'賣超'}</th><th>佔成交比重</th></tr></thead>
+      <thead><tr><th>券商分點</th><th>買進</th><th>賣出</th><th>${c==='pos'?'買超':'賣超'}</th><th><span class="long">佔成交</span>比重</th></tr></thead>
       <tbody>${list.map(x=>`<tr><td>${esc(x.name)}</td><td>${nf(x.buy)}</td><td>${nf(x.sell)}</td>
         <td class="${c}">${nf(x.net)}</td><td>${has(x.pct) ? nf(x.pct,2)+'%' : '—'}</td></tr>`).join('')}</tbody>
     </table></div>`;
@@ -652,6 +657,29 @@
   window.addEventListener('resize', ()=>{
     clearTimeout(resizeT);
     resizeT = setTimeout(()=>{ if(S){ chart.resize(); renderChart(); } }, 150);
+  });
+
+  // ── Quick bar (phones) ────────────────────────────────────
+  // Slides in once the header is off screen. Its links scroll in place
+  // rather than following the href: the hash belongs to the stock code.
+  const qbar = document.getElementById('qbar');
+  if('IntersectionObserver' in window){
+    new IntersectionObserver(([e]) => qbar.classList.toggle('on', !e.isIntersecting && !!S))
+      .observe(document.getElementById('stock-head'));
+  }
+  document.getElementById('qbar-jump').addEventListener('click', e=>{
+    const a = e.target.closest('a'); if(!a) return;
+    e.preventDefault();
+    const el = document.getElementById(a.getAttribute('href').slice(1));
+    const go = () => el.scrollIntoView({behavior:'smooth', block:'start'});
+    // A folded panel fills in on its toggle event: scroll once it has height
+    if(el.tagName === 'DETAILS' && !el.open){ el.open = true; setTimeout(go, 60); }
+    else go();
+  });
+  document.getElementById('qbar-top').addEventListener('click', ()=>{
+    window.scrollTo({top:0, behavior:'smooth'});
+    q.focus({preventScroll:true});
+    q.select();
   });
 
 

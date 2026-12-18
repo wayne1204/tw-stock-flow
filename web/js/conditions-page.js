@@ -54,7 +54,7 @@
   const ctl = document.getElementById('cond-ctl');
   ctl.innerHTML = DIMS.map((d, i) =>
     `<div class="cond-dim"><span class="ctrl-label">${esc(d.label)}${d.weekly ? '・週' : '・日'}</span>` +
-    `<div class="seg wrap" role="group" aria-label="${esc(d.label)}" data-dim="${i}">` +
+    `<div class="seg seg-wrap" role="group" aria-label="${esc(d.label)}" data-dim="${i}">` +
     d.states.map((s, k) => `<button type="button" data-v="${k}" title="${esc(s.def || '')}">${esc(s.label)}</button>`).join('') +
     `</div></div>`).join('');
   ctl.addEventListener('click', ev => {
