@@ -19,7 +19,7 @@
  */
 (function(){
   "use strict";
-  const { alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, segHandler } = window.TWF;
+  const { alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, segHandler, touchPan } = window.TWF;
 
   // Individual positions get a margin call below this; the market-wide ratio
   // nearing it is when forced selling shows up.
@@ -250,8 +250,8 @@
 
     function layout(){
       const narrow = isNarrow();
-      const gap    = narrow ? 40  : 30;      // room for each panel's title
-      const top0   = narrow ? 28  : 26;
+      const gap    = narrow ? 42  : 34;      // room for each panel's title above the top y-tick
+      const top0   = narrow ? 30  : 28;
       const foot   = narrow ? 34  : 44;      // room for the zoom slider
       let mainH = 190, subH = 70;
       if(!narrow){
@@ -427,7 +427,7 @@
     // Clicking an entry hides or shows that line. Phones get names only.
     const maLegend = () => ({
       data:MA_N.map(n=>'MA'+n), selected:maOn,
-      top:L.grids[0].top-(L.narrow?20:19), right:L.right,
+      top:L.grids[0].top-(L.narrow?22:21), right:L.right,
       itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
       textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5}, inactiveColor:COLORS.ink4,
       formatter:name => {
@@ -462,7 +462,7 @@
         animation:false,
         textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
         title: L.grids.map((g,i)=>({
-          text: panelTitle(i, g.name), left:L.narrow?8:L.left+4, top:g.top-(L.narrow?19:17),
+          text: panelTitle(i, g.name), left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
           textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}
         })),
         grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
@@ -549,11 +549,11 @@
 
       // Pin the 法人 control to the right end of the daily-flow panel's title row.
       const deskSeg = document.getElementById(ids.desk);
-      deskSeg.style.top   = (L.grids[FLOW].top - 30) + 'px';
+      deskSeg.style.top   = (L.grids[FLOW].top - 31) + 'px';
       deskSeg.style.right = L.right + 'px';
       // ...and the ETF switch on the first margin panel's, covering all three.
       const etfSeg = document.getElementById(ids.etf);
-      etfSeg.style.top   = (L.grids[MGN_CHG].top - 30) + 'px';
+      etfSeg.style.top   = (L.grids[MGN_CHG].top - 31) + 'px';
       etfSeg.style.right = L.right + 'px';
       syncStartInput();
       if(opts.afterRender) opts.afterRender();
@@ -662,51 +662,19 @@
 
     chart.on('legendselectchanged', e => { maOn = {...e.selected}; });
 
-    // Phones: a one-finger horizontal swipe pans the view and a vertical one
-    // still scrolls the page. touch-action:pan-y gives vertical drags to the
-    // browser and leaves horizontal drags (and pinch-zoom) to the chart.
-    let lastPan = 0;
-    (function touchPan(){
-      const el = opts.el;
-      el.style.touchAction = 'pan-y';
-      let t0 = null, raf = 0, next = null;
-      el.addEventListener('touchstart', e => {
-        t0 = null;
-        if(e.touches.length !== 1) return;
-        const {clientX:x, clientY:y} = e.touches[0];
-        // The slider under the last panel drags on its own.
+    const pan = touchPan({
+      el: opts.el, chart,
+      getState: () => {
         const g = L.grids[LAST];
-        if(y - el.getBoundingClientRect().top > g.top + g.height) return;
-        const r = zoomRange || {s:0, e:N-1};
-        if(r.s === 0 && r.e === N-1) return;     // the whole range is in view
-        t0 = {x, y, r, dir:null};
-      }, {passive:true});
-      el.addEventListener('touchmove', e => {
-        if(!t0 || e.touches.length !== 1){ t0 = null; return; }
-        const dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
-        if(!t0.dir){
-          if(Math.hypot(dx, dy) < 8) return;     // not yet a swipe
-          t0.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-        }
-        if(t0.dir !== 'x') return;
-        const w = Math.max(1, chart.getWidth() - L.left - L.right);
-        const span = t0.r.e - t0.r.s;
-        // Finger right = earlier sessions, as if dragging the paper.
-        next = Math.max(0, Math.min(N-1-span, t0.r.s - Math.round(dx / w * (span+1))));
-        lastPan = Date.now();
-        if(!raf) raf = requestAnimationFrame(() => {
-          raf = 0;
-          chart.dispatchAction({type:'dataZoom', startValue:next, endValue:next+span});
-        });
-      }, {passive:true});
-      el.addEventListener('touchend', () => { t0 = null; }, {passive:true});
-    })();
+        return { N, range: zoomRange, left: L.left, right: L.right, sliderTop: g.top + g.height };
+      }
+    });
 
     // opts.onPick(i): a click anywhere inside a panel picks the session under
     // it, so a thin bar or line needs no precise hit.
     if(opts.onPick){
       chart.getZr().on('click', e => {
-        if(Date.now() - lastPan < 400) return;   // the end of a swipe, not a tap
+        if(pan.recentlyPanned()) return;         // the end of a swipe, not a tap
         const px = [e.offsetX, e.offsetY];
         for(let g = 0; g < NAMES.length; g++){
           if(!chart.containPixel({gridIndex:g}, px)) continue;

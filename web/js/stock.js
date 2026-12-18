@@ -10,7 +10,7 @@
   // Palette (refilled on a theme change; renderers read COLORS at draw time)
   // and formatting come from js/common.js.
   const { COLORS, alpha, has, nf, sgn, pct, cls, fd, esc, isNarrow,
-          segHandler: seg, initTheme, staleNote } = window.TWF;
+          segHandler: seg, initTheme, staleNote, touchPan } = window.TWF;
   const colorOf = v => !has(v) ? COLORS.ink2 : v>=0 ? COLORS.up : COLORS.down;
   const gap = v => has(v) ? v : '-';          // '-' renders as a gap in ECharts
   const sumOf = vs => { const xs = vs.filter(has); return xs.length ? xs.reduce((a,b)=>a+b,0) : null; };
@@ -222,12 +222,13 @@
 
   function layout(){
     const narrow = isNarrow();
-    const gapH = narrow ? 38 : 30, top0 = 26, foot = narrow ? 34 : 44;
+    const gapH = narrow ? 42 : 34, top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
     const mainH = narrow ? 200 : 280, subH = narrow ? 62 : 84;
     const grids = []; let top = top0;
     NAMES.forEach((name,i)=>{ const h = i===0 ? mainH : subH; grids.push({name, top, height:h}); top += h + gapH; });
     return { grids, narrow, left: narrow ? 46 : 70, right: narrow ? 12 : 26, totalH: top + foot };
   }
+  let L = layout();
 
   // The window ends at the selected session, with a little room after it
   // when there is any, so the day in focus is never pinned to the edge.
@@ -295,7 +296,7 @@
   const MAS = {MA5:'ma5', MA20:'ma20', MA60:'ma60', MA240:'ma240'};
   const maLegend = () => {
     const L = layout();
-    return {data:Object.keys(MAS), top:L.grids[P.K].top-(L.narrow?20:19), right:L.right,
+    return {data:Object.keys(MAS), top:L.grids[P.K].top-(L.narrow?22:21), right:L.right,
       itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
       textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5},
       inactiveColor:COLORS.ink4,
@@ -337,7 +338,7 @@
   const mainTitle = () => S.stock.tracked ? `主力買賣超（${UNITS[unit].name}）` : '主力買賣超 · 此股未提供';
 
   function renderChart(){
-    const L = layout();
+    L = layout();
     const el = document.getElementById('chart');
     if(parseInt(el.style.height,10) !== L.totalH){ el.style.height = L.totalH+'px'; chart.resize(); }
     const R = S.rows, dates = S.dates;
@@ -348,7 +349,7 @@
       backgroundColor:'transparent', animation:false,
       textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
       title: L.grids.map((g,i)=>({text: i===P.INST ? instTitle()
-          : i===P.MAIN ? mainTitle() : g.name, left:L.narrow?8:L.left+4, top:g.top-(L.narrow?19:17),
+          : i===P.MAIN ? mainTitle() : g.name, left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
         textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}})),
       grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
       xAxis: all.map(i=>({
@@ -424,7 +425,7 @@
     }, {notMerge:true});
 
     const instSeg = document.getElementById('seg-inst');
-    instSeg.style.top   = (L.grids[P.INST].top - 30) + 'px';
+    instSeg.style.top   = (L.grids[P.INST].top - 31) + 'px';
     instSeg.style.right = L.right + 'px';
   }
 
@@ -624,8 +625,23 @@
   document.getElementById('d-prev').addEventListener('click', ()=>setSel(sel-1, true));
   document.getElementById('d-next').addEventListener('click', ()=>setSel(sel+1, true));
   document.getElementById('d-latest').addEventListener('click', ()=>setSel(S.rows.length-1, true));
+  const pan = touchPan({
+    el: document.getElementById('chart'), chart,
+    getState: () => {
+      if(!S) return null;
+      const dz = (chart.getOption().dataZoom || [])[0] || {};
+      const N = S.dates.length;
+      let s = dz.startValue, e = dz.endValue;
+      if(typeof s !== 'number' || typeof e !== 'number'){
+        s = typeof dz.start === 'number' ? Math.round(dz.start / 100 * (N - 1)) : 0;
+        e = typeof dz.end === 'number' ? Math.round(dz.end / 100 * (N - 1)) : N - 1;
+      }
+      const g = L.grids[L.grids.length - 1];
+      return { N, range: { s, e }, left: L.left, right: L.right, sliderTop: g.top + g.height };
+    }
+  });
   chart.getZr().on('click', e=>{
-    if(!S) return;
+    if(!S || pan.recentlyPanned()) return;
     const pt = [e.offsetX, e.offsetY];
     // Convert through the grid hit: an {xAxisIndex} finder yields null here.
     const g = NAMES.findIndex((_,i)=>chart.containPixel({gridIndex:i}, pt));

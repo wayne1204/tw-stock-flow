@@ -129,6 +129,45 @@
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', foldNotes);
   else foldNotes();
 
+  // Phones: a one-finger horizontal swipe pans an ECharts dataZoom window while
+  // a vertical swipe still scrolls the page. touch-action:pan-y hands vertical
+  // drags to the browser and leaves horizontal swipes (and pinch-zoom) here.
+  function touchPan({ el, chart, getState }){
+    el.style.touchAction = 'pan-y';
+    let lastPan = 0, t0 = null, raf = 0, next = null;
+    el.addEventListener('touchstart', e => {
+      t0 = null;
+      if(e.touches.length !== 1) return;
+      const st = getState();
+      if(!st || st.N <= 1) return;
+      const { clientX:x, clientY:y } = e.touches[0];
+      if(has(st.sliderTop) && y - el.getBoundingClientRect().top > st.sliderTop) return;
+      const r = st.range || { s:0, e:st.N - 1 };
+      if(r.s <= 0 && r.e >= st.N - 1) return;
+      t0 = { x, y, r, st, dir:null };
+    }, { passive:true });
+    el.addEventListener('touchmove', e => {
+      if(!t0 || e.touches.length !== 1){ t0 = null; return; }
+      const dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
+      if(!t0.dir){
+        if(Math.hypot(dx, dy) < 8) return;
+        t0.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      }
+      if(t0.dir !== 'x') return;
+      const { N, left, right } = t0.st;
+      const w = Math.max(1, chart.getWidth() - left - right);
+      const span = t0.r.e - t0.r.s;
+      next = Math.max(0, Math.min(N - 1 - span, t0.r.s - Math.round(dx / w * (span + 1))));
+      lastPan = Date.now();
+      if(!raf) raf = requestAnimationFrame(() => {
+        raf = 0;
+        chart.dispatchAction({ type:'dataZoom', startValue:next, endValue:next + span });
+      });
+    }, { passive:true });
+    el.addEventListener('touchend', () => { t0 = null; }, { passive:true });
+    return { recentlyPanned: () => Date.now() - lastPan < 400 };
+  }
+
   window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, pct, cls, esc,
-                 isNarrow, segHandler, initTheme, showNoData, staleNote };
+                 isNarrow, segHandler, initTheme, showNoData, staleNote, touchPan };
 })();

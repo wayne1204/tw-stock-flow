@@ -235,6 +235,26 @@ module.exports = {
       const z = chart.getOption().dataZoom[0];
       t.eq("1M range zooms to the last 21 sessions", [z.startValue, z.endValue], [59, 79]);
 
+      // ── Horizontal swipe pans the stock chart; vertical leaves it ──
+      const touch = (type, x, y) => {
+        const ev = new window.Event(type, { bubbles: true });
+        Object.defineProperty(ev, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: y }] });
+        doc.getElementById("chart").dispatchEvent(ev);
+      };
+      const swipe = async (x1, y1) => {
+        touch("touchstart", 200, 150); touch("touchmove", x1, y1); touch("touchend");
+        await sleep(60);
+        return chart.getOption().dataZoom[0];
+      };
+      t.eq("stock chart keeps vertical scrolling for the browser",
+        doc.getElementById("chart").style.touchAction, "pan-y");
+      const zv = await swipe(200, 260);
+      t.eq("vertical swipe leaves stock chart view alone", zv.startValue, z.startValue);
+      const zh = await swipe(420, 155);
+      t.ok("horizontal swipe pans back to earlier sessions with same width",
+        zh.startValue < z.startValue && zh.endValue - zh.startValue === z.endValue - z.startValue,
+        `${z.startValue}-${z.endValue} → ${zh.startValue}-${zh.endValue}`);
+
       // ── Stock search ──
       const q = doc.getElementById("q");
       const search = v => { q.value = v; q.dispatchEvent(new window.Event("change")); };
