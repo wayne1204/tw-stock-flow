@@ -33,17 +33,17 @@ jobs:
     env:
       TZ: Asia/Taipei
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements.txt
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
       # package-lock.json is gitignored, so install from package.json.
@@ -86,11 +86,11 @@ jobs:
             echo "An Update data run is in progress; waiting…"; sleep 60
           done
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - run: npm i -g wrangler@4
@@ -103,7 +103,7 @@ jobs:
 
       # The last data run's copy, so the pull only fetches what changed.
       - name: Restore web/data cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: web/data
           key: web-data-${{ github.run_id }}

@@ -88,8 +88,10 @@ deploy() {
 
   # Stamp the deploy time into each page's footer (<!--DEPLOYED--> stays empty,
   # and hidden, everywhere else: locally, over file:// and in the bundle).
-  local stamp
-  stamp="部署於 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M')（台北時間）· $(git rev-parse --short HEAD)"
+  # The version comes from package.json, not a git tag: CI's shallow checkout has no tags.
+  local stamp version
+  version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' package.json | head -n 1)"
+  stamp="部署於 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M')（台北時間）· ${version:+v$version · }$(git rev-parse --short HEAD)"
   sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"
 
   # First deploy: create the project. "Already exists" is the normal case after.

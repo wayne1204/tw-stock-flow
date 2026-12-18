@@ -60,6 +60,8 @@ module.exports = {
       run.includes("files+=(data/margin-call.js)"));
     t.ok("run.sh stamps every staged page",
       run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"'));
+    t.ok("run.sh puts the package.json version in the stamp",
+      run.includes("package.json") && run.includes("${version:+v$version · }"));
     for (const page of PAGES) {
       const tabs = (read(path.join("web", page)).match(/<nav class="tabs"[\s\S]*?<\/nav>/) || [""])[0];
       t.eq(`${page} links every top-level tab`, [...tabs.matchAll(/href="([^"]+)"/g)].map(m => m[1]), TABS);
