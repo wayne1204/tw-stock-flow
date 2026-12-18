@@ -2,7 +2,7 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>台股大盤修正波段分析 · TW Stock Flow</title>
 <!-- Inline so the icon survives file://, the offline bundle and the 3-file deploy:
      dashed prior high, a green fall to the trough, a red recovery back to it. -->
@@ -52,11 +52,8 @@
   }
 
   /* ── Header ─────────────────────────────── */
-
-  @media (max-width: 720px){
-    .tabs{width:100%;margin-bottom:12px}
-    .tabs a{flex:1;justify-content:center;padding:8px 4px;font-size:12.5px;gap:4px}
-  }
+  .back-link{display:inline-block;color:var(--ink-3);text-decoration:none;font-size:12px;margin-bottom:3px}
+  .back-link:hover{color:var(--ink)}
 
   .btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
     padding:7px 13px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit}
@@ -170,22 +167,23 @@
      read by scrolling sideways on a 390px screen; each episode gets its own
      block with the column name beside every value (via td[data-label]). */
   @media (max-width: 720px){
-    .wrap{padding:14px 12px 40px}
-    h1{font-size:17px}
-    .sub{font-size:11.5px}
-    header{gap:12px;padding-bottom:12px;margin-bottom:14px}
-    .controls{gap:10px 14px;width:100%}
-    .seg button{padding:6px 9px;font-size:12.5px}
     .btn{padding:6px 11px;font-size:12.5px}
 
-    .kpis{grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px}
-    .kpi{padding:10px 11px}
-    .kpi .v{font-size:20px}
-    .kpi .k,.kpi .n{font-size:10.5px}
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
+    .kpi{padding:10px 12px;border-radius:12px}
+    .kpi .v{font-size:20px;margin-top:3px}
+    .kpi .k,.kpi .n{font-size:11px}
 
-    .panel{padding:4px 2px 2px}
-    .panel-head{padding:6px 8px 8px}
-    .legend{gap:10px;font-size:11px;padding:6px 8px 8px}
+    .ctx{padding:12px 12px 4px;margin-bottom:14px;border-radius:12px}
+    .ctx-row{grid-template-columns:1fr auto auto;gap:4px 10px;padding:8px 0}
+    .ctx-strip{grid-column:1 / -1;grid-row:2;margin-top:2px}
+    .ctx-v{font-size:12.5px}
+
+    .panel-head{padding:8px 8px 8px;gap:8px}
+    .panel-tools{gap:8px;width:100%}
+    .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
+    .date-pick input{min-width:0;width:100%;padding:6px 6px}
+    .legend{gap:6px 12px;font-size:11px;padding:6px 8px 10px}
 
     .desktop-only{display:none}
     .sortbar{display:flex}
@@ -224,6 +222,7 @@
 
   <header>
     <div>
+      <a class="back-link" href="index.html">← 返回大盤今日</a>
       <h1>台股大盤修正波段分析</h1>
       <div class="sub" id="meta">載入中…</div>
     </div>
@@ -352,17 +351,20 @@
     </div>
 
     <footer>
-      <p><strong>融資殺盤幅度</strong> = 區間融資餘額減幅(%) ÷ 指數跌幅(%)。比值愈高代表散戶去槓桿愈徹底，
-      一般認為 <strong>&gt; 1.5</strong> 時融資籌碼已清洗得較乾淨；色階愈深代表比值愈高，數值本身一律顯示，
-      不以顏色單獨傳達資訊。</p>
-      <p><strong>大盤融資維持率</strong> = Σ（上市個股融資餘額張數 × 1000 × 當日收盤價）÷ 上市融資金額。
-      個股維持率低於 130% 會被追繳，大盤跌近此線時常伴隨斷頭賣壓；圖上虛線即為 130%。
-      本序列自 2017 年起，停牌個股以最近收盤價計。
-      <strong>排除 ETF</strong>：交易所只公布融資金額總數，ETF 部分由每日融資張數變化推估（增加的張數以當日收盤價 × 6 成計入，
-      減少的按比例償還），再自總額扣除；切換後融資三個圖表、波段融資指標與 KPI 一起改變。</p>
-      <p>本欄僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
-      <p>資料來源：臺灣證券交易所（加權指數日 K、市場成交資訊、三大法人買賣金額、信用交易統計）。
-      金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
+      <details class="notes" open>
+        <summary>說明與資料來源</summary>
+        <p><strong>融資殺盤幅度</strong> = 區間融資餘額減幅(%) ÷ 指數跌幅(%)。比值愈高代表散戶去槓桿愈徹底，
+        一般認為 <strong>&gt; 1.5</strong> 時融資籌碼已清洗得較乾淨；色階愈深代表比值愈高，數值本身一律顯示，
+        不以顏色單獨傳達資訊。</p>
+        <p><strong>大盤融資維持率</strong> = Σ（上市個股融資餘額張數 × 1000 × 當日收盤價）÷ 上市融資金額。
+        個股維持率低於 130% 會被追繳，大盤跌近此線時常伴隨斷頭賣壓；圖上虛線即為 130%。
+        本序列自 2017 年起，停牌個股以最近收盤價計。
+        <strong>排除 ETF</strong>：交易所只公布融資金額總數，ETF 部分由每日融資張數變化推估（增加的張數以當日收盤價 × 6 成計入，
+        減少的按比例償還），再自總額扣除；切換後融資三個圖表、波段融資指標與 KPI 一起改變。</p>
+        <p>本欄僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
+        <p>資料來源：臺灣證券交易所（加權指數日 K、市場成交資訊、三大法人買賣金額、信用交易統計）。
+        金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
+      </details>
       <p class="deployed"><!--DEPLOYED--></p>
     </footer>
   </div>

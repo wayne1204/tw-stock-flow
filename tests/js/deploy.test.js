@@ -26,6 +26,8 @@ module.exports = {
       t.ok(`${page} marker sits in the footer`,
         /<footer>[\s\S]*<!--DEPLOYED-->[\s\S]*<\/footer>/.test(html));
       t.ok(`${page} loads the shared stylesheet`, html.includes('<link rel="stylesheet" href="css/common.css">'));
+      t.ok(`${page} sets viewport-fit=cover for phone safe areas`, html.includes("viewport-fit=cover"));
+      t.ok(`${page} folds footer notes via details.notes`, /<footer>[\s\S]*<details class="notes"/.test(html));
     }
     t.ok("the shared stylesheet hides the empty stamp",
       read("web/css/common.css").includes(".deployed:empty{display:none}"));
