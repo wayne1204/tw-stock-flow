@@ -27,7 +27,7 @@ CDN_RE = re.compile(r'<script src="(https://cdn\.jsdelivr\.net/[^"]+)"[^>]*></sc
 STYLE_RE = re.compile(r'<link rel="stylesheet" href="((?!https?:)[^"]+)">')
 LOCAL_RE = re.compile(r'<script src="((?!https?:)[^"]+)"></script>')
 # Scripts a page runs without (it shows — instead): dropped when not built.
-OPTIONAL = {"data/margin-call.js"}
+OPTIONAL = {"data/margin-call.js", "data/screener.js"}
 
 
 def read(path):

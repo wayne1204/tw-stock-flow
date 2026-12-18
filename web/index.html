@@ -96,6 +96,28 @@
   .kpi .lag{color:var(--tag-ink)}
   .kpi a{color:var(--ink-2)}
   .kpi a:hover{color:var(--ink)}
+
+  /* ── Daily chip highlights (optional, from data/screener.js) ── */
+  .focus{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px 14px;margin-bottom:20px}
+  .focus-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px 14px;flex-wrap:wrap;margin-bottom:10px}
+  .focus-head .breadth{color:var(--ink-3);font-size:12px}
+  .focus-head a{color:var(--ink-2);font-size:12.5px;text-decoration:none}
+  .focus-head a:hover{color:var(--ink);text-decoration:underline}
+  .focus-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .focus-card{background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px}
+  .focus-card h3{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 6px;
+    font-size:12px;font-weight:500;color:var(--ink-3)}
+  .focus-card h3 a{color:var(--ink-3);text-decoration:none;font-size:11px}
+  .focus-card h3 a:hover{color:var(--ink)}
+  .focus-list{display:flex;flex-direction:column;gap:2px}
+  .focus-row{display:flex;align-items:baseline;gap:6px;padding:4px 4px;border-radius:5px;
+    color:var(--ink);text-decoration:none;font-size:12.5px}
+  .focus-row:hover{background:var(--row-hover)}
+  .focus-row .code{color:var(--ink-3);font-size:11.5px;flex:0 0 auto}
+  .focus-row .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .focus-row .chg{font-size:11.5px;flex:0 0 auto}
+  .focus-row .amt{font-weight:600;flex:0 0 auto;min-width:4.4em;text-align:right}
+  @media (max-width: 1100px){ .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
   @media (min-width: 1100px){
     .group.g-index{grid-column:span 5}
     .group.g-flow{grid-column:span 7}
@@ -122,11 +144,15 @@
     .kpi .n{font-size:11px;line-height:1.45}
     .panel-head{padding:8px 8px 8px;gap:8px}
     .panel-head h2{width:100%}
-    .panel-tools{gap:8px;width:100%;flex-wrap:nowrap}
+    .panel-tools{gap:8px;width:100%;flex-wrap:wrap}
+    .panel-tools #seg-range{width:100%;display:flex}
+    .panel-tools #seg-range button{flex:1 1 0;text-align:center}
     .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
     .date-pick input{min-width:0;width:100%;padding:6px 6px}
     .panel-tools .seg{flex:0 0 auto}
     .panel-tools .seg button{padding:6px 9px}
+    .focus{padding:10px 12px 12px;margin-bottom:14px;border-radius:12px}
+    .focus-grid{grid-template-columns:1fr;gap:8px}
     .legend{gap:6px 12px;font-size:11px;padding:6px 8px 10px}
   }
 </style>
@@ -171,6 +197,13 @@
       <div class="panel-head">
         <h2>加權指數與籌碼</h2>
         <div class="panel-tools">
+          <div class="seg" id="seg-range" role="group" aria-label="圖表區間">
+            <button data-v="3">3M</button>
+            <button data-v="6" aria-pressed="true">6M</button>
+            <button data-v="12">1Y</button>
+            <button data-v="36">3Y</button>
+            <button data-v="0">全部</button>
+          </div>
           <label class="date-pick">起始日
             <input type="date" id="zoom-start" aria-label="圖表起始日"></label>
           <div class="seg" id="seg-period" role="group" aria-label="K 線週期">
@@ -208,6 +241,17 @@
       </div>
     </div>
 
+    <section class="focus" id="focus" hidden aria-labelledby="h-focus">
+      <div class="focus-head">
+        <div>
+          <h2 id="h-focus">今日籌碼焦點</h2>
+          <span class="breadth num" id="focus-breadth"></span>
+        </div>
+        <a href="screener.html">完整籌碼排行 →</a>
+      </div>
+      <div class="focus-grid num" id="focus-grid"></div>
+    </section>
+
     <footer>
       <details class="notes" open>
         <summary>說明與資料來源</summary>
@@ -236,8 +280,9 @@
 </div>
 
 <script src="data/taiex-daily.js"></script>
-<!-- Optional: written by fetch_stocks.py; the tile shows — without it. -->
+<!-- Optional: written by fetch_stocks.py / screener.py; hidden without them. -->
 <script src="data/margin-call.js"></script>
+<script src="data/screener.js"></script>
 <script src="js/common.js"></script>
 <script src="js/market-chart.js"></script>
 <script src="js/today.js"></script>

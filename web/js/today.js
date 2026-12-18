@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { has, nf, sgn, yi, sgnYi, fd } = window.TWF;
+  const { has, nf, sgn, yi, sgnYi, fd, esc, segHandler } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   const rows = window.TAIEX_DATA;
@@ -155,10 +155,55 @@
   }
   renderMeta();
 
+  // Daily chip highlights from optional data/screener.js (stocks only, non-ETF).
+  function renderFocus(){
+    const S = window.SCREENER;
+    const box = document.getElementById('focus');
+    if(!box || !S || !Array.isArray(S.rows) || !S.rows.length) return;
+    const idx = Object.fromEntries(S.cols.map((c, i) => [c, i]));
+    const stocks = [];
+    let up = 0, down = 0, flat = 0;
+    for(const a of S.rows){
+      const code = a[idx.code];
+      if(!code || /^00/.test(code)) continue;
+      const close = a[idx.close], chgPct = a[idx.chgPct], f1 = a[idx.f1], t1 = a[idx.t1];
+      if(has(chgPct)){ if(chgPct > 0) up++; else if(chgPct < 0) down++; else flat++; }
+      stocks.push({
+        code, name: a[idx.name] || '', chgPct,
+        fAmt: has(close) && has(f1) ? f1 * close / 1e5 : null,
+        tAmt: has(close) && has(t1) ? t1 * close / 1e5 : null
+      });
+    }
+    if(!stocks.length) return;
+    document.getElementById('focus-breadth').textContent =
+      `${fd(S.date)} 上市櫃股票 · 上漲 ${nf(up)} · 下跌 ${nf(down)} · 平盤 ${nf(flat)} 檔`;
+    const lists = [
+      { title:'外資買超金額', href:'screener.html#f-buy-amt',  key:'fAmt', dir:-1, keep:v => v > 0 },
+      { title:'外資賣超金額', href:'screener.html#f-sell-amt', key:'fAmt', dir: 1, keep:v => v < 0 },
+      { title:'投信買超金額', href:'screener.html#t-buy-amt',  key:'tAmt', dir:-1, keep:v => v > 0 },
+      { title:'投信賣超金額', href:'screener.html#t-sell-amt', key:'tAmt', dir: 1, keep:v => v < 0 }
+    ];
+    document.getElementById('focus-grid').innerHTML = lists.map(l => {
+      const top = stocks.filter(r => has(r[l.key]) && l.keep(r[l.key]))
+        .sort((a, b) => (a[l.key] - b[l.key]) * l.dir)
+        .slice(0, 5);
+      const body = top.length ? top.map(r =>
+        `<a class="focus-row" href="stock.html#${encodeURIComponent(r.code)}">` +
+        `<span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
+        `<span class="chg ${cls(r.chgPct)}">${has(r.chgPct) ? sgn(r.chgPct, 1) + '%' : ''}</span>` +
+        `<span class="amt ${cls(r[l.key])}">${sgn(r[l.key], 1)} 億</span></a>`).join('')
+        : '<div class="muted" style="font-size:12px;padding:4px">—</div>';
+      return `<div class="focus-card"><h3><span>${l.title}</span><a href="${l.href}">更多 →</a></h3>` +
+        `<div class="focus-list">${body}</div></div>`;
+    }).join('');
+    box.hidden = false;
+  }
+
   // Reveal before the chart initialises: ECharts measures its container once,
   // and a hidden one measures 0x0.
   document.getElementById('app').hidden = false;
   renderTiles();
+  renderFocus();
 
   // Clicking a session on the chart reads the tiles as of that day; the
   // button (or clicking the newest bar) goes back.
@@ -179,10 +224,22 @@
   });
   backBtn.addEventListener('click', ()=>show(newest));
   window.TWF.staleNote(rows[rows.length-1].date);
+
+  // Quick range buttons: keep pressed state in sync with initial view and clear
+  // when the user picks a custom window by dragging or via the start-date box.
+  const initMonths = window.TWF.isNarrow() ? 3 : 6;
+  const setRangeBtn = m => document.querySelectorAll('#seg-range button').forEach(b =>
+    b.setAttribute('aria-pressed', String(m !== null && +b.dataset.v === m)));
+  segHandler('seg-range', v => {
+    const m = +v;
+    mc.setView(m > 0 ? mc.latest(m) : null);
+  }, () => mc.render());
+  mc.chart.on('dataZoom', () => setRangeBtn(null));
+  setRangeBtn(initMonths);
   // Opens on the last six months: recent enough to read the day's bars,
   // long enough to see the trend they sit in. A phone gets three, so the
   // candles stay wide enough to read; a sideways swipe pans back from there.
-  mc.setView(mc.latest(window.TWF.isNarrow() ? 3 : 6));
+  mc.setView(mc.latest(initMonths));
   mc.render();
 
   window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{ renderTiles(); mc.render(); });

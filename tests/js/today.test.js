@@ -21,14 +21,14 @@ function liveData() {
 const asJs = (meta, data) =>
   `window.TAIEX_META=${JSON.stringify(meta)};\nwindow.TAIEX_DATA=${JSON.stringify(data)};\n`;
 
-async function boot(dataJs, marginCallJs = "") {
+async function boot(dataJs, marginCallJs = "", screenerJs = "") {
   const { JSDOM, VirtualConsole } = require("jsdom");
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push("jsdomError: " + (e.stack || e.message)));
   vc.on("error", (...a) => errors.push("console.error: " + a.join(" ")));
   vc.on("warn", (...a) => errors.push("console.warn: " + a.join(" ")));
-  const dom = new JSDOM(buildHtml(dataJs, "index.html", marginCallJs), {
+  const dom = new JSDOM(buildHtml(dataJs, "index.html", marginCallJs, screenerJs), {
     runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     url: "http://localhost/index.html"
   });
@@ -60,8 +60,19 @@ module.exports = {
     // ── Live data ────────────────────────────────────────────────────────
     {
       const MC = { threshold: 130, days: [["2000-01-01", 1, 9], [last.date, 37, 1850]] };
+      const SC = {
+        date: last.date,
+        cols: ["code", "name", "close", "chgPct", "f1", "t1"],
+        rows: [
+          ["2330", "台積電", 1000, 2.5, 5000, 1200],
+          ["2317", "鴻海", 200, -1.2, -8000, -900],
+          ["2454", "聯發科", 1200, 0, 1000, 300],
+          ["0050", "元大台灣50", 200, 1.0, 99999, 99999]
+        ]
+      };
       const { dom, doc, window, errors } = await boot(asJs(META, D),
-        `window.MARGIN_CALL=${JSON.stringify(MC)};`);
+        `window.MARGIN_CALL=${JSON.stringify(MC)};`,
+        `window.SCREENER=${JSON.stringify(SC)};`);
       try {
         t.ok("no uncaught errors or console errors/warnings", errors.length === 0,
           errors.slice(0, 3).join(" || ") || "clean");
@@ -175,6 +186,24 @@ module.exports = {
         t.ok("a swipe to the right pans back to earlier sessions, same width",
           v2.startValue < view0.startValue && v2.endValue - v2.startValue === view0.endValue - view0.startValue,
           `${view0.startValue}-${view0.endValue} → ${v2.startValue}-${v2.endValue}`);
+
+        // ── Quick range buttons & daily chip highlights ──
+        doc.querySelector("#seg-range button[data-v='12']").click();
+        const z1y = chart.getOption().dataZoom[0];
+        t.ok("1Y quick range zooms wider than 6M", z1y.startValue < view0.startValue && z1y.endValue === D.length - 1,
+          `${z1y.startValue}-${z1y.endValue}`);
+        doc.querySelector("#seg-range button[data-v='0']").click();
+        const zAll = chart.getOption().dataZoom[0];
+        t.ok("全部 quick range shows full span", zAll.start === 0 && zAll.end === 100);
+        const focus = doc.getElementById("focus");
+        t.ok("今日籌碼焦點 renders when screener data exists", !focus.hidden &&
+          doc.querySelectorAll("#focus-grid .focus-card").length === 4);
+        t.ok("breadth counts non-ETF stocks (1 up, 1 down, 1 flat)",
+          /上漲 1 · 下跌 1 · 平盤 1/.test(doc.getElementById("focus-breadth").textContent),
+          doc.getElementById("focus-breadth").textContent);
+        t.ok("highlights exclude ETFs and link to stock pages",
+          !focus.textContent.includes("0050") &&
+          doc.querySelector("#focus-grid a.focus-row").getAttribute("href") === "stock.html#2330");
         t.ok("no errors after interacting", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
       } finally { dom.window.close(); }
     }

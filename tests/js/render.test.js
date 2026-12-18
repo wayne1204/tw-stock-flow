@@ -28,7 +28,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * to svg, and a canvas/layout stub prepended so it runs before any page
  * script — including the one that calls echarts.init().
  */
-function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html", marginCallJs = "") {
+function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html", marginCallJs = "", screenerJs = "") {
   let html = read(page);
 
   // ECharts measures text via canvas even under the SVG renderer, and jsdom
@@ -83,8 +83,8 @@ function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html",
   </script>`;
   html = html.replace("<title>", CANVAS_STUB + "<title>");
 
-  // index.html's optional per-stock tally: the caller's copy, else none.
-  return inlinePage(html, { "data/taiex-daily.js": dataJs, "data/margin-call.js": marginCallJs });
+  // index.html's optional per-stock tally and screener highlights: the caller's copy, else none.
+  return inlinePage(html, { "data/taiex-daily.js": dataJs, "data/margin-call.js": marginCallJs, "data/screener.js": screenerJs });
 }
 
 /** Read echarts' dataZoom range in whichever shape it happens to report. */
