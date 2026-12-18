@@ -133,9 +133,23 @@ module.exports = {
       q.value = "甲"; q.dispatchEvent(new window.Event("input", { bubbles: true }));
       t.eq("the search box narrows by name", codes(), ["1101"]);
       q.value = "zzz"; q.dispatchEvent(new window.Event("input", { bubbles: true }));
-      t.ok("nothing matching says so", codes().length === 0 && !!doc.querySelector("#t tr.empty"));
-      t.eq("rows link to the stock page", (q.value = "", q.dispatchEvent(new window.Event("input", { bubbles: true })),
-        doc.querySelector("#t tbody a").getAttribute("href")), "stock.html#1101");
+      t.ok("nothing matching says so", codes().length === 0 && !!doc.querySelector("#t tr.empty") &&
+        !doc.getElementById("btn-reveal"));
+      // Search looks across stocks and ETFs, whatever 類型 says
+      t.eq("a search finds an ETF while 類型 is 股票", (q.value = "0050",
+        q.dispatchEvent(new window.Event("input", { bubbles: true })), codes()), ["0050"]);
+      t.ok("the count says the search spans both", /搜尋含股票與 ETF/.test(doc.getElementById("count").textContent));
+      // A match the ranking hides: 外資連賣 lists only stocks 外資 is selling
+      doc.querySelector('#presets button[data-preset="f-sell"]').click();
+      t.ok("a hidden match is explained, not just missing",
+        codes().length === 0 && /「0050」有 1 檔，但被「外資連賣」排行隱藏/.test(doc.querySelector("#t tr.empty").textContent),
+        doc.querySelector("#t tr.empty").textContent);
+      doc.getElementById("btn-reveal").click();
+      t.eq("one tap shows it", codes(), ["0050"]);
+      t.ok("…by leaving the preset", !doc.querySelector('#presets button[aria-pressed="true"]'));
+      q.value = ""; q.dispatchEvent(new window.Event("input", { bubbles: true }));
+      t.eq("rows link to the stock page", doc.querySelector("#t tbody a").getAttribute("href"),
+        "stock.html#" + codes()[0]);
       t.ok("no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
     } finally { window.close(); }
 

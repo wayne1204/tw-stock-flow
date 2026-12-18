@@ -135,18 +135,23 @@
   }
 
   // ── Filter + sort ─────────────────────────────────────────
+  const query = () => state.q.trim().toUpperCase();
+  // A typed code or name is looked up across stocks and ETFs alike: the 類型
+  // switch would otherwise hide 0050 behind its default of 股票. A match with
+  // no value in the ranked column sorts last instead of dropping out.
   function visibleRows(){
     const p = state.preset ? PRESET[state.preset] : null;
-    const q = state.q.trim().toUpperCase();
+    const q = query();
     const rows = ROWS.filter(r =>
       (state.market === 'all' || (state.market === 'tpex') === !!r.otc) &&
-      (state.type === 'all' || (state.type === 'etf') === r.etf) &&
+      (q || state.type === 'all' || (state.type === 'etf') === r.etf) &&
       (!state.minValue || (has(r.value) && r.value >= state.minValue)) &&
       (!q || r.search.includes(q)) &&
       (!p || !p.keep || p.keep(r)) &&
-      has(val(r, state.key)));
+      (q || has(val(r, state.key))));
     const tie = p && p.tie;
     return rows.sort((a, b) =>
+      (has(val(b, state.key)) - has(val(a, state.key))) ||
       (val(a, state.key) - val(b, state.key)) * state.dir ||
       (tie ? (val(a, tie) - val(b, tie)) * state.dir : 0) ||
       (a.code < b.code ? -1 : 1));
@@ -182,15 +187,45 @@
       `<span class="rk">${i + 1}</span><span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
       (r.otc ? '<span class="tag">上櫃</span>' : '') + '</a></td>' +
       COLS.map(c => cell(r, c)).join('') + '</tr>').join('')
-      : `<tr class="empty"><td colspan="${COLS.length + 1}">沒有符合條件的股票</td></tr>`;
+      : `<tr class="empty"><td colspan="${COLS.length + 1}">${emptyNote()}</td></tr>`;
     document.getElementById('count').textContent =
-      `符合 ${nf(rows.length)} 檔` + (rows.length > shown.length ? `，顯示前 ${nf(shown.length)} 檔` : '');
+      `符合 ${nf(rows.length)} 檔` + (rows.length > shown.length ? `，顯示前 ${nf(shown.length)} 檔` : '') +
+      (query() && state.type !== 'all' ? ' · 搜尋含股票與 ETF' : '');
     moreBtn.hidden = rows.length <= shown.length;
     presetBox.querySelectorAll('button[data-preset]').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.preset === state.preset)));
     if(state.preset) showGroup(groupOf(state.preset));
     else if(!shownGroup) showGroup(PRESETS[0].group);
   }
+
+  // An empty table says why when the search did find something: the ranking
+  // (外資連買 lists only stocks 外資 is buying) or a filter hid it.
+  function emptyNote(){
+    const q = query();
+    const hits = q ? ROWS.filter(r => r.search.includes(q)) : [];
+    if(!hits.length) return '沒有符合條件的股票';
+    // Name only what actually hides a match, not every filter that is on
+    const p = state.preset && PRESET[state.preset];
+    const hides = test => hits.some(r => !test(r));
+    const why = [
+      p && p.keep && hides(p.keep) && `「${groupOf(state.preset)}${p.label}」排行`,
+      state.market !== 'all' && hides(r => (state.market === 'tpex') === !!r.otc) && '市場篩選',
+      state.minValue && hides(r => has(r.value) && r.value >= state.minValue) && `成交值 ≥ ${state.minValue} 億`
+    ].filter(Boolean);
+    return `<div class="empty-msg">「${esc(state.q.trim())}」有 ${nf(hits.length)} 檔，但被${why.join('、')}隱藏。` +
+      '<button class="btn" type="button" id="btn-reveal">顯示所有符合的股票</button></div>';
+  }
+  // Leave the preset and the filters, keep the search and the sort column
+  function revealMatches(){
+    Object.assign(state, { preset: null, market: 'all', minValue: 0, shown: PAGE });
+    const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    press('seg-market', 'all'); press('seg-value', '0');
+    history.replaceState(null, '', location.pathname + location.search);
+    render();
+    revealSorted();
+  }
+  tbody.addEventListener('click', e => { if(e.target.closest('#btn-reveal')) revealMatches(); });
 
   // On a narrow screen the ranked column can sit off to the right of the
   // sticky stock column; bring it alongside so the ranking is what shows.

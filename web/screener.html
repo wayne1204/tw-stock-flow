@@ -63,6 +63,10 @@
   .tbl{border:1px solid var(--line);border-radius:8px;overflow-x:auto;margin:0 10px 10px}
   .more{display:flex;justify-content:center;padding:4px 0 12px}
   .empty td{text-align:center;color:var(--ink-3);padding:26px 10px}
+  /* The note spans a 20-column row: pin it to the part of the table in view */
+  .empty-msg{position:sticky;left:12px;display:inline-flex;flex-wrap:wrap;align-items:center;gap:10px 12px;
+    max-width:min(640px, calc(100vw - 64px));white-space:normal;text-align:left;line-height:1.6}
+  .empty td:has(.empty-msg){text-align:left}
 
   @media (max-width: 720px){
     /* Presets: a row of group tabs, then the open group's rankings */
