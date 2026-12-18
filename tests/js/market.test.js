@@ -137,7 +137,12 @@ module.exports = {
       t.ok("tiles show the up-probability against the baseline",
         /上漲機率 · 基準/.test(doc.getElementById("cond-tiles").textContent));
       const dist = window.echarts.getInstanceByDom(doc.getElementById("c-cond")).getOption();
-      t.eq("distribution chart: condition and baseline boxes", dist.series.map(x => x.type), ["boxplot", "boxplot"]);
+      t.eq("distribution chart: condition and baseline boxes, each with mean dots",
+        dist.series.map(x => x.type), ["boxplot", "boxplot", "custom", "custom"]);
+      t.ok("each box's dot carries its mean, in %",
+        dist.series[2].data.length === 3 && dist.series[2].data.every(d => d[1] === null || Number.isFinite(d[1])) &&
+        dist.series[3].data.every(d => Number.isFinite(d[1])), JSON.stringify(dist.series[3].data));
+      t.eq("one legend entry per side", dist.legend[0].data, ["符合條件", "基準（所有股票）"]);
       t.ok("per-year table has rows", doc.querySelectorAll("#t-cond-years tbody tr").length > 0);
       const chips = [...doc.querySelectorAll("#cond-today a.chip")];
       t.ok("today's matches link to the stock page",

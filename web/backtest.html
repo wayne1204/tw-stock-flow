@@ -32,10 +32,6 @@
     padding:5px 10px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit;line-height:1.3}
   .btn:hover{color:var(--ink);border-color:var(--ink-4)}
 
-  .read{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:20px}
-  .read div{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 15px;
-    color:var(--ink-2);font-size:12.5px;line-height:1.65}
-  .read b{display:block;color:var(--ink);font-size:13px;margin-bottom:3px}
 
   .panel-head{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;
     flex-wrap:wrap;padding:6px 10px 10px}
@@ -104,7 +100,7 @@
     border-top:1px solid var(--line);padding:18px 2px 12px}
   .section-head h2{margin:0 0 2px}
 
-  @media (max-width: 900px){ .read{grid-template-columns:1fr} .tiles{grid-template-columns:1fr} }
+  @media (max-width: 900px){ .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
     header{margin-bottom:12px}
     /* A header with nothing but the theme button needs no rule under it */
@@ -123,7 +119,6 @@
     th,td{padding:5px 6px;font-size:12px}
     .tbl{margin:0 4px 8px}
     #cond .tbl{margin:0 0 6px}
-    .read div{padding:10px 12px}
   }
 </style>
 </head>
@@ -159,7 +154,7 @@
         <p class="muted" id="cond-empty" hidden>這個組合的事件太少（少於 20 次），換個條件試試。</p>
         <div id="cond-body">
           <div class="tiles" id="cond-tiles"></div>
-          <div class="sub-head"><h3>之後報酬分布</h3><span class="hint">箱為 25–75%，鬚為 10–90%，線為中位數 · 紅框：符合條件 · 灰框：基準</span></div>
+          <div class="sub-head"><h3>之後報酬分布</h3><span class="hint">箱為 25–75%，鬚為 10–90%，線為中位數，點為平均 · 紅框：符合條件 · 灰框：基準</span></div>
           <div class="chart" id="c-cond" style="height:260px"></div>
           <div class="sub-head"><h3>逐年</h3><span class="hint">依訊號日所在年度 · 事件少於 20 次只列次數</span></div>
           <div class="tbl"><table id="t-cond-years" class="num"></table></div>
@@ -191,15 +186,6 @@
           </div></div>
       </div>
     </div>
-    <div class="read">
-      <div><b>IC 是什麼</b>因子值與往後報酬的排名相關係數，−1 到 +1。正值：因子愈高，之後報酬愈高；負值相反；0 為無關。
-        橫斷面 IC 的 |IC| 超過 0.05 已算明顯；個股 IC 的相鄰區間重疊，門檻要更高。</div>
-      <div><b>個股 IC</b>每檔股票用自己的歷史各算一個 IC（同個股頁的回測面板），再看全市場的分布：
-        多數股票落在同一側，關係才算普遍。</div>
-      <div><b>橫斷面 IC</b>每個交易日比較所有股票：當天因子較高的股票，之後是否漲得較多。按月平均，
-        看關係是否穩定，或只出現在某段行情。</div>
-    </div>
-
     <div class="panel">
       <div class="panel-head">
         <h2>個股 IC 分布</h2>

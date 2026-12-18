@@ -141,9 +141,27 @@
     const box = q => q ? [q[0], q[1], q[2], q[3], q[4]].map(v => has(v) ? v * 100 : null) : [null, null, null, null, null];
     const tip = (name, s) => `<div style="font-weight:600;margin-bottom:4px">${name}（n = ${nf(s.n)}）</div>` +
       `10% ${pct(s.q[0])} · 25% ${pct(s.q[1])}<br>中位數 ${pct(s.q[2])} · 平均 ${pct(s.mean)}<br>75% ${pct(s.q[3])} · 90% ${pct(s.q[4])}`;
+    // The mean as a dot on each box. ECharts lays two box series out side by
+    // side in a category (boxplotLayout.js: 80% of the band, a 30% gap); the
+    // dot repeats that sum so it lands on its own box, at any chart width.
+    const meanDots = (name, stats, color, idx) => ({
+      name, type:'custom', z:5,
+      data:HS.map((_, k) => [k, has(stats[k].mean) && stats[k].n >= MIN_N ? stats[k].mean * 100 : null]),
+      renderItem:(params, api) => {
+        if(!has(api.value(1)) || Number.isNaN(api.value(1))) return null;
+        const [x, y] = api.coord([api.value(0), api.value(1)]);
+        const avail = api.size([1, 0])[0] * 0.8 - 2, gap = avail / 2 * 0.3, w = (avail - gap) / 2;
+        const off = w / 2 - avail / 2 + idx * (gap + w);
+        return {type:'circle', shape:{cx:x + off, cy:y, r:4},
+          style:{fill:color, stroke:COLORS.surface, lineWidth:1.5}};
+      },
+      tooltip:{formatter:p => tip((idx ? '基準 · ' : '符合條件 · ') + cats[p.dataIndex], stats[p.dataIndex])}
+    });
     chartOf().setOption({
       animation:false,
-      legend:{top:0, right:8, textStyle:{color:COLORS.ink3, fontSize:11.5}, itemWidth:12, itemHeight:9},
+      // Named once each: a box and its dots share a name, so one legend click hides both
+      legend:{top:0, right:8, data:['符合條件', '基準（所有股票）'],
+        textStyle:{color:COLORS.ink3, fontSize:11.5}, itemWidth:12, itemHeight:9},
       grid:{left:52, right:16, top:28, bottom:28},
       tooltip:{trigger:'item', confine:true, backgroundColor:COLORS.surface, borderColor:COLORS.line,
         textStyle:{color:COLORS.ink, fontSize:12}, extraCssText:'box-shadow:none;border-radius:8px;'},
@@ -158,7 +176,9 @@
           markLine:{silent:true, symbol:'none', data:[{yAxis:0}], lineStyle:{color:COLORS.ink4, type:'solid'}, label:{show:false}}},
         {name:'基準（所有股票）', type:'boxplot', data:HS.map((_, k) => box(base.h[k].q)),
           boxWidth:[10, 34], itemStyle:{color:COLORS.surface2, borderColor:COLORS.ink3, borderWidth:1.2},
-          tooltip:{formatter:p => tip('基準 · ' + cats[p.dataIndex], base.h[p.dataIndex])}}
+          tooltip:{formatter:p => tip('基準 · ' + cats[p.dataIndex], base.h[p.dataIndex])}},
+        meanDots('符合條件', cell.h, COLORS.up, 0),
+        meanDots('基準（所有股票）', base.h, COLORS.ink3, 1)
       ]
     }, true);
   }
