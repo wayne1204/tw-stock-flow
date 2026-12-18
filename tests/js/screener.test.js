@@ -150,6 +150,19 @@ module.exports = {
       q.value = ""; q.dispatchEvent(new window.Event("input", { bubbles: true }));
       t.eq("rows link to the stock page", doc.querySelector("#t tbody a").getAttribute("href"),
         "stock.html#" + codes()[0]);
+
+      // Multi-condition extra filters & unit persistence
+      click(th("f5"));                               // clear preset, all stocks
+      click(doc.querySelector('#xfilters [data-xf="m-call"]'));
+      t.eq("extra filter narrows by maintenance ratio < 130%", codes(), ["1103"]);
+      click(doc.querySelector('#xfilters [data-xf-clear]'));
+      t.ok("clearing extra filters restores rows", codes().length > 1);
+      seg("seg-unit", "share");
+      t.eq("unit selection persists to localStorage", window.localStorage.getItem("atlas-screener-unit"), "share");
+      // CSV export does not throw (jsdom lacks createObjectURL so stub it)
+      window.URL.createObjectURL = () => "blob:test";
+      window.URL.revokeObjectURL = () => {};
+      doc.getElementById("btn-csv").click();
       t.ok("no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
     } finally { window.close(); }
 
@@ -167,6 +180,19 @@ module.exports = {
         doc.getElementById("count").textContent);
       doc.getElementById("btn-more").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
       t.ok("[paging] 顯示更多 shows the rest", doc.querySelectorAll("#t tbody tr").length === 130 && doc.getElementById("btn-more").hidden);
+    } finally { window.close(); }
+
+    // #codes= hash limits the table to those exact symbols (used by backtest.html)
+    dom = open(DATA, "http://localhost/screener.html#codes=1103,0050");
+    ({ window } = dom); doc = window.document;
+    try {
+      await sleep(100);
+      t.eq("[#codes=] shows only the requested symbols, ETFs included",
+        [...doc.querySelectorAll("#t tbody tr:not(.empty) .code")].map(x => x.textContent).sort(),
+        ["0050", "1103"]);
+      doc.querySelector("[data-clear-codes]").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      t.ok("[#codes=] dismissing the code chip restores the rest",
+        doc.querySelectorAll("#t tbody tr:not(.empty)").length > 2);
     } finally { window.close(); }
 
     // No data file: a notice, not an empty shell

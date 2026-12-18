@@ -42,9 +42,22 @@
   };
   const UNIT_NAME = { lots: '張', amt: '億', share: '佔總發行量 %' };
 
+  const UNIT_KEY = 'atlas-screener-unit';
   const state = { unit: 'lots', market: 'all', type: 'stock', minValue: 0.5, q: '',
-                  preset: null, key: null, dir: -1, shown: 100 };
+                  preset: null, key: null, dir: -1, shown: 100, extras: new Set(), codes: null };
   const PAGE = 100;
+
+  // Combinable quick filters layered on top of presets and basic filters.
+  const EXTRA_FILTERS = [
+    { id: 'f5-pos',   label: '外資 5 日買超', test: r => has(r.f5) && r.f5 > 0 },
+    { id: 't5-pos',   label: '投信 5 日買超', test: r => has(r.t5) && r.t5 > 0 },
+    { id: 'mf5-pos',  label: '主力 5 日買超', test: r => has(r.mf5) && r.mf5 > 0 },
+    { id: 'm-down',   label: '融資 5 日減少', test: r => has(r.mChg5Pct) && r.mChg5Pct < 0 },
+    { id: 'm-call',   label: '維持率 < 130%', test: r => has(r.mRatio) && r.mRatio < 130 },
+    { id: 'big-up',   label: '大戶週增持',    test: r => has(r.big400Chg) && r.big400Chg > 0 },
+    { id: 'above-ma', label: '站上 20MA',     test: r => has(r.ma20Pct) && r.ma20Pct > 0 }
+  ];
+  const EXTRA_MAP = Object.fromEntries(EXTRA_FILTERS.map(f => [f.id, f]));
 
   // The number a column sorts and shows by, in the current unit.
   const val = (r, key) => {
@@ -61,6 +74,7 @@
     { label: '行情', cols: [
       { key: 'close', label: '收盤', fmt: v => nf(v, 2) },
       { key: 'chgPct', label: '漲跌 %', fmt: v => sgn(v, 2), signed: true },
+      { key: 'ret5', label: '5 日 %', fmt: v => sgn(v, 1), signed: true },
       { key: 'value', label: '成交值（億）', fmt: v => nf(v, v < 10 ? 2 : 1) },
       { key: 'volRatio', label: '量比', fmt: v => nf(v, 2) } ] },
     { label: '外資', flow: true, cols: [ flow('f1', '今日'), flow('f5', '5 日'), flow('f20', '20 日'), streak('fStreak') ] },
@@ -136,19 +150,53 @@
 
   // ── Filter + sort ─────────────────────────────────────────
   const query = () => state.q.trim().toUpperCase();
+  const xfilterBox = document.getElementById('xfilters');
+  function renderExtraFilters(){
+    const hasAny = state.extras.size > 0 || !!state.codes;
+    xfilterBox.innerHTML = '<span class="ctrl-label">進階</span>' +
+      (state.codes ? `<button type="button" class="chip codes" data-clear-codes="1">限定名單 ${nf(state.codes.size)} 檔 ✕</button>` : '') +
+      EXTRA_FILTERS.map(f =>
+        `<button type="button" class="chip" data-xf="${f.id}" aria-pressed="${state.extras.has(f.id)}">${f.label}</button>`).join('') +
+      (hasAny ? '<button type="button" class="chip ghost" data-xf-clear="1">清除進階</button>' : '');
+  }
+  xfilterBox.addEventListener('click', e => {
+    const xf = e.target.closest('[data-xf]');
+    if(xf){
+      const id = xf.dataset.xf;
+      if(state.extras.has(id)) state.extras.delete(id); else state.extras.add(id);
+      refilter();
+      return;
+    }
+    if(e.target.closest('[data-clear-codes]')){
+      state.codes = null;
+      history.replaceState(null, '', state.preset ? '#' + state.preset : location.pathname + location.search);
+      refilter();
+      return;
+    }
+    if(e.target.closest('[data-xf-clear]')){
+      state.extras.clear();
+      state.codes = null;
+      history.replaceState(null, '', state.preset ? '#' + state.preset : location.pathname + location.search);
+      refilter();
+    }
+  });
+
   // A typed code or name is looked up across stocks and ETFs alike: the 類型
   // switch would otherwise hide 0050 behind its default of 股票. A match with
   // no value in the ranked column sorts last instead of dropping out.
   function visibleRows(){
     const p = state.preset ? PRESET[state.preset] : null;
     const q = query();
+    const extras = [...state.extras].map(id => EXTRA_MAP[id]).filter(Boolean);
     const rows = ROWS.filter(r =>
+      (!state.codes || state.codes.has(r.code)) &&
       (state.market === 'all' || (state.market === 'tpex') === !!r.otc) &&
-      (q || state.type === 'all' || (state.type === 'etf') === r.etf) &&
+      (q || state.codes || state.type === 'all' || (state.type === 'etf') === r.etf) &&
       (!state.minValue || (has(r.value) && r.value >= state.minValue)) &&
       (!q || r.search.includes(q)) &&
       (!p || !p.keep || p.keep(r)) &&
-      (q || has(val(r, state.key))));
+      extras.every(f => f.test(r)) &&
+      (q || state.codes || has(val(r, state.key))));
     const tie = p && p.tie;
     return rows.sort((a, b) =>
       (has(val(b, state.key)) - has(val(a, state.key))) ||
@@ -179,6 +227,7 @@
   }
 
   function render(){
+    renderExtraFilters();
     renderHead();
     const rows = visibleRows();
     const shown = rows.slice(0, state.shown);
@@ -210,13 +259,17 @@
     const why = [
       p && p.keep && hides(p.keep) && `「${groupOf(state.preset)}${p.label}」排行`,
       state.market !== 'all' && hides(r => (state.market === 'tpex') === !!r.otc) && '市場篩選',
-      state.minValue && hides(r => has(r.value) && r.value >= state.minValue) && `成交值 ≥ ${state.minValue} 億`
+      state.minValue && hides(r => has(r.value) && r.value >= state.minValue) && `成交值 ≥ ${state.minValue} 億`,
+      state.codes && hides(r => state.codes.has(r.code)) && '限定名單',
+      ...[...state.extras].map(id => EXTRA_MAP[id]).filter(f => f && hides(f.test)).map(f => `「${f.label}」`)
     ].filter(Boolean);
     return `<div class="empty-msg">「${esc(state.q.trim())}」有 ${nf(hits.length)} 檔，但被${why.join('、')}隱藏。` +
       '<button class="btn" type="button" id="btn-reveal">顯示所有符合的股票</button></div>';
   }
   // Leave the preset and the filters, keep the search and the sort column
   function revealMatches(){
+    state.extras.clear();
+    state.codes = null;
     Object.assign(state, { preset: null, market: 'all', minValue: 0, shown: PAGE });
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
@@ -244,15 +297,28 @@
   }
 
   // ── Wiring ────────────────────────────────────────────────
-  function setUnit(u){
+  function setUnit(u, persist){
+    if(!UNITS[u]) return;
     state.unit = u;
     document.querySelectorAll('#seg-unit button').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === u)));
+    if(persist){ try { localStorage.setItem(UNIT_KEY, u); } catch {} }
+  }
+  function applyCodes(raw){
+    const list = raw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    if(!list.length) return false;
+    state.codes = new Set(list);
+    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: 'all', minValue: 0, shown: PAGE });
+    const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    press('seg-market', 'all'); press('seg-type', 'all'); press('seg-value', '0');
+    render();
+    return true;
   }
   function applyPreset(id, remember){
     const p = PRESET[id];
     Object.assign(state, { preset: id, key: p.key, dir: p.dir, shown: PAGE });
-    if(p.unit) setUnit(p.unit);
+    if(p.unit) setUnit(p.unit, false);
     // The choice goes in the URL so a ranking can be bookmarked or shared.
     if(remember) history.replaceState(null, '', '#' + id);
     render();
@@ -285,15 +351,44 @@
   });
 
   const refilter = () => { state.shown = PAGE; render(); };
-  segHandler('seg-unit', v => { state.unit = v; }, render);
+  segHandler('seg-unit', v => { setUnit(v, true); }, render);
   segHandler('seg-market', v => { state.market = v; }, refilter);
   segHandler('seg-type', v => { state.type = v; }, refilter);
   segHandler('seg-value', v => { state.minValue = +v; }, refilter);
   document.getElementById('q').addEventListener('input', e => { state.q = e.target.value; refilter(); });
   moreBtn.addEventListener('click', () => { state.shown += PAGE; render(); });
+
+  // Export all currently filtered and sorted rows to CSV (UTF-8 with BOM).
+  document.getElementById('btn-csv').addEventListener('click', () => {
+    const unit = UNIT_NAME[state.unit];
+    const head = ['代號', '名稱', '市場', ...GROUPS.flatMap(g =>
+      g.cols.map(c => `${g.label}-${c.label}${g.flow ? `(${unit})` : ''}`))];
+    const csvEsc = v => !has(v) ? '' : (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+    const body = visibleRows().map(r => [
+      r.code, r.name, r.otc ? '上櫃' : '上市',
+      ...COLS.map(c => {
+        const v = val(r, c.key);
+        return has(v) ? (typeof v === 'number' ? +v.toFixed(4) : v) : '';
+      })
+    ].map(csvEsc).join(','));
+    const blob = new Blob(['\ufeff' + [head.join(','), ...body].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = `tw-stock-screener-${D.date}${state.preset ? '-' + state.preset : ''}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  });
+
+  function applyHash(raw){
+    if(raw.startsWith('codes=')) return applyCodes(raw.slice(6));
+    if(PRESET[raw]){ applyPreset(raw, false); return true; }
+    return false;
+  }
   window.addEventListener('hashchange', () => {
-    const id = location.hash.slice(1);
-    if(PRESET[id] && id !== state.preset) applyPreset(id, false);
+    const h = location.hash.slice(1);
+    if(h.startsWith('codes=')) applyCodes(h.slice(6));
+    else if(PRESET[h] && h !== state.preset) applyPreset(h, false);
   });
 
   document.getElementById('meta').textContent =
@@ -302,6 +397,11 @@
   initTheme(document.getElementById('btn-theme'), () => {});
   staleNote(D.date);
 
+  try {
+    const saved = localStorage.getItem(UNIT_KEY);
+    if(saved && UNITS[saved]) setUnit(saved, false);
+  } catch {}
+
   const want = location.hash.slice(1);
-  applyPreset(PRESET[want] ? want : DEFAULT_PRESET, false);
+  if(!applyHash(want)) applyPreset(DEFAULT_PRESET, false);
 })();
