@@ -2,6 +2,10 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.6 — 2026-12-18
+
+- Remove the 單因子分析 section from 全市場回測 (`backtest.html`), keeping 條件回測 as the sole focus of the page
+
 ## v1.8.5 — 2026-12-18
 
 - Click any broker row on 個股籌碼 to inspect its 60-day daily & cumulative net flow chart, and display top-15 主力集中度 %
