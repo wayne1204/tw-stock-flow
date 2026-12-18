@@ -70,6 +70,8 @@
     padding:3px 10px;font-size:12.5px;cursor:pointer;font-family:inherit;text-decoration:none;
     display:inline-flex;align-items:center;gap:6px;line-height:1.5}
   .chip:hover{color:var(--ink);border-color:var(--ink-4)}
+  .chip[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--c-up);
+    box-shadow:inset 0 0 0 1px var(--c-up)}
   .chip.ghost{border-style:dashed}
   .cond-res{border-top:1px solid var(--line-2);padding:12px 10px 4px}
   .cond-rank{padding:0 10px}

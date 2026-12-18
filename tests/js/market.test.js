@@ -121,6 +121,13 @@ module.exports = {
         [...doc.querySelectorAll("#cond-ctl [data-dim]")].map(g => g.querySelector('[aria-pressed="true"]').dataset.v),
         ["1", "1", "0", "0", "0"]);
       t.ok("the URL carries the selection", window.location.hash === "#c=1.1.0.0.0", window.location.hash);
+      const pressedPresets = () => [...doc.querySelectorAll('#cond-presets button[aria-pressed="true"]')].map(b => b.dataset.i);
+      t.eq("the matching preset chip is highlighted", pressedPresets(), ["0"]);
+      doc.querySelector('#cond-presets button[data-i="5"]').click();
+      t.eq("clicking a preset chip highlights it alone", pressedPresets(), ["5"]);
+      doc.querySelector('#cond-ctl [data-dim="0"] button[data-v="1"]').click();
+      doc.querySelector('#cond-ctl [data-dim="1"] button[data-v="1"]').click();
+      t.eq("picking a preset's conditions by hand highlights it too", pressedPresets(), ["0"]);
       // 近 5 日上漲: the synthetic closes cycle, so this one has events
       doc.querySelector('#cond-ctl [data-dim="0"] button[data-v="0"]').click();
       doc.querySelector('#cond-ctl [data-dim="1"] button[data-v="0"]').click();

@@ -65,7 +65,7 @@
   });
   const pre = document.getElementById('cond-presets');
   pre.innerHTML = '<span class="ctrl-label">常用組合</span>' +
-    PRESETS.map(([n], i) => `<button type="button" class="chip" data-i="${i}">${esc(n)}</button>`).join('') +
+    PRESETS.map(([n], i) => `<button type="button" class="chip" data-i="${i}" aria-pressed="false">${esc(n)}</button>`).join('') +
     '<button type="button" class="chip ghost" data-i="clear">清除條件</button>';
   pre.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if(!b) return;
@@ -88,6 +88,9 @@
   function apply(){
     [...ctl.querySelectorAll('[data-dim]')].forEach(g =>
       [...g.children].forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.v === st[+g.dataset.dim]))));
+    // A preset chip reads as pressed whenever the conditions match it, however they were picked
+    pre.querySelectorAll('button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed',
+      String(fromObj(PRESETS[+b.dataset.i][1]).every((x, d) => x === st[d]))));
     try { history.replaceState(null, '', '#c=' + st.join('.')); } catch(e) {}
     render();
   }
