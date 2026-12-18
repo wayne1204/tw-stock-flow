@@ -429,9 +429,10 @@
     instSeg.style.right = L.right + 'px';
   }
 
-  // ── Broker tables ─────────────────────────────────────────
+  // ── Broker tables & single-broker 60-day tracker ──────────
   // The 5/20-day windows exist only as of the latest session (the source
   // publishes them that way). One day, latest or not, is that day's own table.
+  let trackedBroker = null, brChart = null;
   const isLatest = () => sel === S.rows.length - 1;
   function brokersFor(){
     if(period !== '1') return isLatest() ? (S.stock.brokers || {})[period] : null;
@@ -440,6 +441,75 @@
     if(!c) return null;
     const obj = x => ({name:x[0], buy:x[1], sell:x[2], net:x[3], pct:x[4]});
     return {updated:d, buy:c.buy.map(obj), sell:c.sell.map(obj)};
+  }
+  function renderBrokerTrack(){
+    const box = document.getElementById('br-track');
+    const daily = S && S.stock.brokerDaily;
+    if(!box || !trackedBroker || !daily || !Object.keys(daily).length){
+      if(box) box.hidden = true;
+      return;
+    }
+    const from = Math.max(0, sel - 59);
+    const dates = S.dates.slice(from, sel + 1);
+    const nets = [], cum = [];
+    let run = 0, active = 0;
+    for(const d of dates){
+      const day = daily[d];
+      let v = 0, seen = false;
+      if(day){
+        const b = (day.buy || []).find(x => x[0] === trackedBroker);
+        const s = (day.sell || []).find(x => x[0] === trackedBroker);
+        if(b){ v += b[3]; seen = true; }
+        if(s){ v -= s[3]; seen = true; }
+      }
+      if(seen) active++;
+      run += v;
+      nets.push(v);
+      cum.push(run);
+    }
+    const sumTail = n => nets.slice(-n).reduce((a, b) => a + b, 0);
+    const n5 = sumTail(5), n20 = sumTail(20), n60 = run;
+    document.getElementById('br-track-name').textContent = trackedBroker;
+    document.getElementById('br-track-stat').innerHTML =
+      `近 ${dates.length} 日進榜 ${active} 天 · ` +
+      `5 日 <span class="${cls(n5)}">${sgn(n5)}</span> · ` +
+      `20 日 <span class="${cls(n20)}">${sgn(n20)}</span> · ` +
+      `累計 <span class="${cls(n60)}">${sgn(n60)}</span> 張`;
+    box.hidden = false;
+    const el = document.getElementById('br-track-chart');
+    if(!brChart) brChart = echarts.init(el, null, {renderer:'canvas'});
+    const narrow = isNarrow();
+    brChart.setOption({
+      backgroundColor:'transparent', animation:false,
+      grid:{left: narrow ? 42 : 56, right: narrow ? 42 : 56, top:18, bottom:24},
+      tooltip:{
+        trigger:'axis', axisPointer:{type:'shadow'}, confine:true,
+        backgroundColor:alpha(COLORS.surface,.97), borderColor:COLORS.line, borderWidth:1,
+        textStyle:{color:COLORS.ink, fontSize:12},
+        formatter: ps => {
+          const i = ps[0].dataIndex;
+          return `<div style="font-weight:600;margin-bottom:4px">${fd(dates[i])}</div>` +
+            `<div>當日淨買賣：<span style="color:${colorOf(nets[i])}">${sgn(nets[i])} 張</span></div>` +
+            `<div>區間累計：<span style="color:${colorOf(cum[i])}">${sgn(cum[i])} 張</span></div>`;
+        }
+      },
+      xAxis:{type:'category', data:dates, axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false},
+        axisLabel:{color:COLORS.ink3, fontSize:10, hideOverlap:true, formatter:v => v.slice(5,7)+'/'+v.slice(8,10)}},
+      yAxis:[
+        {type:'value', splitNumber:3, axisLine:{show:false}, axisTick:{show:false},
+          splitLine:{lineStyle:{color:COLORS.line2}}, axisLabel:{color:COLORS.ink3, fontSize:10}},
+        {type:'value', splitNumber:3, axisLine:{show:false}, axisTick:{show:false},
+          splitLine:{show:false}, axisLabel:{color:COLORS.trust, fontSize:10}}
+      ],
+      series:[
+        {name:'當日淨買賣', type:'bar', yAxisIndex:0, barMaxWidth:8,
+          data:nets.map(v => ({value:v, itemStyle:{color:v >= 0 ? COLORS.up : COLORS.down, borderRadius:[2,2,0,0]}})),
+          markLine:{silent:true, symbol:'none', data:[{yAxis:0}], lineStyle:{color:COLORS.ink4, width:1}, label:{show:false}}},
+        {name:'累計淨買賣', type:'line', yAxisIndex:1, showSymbol:false, data:cum,
+          lineStyle:{width:2, color:COLORS.trust}, itemStyle:{color:COLORS.trust}}
+      ]
+    }, {notMerge:true});
+    brChart.resize();
   }
   function renderBrokers(){
     document.querySelectorAll('#seg-period button').forEach(b=>{
@@ -451,6 +521,7 @@
       sum.innerHTML = '<span class="muted">這檔股票沒有主力進出與券商分點資料：這兩項需逐檔逐日抓取，' +
         '目前只提供部分股票。</span>';
       box.innerHTML = '';
+      renderBrokerTrack();
       return;
     }
     if(!b){
@@ -458,25 +529,43 @@
         ? `<span class="muted">近 ${period} 日統計只提供最新交易日；${fd(S.dates[sel])} 請看近 1 日</span>`
         : `<span class="muted">${fd(S.dates[sel])} 沒有分點資料</span>`;
       box.innerHTML = '';
+      renderBrokerTrack();
       return;
     }
     const buySum = sumOf(b.buy.map(x=>x.net)), sellSum = sumOf(b.sell.map(x=>x.net));
     const net = has(buySum) && has(sellSum) ? buySum - sellSum : null;
+    const winN = +period || 1;
+    const volSum = sumOf(S.rows.slice(Math.max(0, sel - winN + 1), sel + 1).map(r => (r.raw || r).volume));
+    const conc = has(net) && volSum > 0 ? net / volSum * 100 : null;
+    const hasDaily = !!(S.stock.brokerDaily && Object.keys(S.stock.brokerDaily).length);
     sum.innerHTML = [
       `<span><b>資料日</b>${fd(b.updated)}</span>`,
       `<span><b>前 ${b.buy.length} 名買超合計</b><span class="pos">${nf(buySum)}</span></span>`,
       `<span><b>前 ${b.sell.length} 名賣超合計</b><span class="neg">${nf(sellSum)}</span></span>`,
-      `<span><b>主力買賣超</b><span class="${cls(net)}">${sgn(net)}</span> 張</span>`
-    ].join('');
+      `<span><b>主力買賣超</b><span class="${cls(net)}">${sgn(net)}</span> 張</span>`,
+      has(conc) ? `<span><b>主力集中度</b><span class="${cls(conc)}">${sgn(conc, 1)}%</span></span>` : '',
+      hasDaily ? '<span class="muted">點任一分點看近 60 日進出</span>' : ''
+    ].filter(Boolean).join('');
     // Sell-side "net" arrives as a positive 賣超 count; the column says so.
     const table = (title, list, c) => `<div class="tbl"><table>
       <caption>${title}</caption>
       <thead><tr><th>券商分點</th><th>買進</th><th>賣出</th><th>${c==='pos'?'買超':'賣超'}</th><th><span class="long">佔成交</span>比重</th></tr></thead>
-      <tbody>${list.map(x=>`<tr><td>${esc(x.name)}</td><td>${nf(x.buy)}</td><td>${nf(x.sell)}</td>
+      <tbody>${list.map(x=>`<tr${hasDaily ? ` data-broker="${esc(x.name)}"` : ''}${trackedBroker === x.name ? ' class="sel"' : ''}><td>${esc(x.name)}</td><td>${nf(x.buy)}</td><td>${nf(x.sell)}</td>
         <td class="${c}">${nf(x.net)}</td><td>${has(x.pct) ? nf(x.pct,2)+'%' : '—'}</td></tr>`).join('')}</tbody>
     </table></div>`;
     box.innerHTML = table('買超券商', b.buy, 'pos') + table('賣超券商', b.sell, 'neg');
+    renderBrokerTrack();
   }
+  document.getElementById('brokers').addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-broker]'); if(!tr) return;
+    const name = tr.dataset.broker;
+    trackedBroker = trackedBroker === name ? null : name;
+    renderBrokers();
+  });
+  document.getElementById('br-track-close').addEventListener('click', () => {
+    trackedBroker = null;
+    renderBrokers();
+  });
 
   // ── Wiring ────────────────────────────────────────────────
   function show(code){
@@ -497,6 +586,7 @@
       staleNote(stock.end, entry && entry.delisted
         ? `此股已不在上市櫃行情表內，資料停在 ${fd(stock.end)}，不再更新。` : '');
       sel = S.rows.length - 1;
+      trackedBroker = null;
       syncDate();
       renderKpis(); renderChart(); renderBrokers(); renderBacktest();
       if(stock.hasBrokerDaily && !stock.brokerDaily)
@@ -672,7 +762,7 @@
   let resizeT;
   window.addEventListener('resize', ()=>{
     clearTimeout(resizeT);
-    resizeT = setTimeout(()=>{ if(S){ chart.resize(); renderChart(); } }, 150);
+    resizeT = setTimeout(()=>{ if(S){ chart.resize(); renderChart(); if(brChart && trackedBroker) brChart.resize(); } }, 150);
   });
 
   // ── Quick bar (phones) ────────────────────────────────────

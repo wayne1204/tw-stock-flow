@@ -71,7 +71,9 @@ function buildHtml({ stock, other, list }, apiStub = "") {
         canvas:{width:300,height:150} }, { get:(o,k)=> k in o ? o[k] : noop });
     };
     var vis = function(el){ for (var n=el;n&&n.nodeType===1;n=n.parentElement) if(n.hidden) return false; return true; };
-    var size = function(el){ return el.id==='chart' && vis(el) ? {w:1400,h:1200} : {w:0,h:0}; };
+    var size = function(el){ return !vis(el) ? {w:0,h:0}
+      : el.id==='chart' ? {w:1400,h:1200}
+      : el.id==='br-track-chart' ? {w:1200,h:190} : {w:0,h:0}; };
     ['clientWidth','offsetWidth'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return size(this).w;}}));
     ['clientHeight','offsetHeight'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return size(this).h;}}));
     HTMLElement.prototype.getBoundingClientRect = function(){ var s=size(this);
@@ -137,6 +139,14 @@ module.exports = {
       t.eq("default range is 6M (or all when shorter)", [dz.start, dz.end], [0, 100]);
 
       t.eq("15 buy rows for 1 day", doc.querySelectorAll("#brokers .tbl:first-child tbody tr").length, 15);
+      t.ok("broker summary shows concentration %", /主力集中度/.test(doc.getElementById("br-sum").textContent));
+      doc.querySelector("#brokers .tbl:first-child tbody tr").click();
+      const brTrack = doc.getElementById("br-track");
+      t.ok("clicking a broker opens its 60-day flow tracker",
+        !brTrack.hidden && doc.getElementById("br-track-name").textContent === "B0" &&
+        !!window.echarts.getInstanceByDom(doc.getElementById("br-track-chart")));
+      doc.getElementById("br-track-close").click();
+      t.ok("closing hides the broker tracker", brTrack.hidden);
       doc.querySelector('#seg-period button[data-v="5"]').click();
       t.eq("period toggle swaps tables", doc.querySelectorAll("#brokers .tbl:last-child tbody tr").length, 3);
       t.ok("no 60-day window", !doc.querySelector('#seg-period button[data-v="60"]'));
