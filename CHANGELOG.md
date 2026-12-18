@@ -2,6 +2,11 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.5 — 2026-12-18
+
+- Click any broker row on 個股籌碼 to inspect its 60-day daily & cumulative net flow chart, and display top-15 主力集中度 %
+- Add 日/週 K period switch, toggleable sub-panels (主力 / 融資 / 維持率 / 集保), custom search autocomplete popover, localStorage unit persistence, and keyboard shortcuts (`/`, `←`/`→`, `[`/`]`) to 個股籌碼
+
 ## v1.8.4 — 2026-12-18
 
 - Add quick range buttons (3M / 6M / 1Y / 3Y / 全部) and optional 今日籌碼焦點 (market breadth and top foreign/trust buying and selling) to 大盤今日
