@@ -214,6 +214,37 @@ module.exports = {
       t.eq("the hint says which numbers moved", doc.getElementById("unit-hint").textContent, "法人、主力：佔均量 %，其餘：張");
       unitTo("lots");
       t.eq("back to lots", kv("外資"), (last.foreign > 0 ? "+" : "") + last.foreign.toLocaleString("en-US"));
+      t.eq("unit preference is persisted", window.localStorage.getItem("atlas-stock-unit"), "lots");
+
+      // ── Weekly K & panel toggles ──
+      doc.querySelector('#seg-kperiod button[data-v="W"]').click();
+      const wkOpt = chart.getOption();
+      t.ok("weekly K aggregates sessions into fewer calendar-week bars",
+        wkOpt.series[0].name === "週K" && wkOpt.series[0].data.length < fx.stock.daily.length &&
+        wkOpt.title[0].text === "週 K", `${wkOpt.series[0].data.length} weeks`);
+      doc.querySelector('#seg-kperiod button[data-v="D"]').click();
+      t.eq("back to daily K", chart.getOption().series[0].data.length, fx.stock.daily.length);
+
+      doc.querySelector('#panel-toggles button[data-pg="holders"]').click();
+      t.eq("hiding 集保 drops 2 panels (9 → 7)", chart.getOption().grid.length, 7);
+      doc.querySelector('#panel-toggles button[data-pg="holders"]').click();
+      t.eq("re-enabling 集保 restores 9 panels", chart.getOption().grid.length, 9);
+
+      // ── Keyboard shortcuts ──
+      doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      t.eq("ArrowLeft steps to previous trading day", doc.getElementById("d-pick").value, fx.stock.daily[N - 2].date);
+      doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      t.eq("ArrowRight steps back to latest day", doc.getElementById("d-pick").value, fx.stock.end);
+
+      // ── Search autocomplete popover ──
+      const qEl = doc.getElementById("q"), qPop = doc.getElementById("q-pop");
+      qEl.value = "88"; qEl.dispatchEvent(new window.Event("input", { bubbles: true }));
+      t.ok("typing opens custom autocomplete with matching stock",
+        !qPop.hidden && qPop.querySelectorAll(".search-opt").length === 1 &&
+        qPop.querySelector(".search-opt").dataset.code === "8888");
+      qEl.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      t.ok("Escape closes autocomplete", qPop.hidden);
+      qEl.value = "9999 測試股";
 
       // ── 法人 toggles ──
       const instNames = () => chart.getOption().series.filter(x => x.xAxisIndex === 2 && x.data && x.data.length)

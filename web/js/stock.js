@@ -31,13 +31,22 @@
 
   // ── State ─────────────────────────────────────────────────
   let S = null;                 // the stock in view
-  let sel = 0;                  // index of the session being viewed
-  let range = 126, period = '1';
+  let sel = 0;                  // index of the session being viewed (daily)
+  let range = 126, period = '1', kPeriod = 'D';
   // Which 法人 series the flow panel draws. Independent toggles; at least one
   // stays on.
   const instOn = {foreign:true, trust:true, dealer:true, total:true};
   const INST = {foreign:'外資', trust:'投信', dealer:'自營商', total:'合計'};
   const DEFAULT_CODE = '2330';
+  const UNIT_KEY = 'atlas-stock-unit';
+  const PANEL_KEY = 'atlas-stock-panels';
+  const panelOn = { main:true, margin:true, ratio:true, holders:true };
+  try {
+    const savedPanels = JSON.parse(localStorage.getItem(PANEL_KEY) || 'null');
+    if(savedPanels && typeof savedPanels === 'object'){
+      for(const k of Object.keys(panelOn)) if(typeof savedPanels[k] === 'boolean') panelOn[k] = savedPanels[k];
+    }
+  } catch {}
 
   // ── Units ─────────────────────────────────────────────────
   // 法人 and 主力 net buying arrive in lots, which says little across stocks
@@ -46,16 +55,19 @@
   // volume before that day. Volume, margin and the broker tables stay in lots.
   let unit = 'lots';
   const UNITS = {
-    lots: { of: v => v,                                     d: 0, tail: '',  name: '張' },
-    amt:  { of: (v, i) => S.px[i] ? v * S.px[i] / 1e5 : null,  d: 2, tail: '',  name: '億' },
-    vol:  { of: (v, i) => S.avgVol[i] ? v / S.avgVol[i] * 100 : null, d: 1, tail: '%', name: '佔均量 %' }
+    lots: { of: v => v,                                                d: 0, tail: '',  name: '張' },
+    amt:  { of: (v, i, src) => src.px[i] ? v * src.px[i] / 1e5 : null, d: 2, tail: '',  name: '億' },
+    vol:  { of: (v, i, src) => src.avgVol[i] ? v / src.avgVol[i] * 100 : null, d: 1, tail: '%', name: '佔均量 %' }
   };
-  const conv = (v, i) => has(v) ? UNITS[unit].of(v, i) : null;
+  const conv = (v, i, src = S) => has(v) ? UNITS[unit].of(v, i, src) : null;
   const fsgn = v => has(v) ? sgn(v, UNITS[unit].d) + UNITS[unit].tail : '—';
 
-  // ── Stock search ──────────────────────────────────────────
-  // Every built stock is searchable by code or name: type it and press Enter.
+  // ── Stock search + autocomplete popover ───────────────────
+  // Every built stock is searchable by code or name: type to filter suggestions
+  // or press Enter to jump straight to the best match.
   const q = document.getElementById('q'), qMsg = document.getElementById('q-msg');
+  const qPop = document.getElementById('q-pop');
+  let popItems = [], popIdx = -1;
   const label = s => `${s.code} ${s.name||''}`.trim();
   const mkt = s => s.exchange === 'TPEx' ? '上櫃' : '上市';
   const chips = document.getElementById('chips');
@@ -65,33 +77,85 @@
     if(b === dropped.b && performance.now() - dropped.at < 400) return;   // the drop, not a pick
     pickStock(b.dataset.code);
   });
+  function matchList(text, limit = 10){
+    const t = text.trim().toUpperCase();
+    if(!t) return [];
+    const first = t.split(/\s+/)[0];
+    const buckets = [[], [], [], []];
+    for(const s of LIST){
+      const nm = (s.name || '').toUpperCase();
+      if(s.code === first) buckets[0].push(s);
+      else if(nm === t) buckets[1].push(s);
+      else if(s.code.startsWith(first)) buckets[2].push(s);
+      else if(nm.includes(t)) buckets[3].push(s);
+    }
+    return buckets.flat().slice(0, limit);
+  }
+  function closePop(){
+    popItems = []; popIdx = -1;
+    qPop.hidden = true; qPop.innerHTML = '';
+    q.setAttribute('aria-expanded', 'false');
+  }
+  function renderPop(){
+    if(!popItems.length){ closePop(); return; }
+    qPop.innerHTML = popItems.map((s, i) =>
+      `<button type="button" class="search-opt" role="option" data-code="${esc(s.code)}" aria-selected="${i === popIdx}">` +
+      `<span class="code">${esc(s.code)}</span><span class="nm">${esc(s.name)}</span>` +
+      (s.exchange === 'TPEx' ? '<span class="bdg">上櫃</span>' : '') +
+      (s.tracked ? '<span class="bdg">分點</span>' : '') + `</button>`).join('');
+    qPop.hidden = false;
+    q.setAttribute('aria-expanded', 'true');
+  }
   // "2330", "2330 台積電", "台積電", "台積" all resolve; codes win over names.
   function resolve(text){
-    const t = text.trim().toUpperCase();
-    if(!t) return null;
-    const first = t.split(/\s+/)[0];
-    return LIST.find(s=>s.code===first)
-      || LIST.find(s=>(s.name||'').toUpperCase()===t)
-      || LIST.find(s=>s.code.startsWith(first))
-      || LIST.find(s=>(s.name||'').toUpperCase().includes(t))
-      || null;
+    return matchList(text, 1)[0] || null;
   }
   // Only an explicit pick goes into the URL, so a plain visit always opens on
   // the default stock rather than whichever one was last looked at.
   function pickStock(code){
+    closePop();
     qMsg.textContent = '';
     history.replaceState(null, '', '#'+code);
     show(code);
   }
   function submitSearch(){
-    const hit = resolve(q.value);
+    const hit = (popIdx >= 0 && popItems[popIdx]) || resolve(q.value);
     if(hit){ pickStock(hit.code); q.blur(); }
-    else if(q.value.trim()) qMsg.textContent = `找不到「${q.value.trim()}」（上市櫃股票與 ETF）`;
+    else if(q.value.trim()){ closePop(); qMsg.textContent = `找不到「${q.value.trim()}」（上市櫃股票與 ETF）`; }
   }
+  qPop.addEventListener('mousedown', e => {
+    const b = e.target.closest('.search-opt'); if(!b) return;
+    e.preventDefault();
+    pickStock(b.dataset.code);
+    q.blur();
+  });
   q.addEventListener('change', submitSearch);
-  q.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); submitSearch(); } });
+  q.addEventListener('keydown', e=>{
+    if(e.key === 'ArrowDown' && popItems.length){
+      e.preventDefault();
+      popIdx = (popIdx + 1) % popItems.length;
+      renderPop();
+    } else if(e.key === 'ArrowUp' && popItems.length){
+      e.preventDefault();
+      popIdx = (popIdx - 1 + popItems.length) % popItems.length;
+      renderPop();
+    } else if(e.key === 'Escape'){
+      closePop();
+    } else if(e.key === 'Enter'){
+      e.preventDefault();
+      submitSearch();
+    }
+  });
   q.addEventListener('focus', ()=>q.select());
-  q.addEventListener('input', ()=>{ qMsg.textContent = ''; });
+  q.addEventListener('blur', ()=>setTimeout(closePop, 120));
+  q.addEventListener('input', ()=>{
+    qMsg.textContent = '';
+    const v = q.value.trim();
+    if(!v || (S && v === label(S.stock))){ closePop(); return; }
+    popItems = matchList(v, 10);
+    popIdx = -1;
+    renderPop();
+  });
 
   // Each stock is its own <script>, injected on demand: works over file://,
   // where fetch() of a local JSON file is blocked.
@@ -122,42 +186,74 @@
     });
   }
 
-  // ── Derived series ────────────────────────────────────────
+  // ── Derived series (daily + weekly) ───────────────────────
   // Split-adjusted rows (see backtest.js): the K chart has no cliff at a
   // split, and each rescaled row keeps the traded figures in `raw`.
   const restore = StockBacktest.restore;
-  function derive(s){
-    const rows = restore(s);
+  function weekOf(iso){
+    const d = new Date(iso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+    return d.toISOString().slice(0,10);
+  }
+  function buildSeries(rows, holders, isWeekly){
     const dates = rows.map(r=>r.date);
     const ma = n => rows.map((_,i)=>{
       if(i < n-1) return '-';
       const xs = rows.slice(i-n+1, i+1).map(r=>r.close);
       return xs.every(has) ? +(xs.reduce((a,b)=>a+b,0)/n).toFixed(2) : '-';
     });
-    // Weekly shareholder rows land on the last session on or before their
-    // data date (TDCC dates a week by its last business day, which is a
-    // trading day except across a market holiday).
     const weekAt = new Array(rows.length).fill(null);
     let j = 0;
-    for(const h of s.holders || []){
+    for(const h of holders || []){
       if(h.date < dates[0] || h.date > dates[dates.length-1]) continue;
       while(j+1 < dates.length && dates[j+1] <= h.date) j++;
       weekAt[j] = h;
     }
-    // Flows are the lots actually traded, so they convert at the traded
-    // price and against the traded volume, not the split-adjusted ones.
-    // Average volume: the 20 sessions before, at least 10 of them known,
-    // as pipeline/screener.py computes avgVol20.
     const raw = rows.map(r => r.raw || r);
     const px = raw.map(r => has(r.close) && r.close > 0 ? r.close : null);
+    const win = isWeekly ? 12 : 20, minDays = isWeekly ? 4 : 10;
     const avgVol = raw.map((_,i) => {
-      const xs = raw.slice(Math.max(0, i-20), i).map(r=>r.volume).filter(has);
-      const v = xs.length >= 10 ? xs.reduce((a,b)=>a+b,0) / xs.length : 0;
+      const xs = raw.slice(Math.max(0, i-win), i).map(r=>r.volume).filter(has);
+      const v = xs.length >= minDays ? xs.reduce((a,b)=>a+b,0) / xs.length : 0;
       return v > 0 ? v : null;
     });
     return { rows, dates, weekAt, px, avgVol, ma5:ma(5), ma20:ma(20), ma60:ma(60), ma240:ma(240),
       ohlc: rows.map(r => [r.open,r.close,r.low,r.high].every(has) ? [r.open,r.close,r.low,r.high] : '-'),
       instTotal: rows.map(r => sumOf([r.foreign, r.trust, r.dealer])) };
+  }
+  const W_SUM = ['volume','foreign','trust','dealer','mainForce','marginChange'];
+  const W_LAST = ['marginBalance','marginRatio'];
+  function toWeeklyRows(daily){
+    const out = [], viewOf = new Array(daily.length);
+    let w = null, key = null;
+    daily.forEach((r, i) => {
+      const k = weekOf(r.date);
+      if(k !== key){
+        key = k;
+        w = { from:r.date, first:i, open:null, high:null, low:null, close:null, raw:{ close:null, volume:null } };
+        for(const f of W_SUM.concat(W_LAST)) w[f] = null;
+        out.push(w);
+      }
+      viewOf[i] = out.length - 1;
+      w.date = r.date; w.last = i;
+      if(has(r.open) && !has(w.open)) w.open = r.open;
+      if(has(r.high)) w.high = has(w.high) ? Math.max(w.high, r.high) : r.high;
+      if(has(r.low))  w.low  = has(w.low)  ? Math.min(w.low,  r.low)  : r.low;
+      if(has(r.close)) w.close = r.close;
+      for(const f of W_SUM) if(has(r[f])) w[f] = +((w[f] || 0) + r[f]).toFixed(2);
+      for(const f of W_LAST) if(has(r[f])) w[f] = r[f];
+      const rr = r.raw || r;
+      if(has(rr.close)) w.raw.close = rr.close;
+      if(has(rr.volume)) w.raw.volume = (w.raw.volume || 0) + rr.volume;
+    });
+    return { rows: out, viewOf };
+  }
+  function derive(s){
+    const dailyRows = restore(s);
+    const d = buildSeries(dailyRows, s.holders, false);
+    const wk = toWeeklyRows(dailyRows);
+    const weekly = { ...buildSeries(wk.rows, s.holders, true), viewOf: wk.viewOf };
+    return { ...d, weekly };
   }
 
   const MARGIN_CALL = 130;          // a position below this gets a margin call
@@ -210,60 +306,78 @@
   }
 
   // ── Chart ─────────────────────────────────────────────────
-  // Stacked panels on one shared trading-day axis, each metric in its own
-  // panel rather than sharing a dual y-axis.
-  const NAMES = ['日 K','成交量（張）','三大法人買賣超（張）','主力買賣超（張）',
-                 '融資增減（張）','融資餘額（張）','融資維持率（%）','股東人數','大戶持有佔比（>400 張，%）'];
-  const P = {K:0, VOL:1, INST:2, MAIN:3, MCHG:4, MBAL:5, MRATIO:6, HOLD:7, BIG:8};
-  const LAST = NAMES.length - 1;
+  // Stacked panels on one shared trading-day (or calendar-week) axis.
+  // Optional panel groups can be toggled off to shorten the stack.
+  const ALL_PANELS = [
+    { id:'K',      name:'日 K',                      grp:null },
+    { id:'VOL',    name:'成交量（張）',               grp:null },
+    { id:'INST',   name:'三大法人買賣超（張）',       grp:null },
+    { id:'MAIN',   name:'主力買賣超（張）',           grp:'main' },
+    { id:'MCHG',   name:'融資增減（張）',             grp:'margin' },
+    { id:'MBAL',   name:'融資餘額（張）',             grp:'margin' },
+    { id:'MRATIO', name:'融資維持率（%）',            grp:'ratio' },
+    { id:'HOLD',   name:'股東人數',                   grp:'holders' },
+    { id:'BIG',    name:'大戶持有佔比（>400 張，%）', grp:'holders' }
+  ];
+  const V = () => kPeriod === 'W' ? S.weekly : S;
+  const vSel = () => kPeriod === 'W' ? S.weekly.viewOf[sel] : sel;
+  const activePanels = () => ALL_PANELS.filter(p => !p.grp || panelOn[p.grp]);
 
   document.getElementById('app').hidden = false;      // measure a visible box
   const chart = echarts.init(document.getElementById('chart'), null, {renderer:'canvas'});
 
   function layout(){
+    const panels = activePanels();
     const narrow = isNarrow();
     const gapH = narrow ? 42 : 34, top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
     const mainH = narrow ? 200 : 280, subH = narrow ? 62 : 84;
-    const grids = []; let top = top0;
-    NAMES.forEach((name,i)=>{ const h = i===0 ? mainH : subH; grids.push({name, top, height:h}); top += h + gapH; });
-    return { grids, narrow, left: narrow ? 46 : 70, right: narrow ? 12 : 26, totalH: top + foot };
+    const grids = [], idxOf = {}; let top = top0;
+    panels.forEach((p, i)=>{
+      const h = i===0 ? mainH : subH;
+      idxOf[p.id] = i;
+      grids.push({id:p.id, name:p.name, top, height:h});
+      top += h + gapH;
+    });
+    return { grids, idxOf, narrow, left: narrow ? 46 : 70, right: narrow ? 12 : 26, totalH: top + foot };
   }
   let L = layout();
 
   // The window ends at the selected session, with a little room after it
   // when there is any, so the day in focus is never pinned to the edge.
   const zoomOpt = () => {
-    const n = S.dates.length;
-    if(!range || range >= n) return {start:0, end:100};
-    const end = Math.min(n-1, sel + Math.round(range/6));
-    return {startValue:Math.max(0, end-range+1), endValue:end};
+    const view = V(), n = view.dates.length;
+    const bars = kPeriod === 'W' ? Math.max(6, Math.round(range / 5)) : range;
+    if(!range || bars >= n) return {start:0, end:100};
+    const end = Math.min(n-1, vSel() + Math.round(bars/6));
+    return {startValue:Math.max(0, end-bars+1), endValue:end};
   };
 
   function tooltipFormatter(params){
     if(!params || !params.length) return '';
-    const i = params[0].dataIndex, r = S.rows[i];
+    const view = V(), i = params[0].dataIndex, r = view.rows[i];
     if(!r) return '';
-    const p = S.rows[i-1];
+    const p = view.rows[i-1];
     const li = (label,val,color)=>
       `<div style="display:flex;justify-content:space-between;gap:18px;line-height:1.65">
          <span style="color:${COLORS.ink3}">${color?`<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:6px"></i>`:''}${label}</span>
          <span style="font-variant-numeric:tabular-nums;color:${COLORS.ink}">${val}</span></div>`;
     const sv = v => has(v) ? `<span style="color:${colorOf(v)}">${sgn(v)}</span>` : '—';
-    const fv = v => { const u = conv(v, i); return has(u) ? `<span style="color:${colorOf(u)}">${fsgn(u)}</span>` : '—'; };
+    const fv = v => { const u = conv(v, i, view); return has(u) ? `<span style="color:${colorOf(u)}">${fsgn(u)}</span>` : '—'; };
     const chg = p && has(r.close) && has(p.close) ? r.close-p.close : null;
-    const h = S.weekAt[i];
+    const h = view.weekAt[i];
     return `<div style="min-width:220px;font-size:12.5px">
-      <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${fd(r.date)}</div>
+      <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${kPeriod === 'W'
+        ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
       ${li('開 / 收', `${nf(r.open,2)} / ${nf(r.close,2)}`)}
       ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
-      ${li('漲跌', has(chg) ? `<span style="color:${colorOf(chg)}">${sgn(chg,2)} (${sgn(chg/p.close*100,2)}%)</span>` : '—')}
+      ${li(kPeriod === 'W' ? '週漲跌' : '漲跌', has(chg) ? `<span style="color:${colorOf(chg)}">${sgn(chg,2)} (${sgn(chg/p.close*100,2)}%)</span>` : '—')}
       ${li('成交量', nf(r.volume)+' 張')}
-      ${r.raw ? li('實際開 / 收（還原前）', `${nf(r.raw.open,2)} / ${nf(r.raw.close,2)}`) +
+      ${kPeriod === 'D' && r.raw ? li('實際開 / 收（還原前）', `${nf(r.raw.open,2)} / ${nf(r.raw.close,2)}`) +
                 li('實際成交量', nf(r.raw.volume)+' 張') : ''}
       ${li('外資', fv(r.foreign), COLORS.foreign)}
       ${li('投信', fv(r.trust), COLORS.trust)}
       ${li('自營商', fv(r.dealer), COLORS.dealer)}
-      ${li('三大法人合計', fv(S.instTotal[i]))}
+      ${li('三大法人合計', fv(view.instTotal[i]))}
       ${li('主力買賣超', fv(r.mainForce))}
       ${li('融資增減', sv(r.marginChange))}
       ${li('融資餘額', nf(r.marginBalance), COLORS.margin)}
@@ -286,47 +400,53 @@
   });
 
   // Where the prices before were rescaled: a labelled rule on the K panel.
-  const adjMarks = () => ({silent:true, symbol:'none', animation:false,
-    lineStyle:{color:COLORS.ink4, width:1, type:'dotted'},
-    label:{position:'insideEndTop', color:COLORS.ink3, fontSize:10, formatter:p=>p.name},
-    data:(S.stock.adjustments || []).map(e=>({name:e.kind, xAxis:e.date}))});
+  const adjMarks = () => {
+    const view = V();
+    const data = (S.stock.adjustments || []).map(e => {
+      const x = kPeriod === 'W' ? view.dates.find(d => d >= e.date) : e.date;
+      return x ? { name: e.kind, xAxis: x } : null;
+    }).filter(Boolean);
+    return {silent:true, symbol:'none', animation:false,
+      lineStyle:{color:COLORS.ink4, width:1, type:'dotted'},
+      label:{position:'insideEndTop', color:COLORS.ink3, fontSize:10, formatter:p=>p.name}, data};
+  };
 
   // MA legend over the K panel, reading the selected session's values.
   // Clicking an entry hides or shows that line.
   const MAS = {MA5:'ma5', MA20:'ma20', MA60:'ma60', MA240:'ma240'};
   const maLegend = () => {
-    const L = layout();
-    return {data:Object.keys(MAS), top:L.grids[P.K].top-(L.narrow?22:21), right:L.right,
+    const view = V(), si = vSel();
+    return {data:Object.keys(MAS), top:L.grids[0].top-(L.narrow?22:21), right:L.right,
       itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
       textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5},
       inactiveColor:COLORS.ink4,
-      formatter:n => { const v = S[MAS[n]][sel]; return typeof v === 'number' ? `${n} ${nf(v,2)}` : n; }};
+      formatter:n => { const v = view[MAS[n]][si]; return typeof v === 'number' ? `${n} ${nf(v,2)}` : n; }};
   };
 
-  // A dashed vertical rule on every panel at the selected session. Hung on
+  // A dashed vertical rule on every active panel at the selected session. Hung on
   // empty line series with fixed ids, so a date change can move it without
   // rebuilding the chart (and losing the user's zoom).
-  const selMarks = () => NAMES.map((_,i)=>({
+  const selMarks = () => L.grids.map((_,i)=>({
     id:'sel'+i, type:'line', data:[], silent:true, xAxisIndex:i, yAxisIndex:i,
     markLine:{silent:true, symbol:'none', animation:false, label:{show:false},
-      lineStyle:{color:COLORS.ink3, width:1, type:'dashed'}, data:[{xAxis:S.dates[sel]}]}
+      lineStyle:{color:COLORS.ink3, width:1, type:'dashed'}, data:[{xAxis:V().dates[vSel()]}]}
   }));
 
   // 法人 panel: one item on → red/green bars by sign, like every other flow
   // panel. Several → the desks stack in their own hues (buys above zero, sells
   // below) and 合計 is a line over them. 合計 is always all three desks.
-  function instSeries(){
-    const R = S.rows;
+  function instSeries(instIdx){
+    const view = V(), R = view.rows;
     const on = Object.keys(INST).filter(k=>instOn[k]);
-    const val = k => (k==='total' ? S.instTotal : R.map(r=>r[k])).map((v,i)=>gap(conv(v,i)));
-    if(on.length === 1) return [signBars(INST[on[0]]+'買賣超', val(on[0]), P.INST)];
+    const val = k => (k==='total' ? view.instTotal : R.map(r=>r[k])).map((v,i)=>gap(conv(v,i,view)));
+    if(on.length === 1) return [signBars(INST[on[0]]+'買賣超', val(on[0]), instIdx)];
     return [
       ...on.filter(k=>k!=='total').map(k=>({
         name:INST[k], type:'bar', stack:'inst', data:val(k), barMaxWidth:8,
-        xAxisIndex:P.INST, yAxisIndex:P.INST, itemStyle:{color:COLORS[k]} })),
-      ...(instOn.total ? [line('三大法人合計', val('total'), P.INST, COLORS.ink, {
+        xAxisIndex:instIdx, yAxisIndex:instIdx, itemStyle:{color:COLORS[k]} })),
+      ...(instOn.total ? [line('三大法人合計', val('total'), instIdx, COLORS.ink, {
         lineStyle:{width:1, color:COLORS.ink, opacity:.7}})] : []),
-      { type:'line', data:[], silent:true, xAxisIndex:P.INST, yAxisIndex:P.INST,
+      { type:'line', data:[], silent:true, xAxisIndex:instIdx, yAxisIndex:instIdx,
         markLine:{silent:true, symbol:'none', data:[{yAxis:0}], lineStyle:{color:COLORS.ink4, width:1}, label:{show:false}} }
     ];
   }
@@ -341,29 +461,64 @@
     L = layout();
     const el = document.getElementById('chart');
     if(parseInt(el.style.height,10) !== L.totalH){ el.style.height = L.totalH+'px'; chart.resize(); }
-    const R = S.rows, dates = S.dates;
-    const weekly = k => S.weekAt.map(h => h && has(h[k]) ? h[k] : '-');
-    const all = NAMES.map((_,i)=>i);
+    const view = V(), R = view.rows, dates = view.dates, idx = L.idxOf;
+    const lastIdx = L.grids.length - 1;
+    const weekly = k => view.weekAt.map(h => h && has(h[k]) ? h[k] : '-');
+    const all = L.grids.map((_,i)=>i);
+    const titleEl = document.getElementById('chart-title');
+    if(titleEl) titleEl.textContent = (kPeriod === 'W' ? '週 K' : '日 K') + ' 與籌碼';
+
+    const series = [
+      { name: kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barMaxWidth:10,
+        markLine: adjMarks(),
+        itemStyle:{color:COLORS.up, borderColor:COLORS.up, color0:COLORS.down, borderColor0:COLORS.down} },
+      line('MA5',  view.ma5,  0, COLORS.ma5,  {width:1}),
+      line('MA20', view.ma20, 0, COLORS.ma20, {width:1}),
+      line('MA60', view.ma60, 0, COLORS.ma60, {width:1}),
+      line('MA240', view.ma240, 0, COLORS.ma240, {width:1}),
+      { name:'成交量', type:'bar', xAxisIndex:idx.VOL, yAxisIndex:idx.VOL, barMaxWidth:8,
+        data: R.map(r=>({value:gap(r.volume),
+          itemStyle:{color: has(r.close) && has(r.open) && r.close < r.open ? COLORS.down : COLORS.up}})) },
+      ...instSeries(idx.INST)
+    ];
+    if(idx.MAIN !== undefined)
+      series.push(signBars('主力買賣超', R.map((r,i)=>gap(conv(r.mainForce,i,view))), idx.MAIN));
+    if(idx.MCHG !== undefined)
+      series.push(signBars('融資增減', R.map(r=>gap(r.marginChange)), idx.MCHG));
+    if(idx.MBAL !== undefined)
+      series.push(line('融資餘額', R.map(r=>gap(r.marginBalance)), idx.MBAL, COLORS.margin,
+        {areaStyle:{color:alpha(COLORS.margin,.10)}}));
+    if(idx.MRATIO !== undefined)
+      series.push(line('融資維持率', R.map(r=>gap(r.marginRatio)), idx.MRATIO, COLORS.margin,
+        {markLine:{silent:true, symbol:'none', data:[{yAxis:MARGIN_CALL}],
+          lineStyle:{color:COLORS.down, width:1, type:'dashed'}, label:{show:false}}}));
+    if(idx.HOLD !== undefined)
+      series.push(line('股東人數', weekly('holders'), idx.HOLD, COLORS.holders, {connectNulls:true, showSymbol:true, symbolSize:4}));
+    if(idx.BIG !== undefined)
+      series.push(line('大戶持有佔比', weekly('big400Pct'), idx.BIG, COLORS.big, {connectNulls:true, showSymbol:true, symbolSize:4}));
+    series.push(...selMarks());
 
     chart.setOption({
       backgroundColor:'transparent', animation:false,
       textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
-      title: L.grids.map((g,i)=>({text: i===P.INST ? instTitle()
-          : i===P.MAIN ? mainTitle() : g.name, left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
+      title: L.grids.map((g)=>({text: g.id==='K' ? (kPeriod==='W' ? '週 K' : '日 K')
+          : g.id==='INST' ? instTitle()
+          : g.id==='MAIN' ? mainTitle() : g.name,
+        left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
         textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}})),
       grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
       xAxis: all.map(i=>({
         type:'category', data:dates, gridIndex:i,
         axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false}, splitLine:{show:false},
-        axisPointer:{show:true, label:{show:i===LAST, backgroundColor:COLORS.line, color:COLORS.ink}},
-        axisLabel: i===LAST ? {color:COLORS.ink3, fontSize:L.narrow?9:11, hideOverlap:true,
+        axisPointer:{show:true, label:{show:i===lastIdx, backgroundColor:COLORS.line, color:COLORS.ink}},
+        axisLabel: i===lastIdx ? {color:COLORS.ink3, fontSize:L.narrow?9:11, hideOverlap:true,
           formatter:v=>v.slice(5,7)+'/'+v.slice(8,10)} : {show:false}
       })),
-      yAxis: all.map(i=>({
-        type:'value', gridIndex:i, scale: i===P.K || i===P.MBAL || i===P.HOLD || i===P.BIG,
+      yAxis: L.grids.map((g,i)=>({
+        type:'value', gridIndex:i, scale: g.id==='K' || g.id==='MBAL' || g.id==='HOLD' || g.id==='BIG',
         // Keep the 130% call line in view so the distance to it reads at a glance
-        ...(i===P.MRATIO ? {min:v=>Math.min(MARGIN_CALL-10, Math.floor(v.min/10)*10),
-                            max:v=>Math.ceil(v.max/10)*10} : {}),
+        ...(g.id==='MRATIO' ? {min:v=>Math.min(MARGIN_CALL-10, Math.floor(v.min/10)*10),
+                               max:v=>Math.ceil(v.max/10)*10} : {}),
         splitNumber: i===0 ? 5 : 3,
         axisLine:{show:false}, axisTick:{show:false}, splitLine:{lineStyle:{color:COLORS.line2}},
         axisLabel:{color:COLORS.ink3, fontSize:L.narrow?9:11, formatter:v=>{
@@ -371,9 +526,9 @@
           if(a>=10000) return (v/10000).toFixed(v%10000===0 ? 0 : v%1000===0 ? 1 : 2)+'萬';
           if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
           // 億 and % ticks on the flow panels can be fractions
-          if((i===P.INST || i===P.MAIN) && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
-          if(i===P.BIG && !Number.isInteger(v)) return nf(v, 1);
-          return nf(v, i===P.K && a<100 ? 1 : 0);
+          if((g.id==='INST' || g.id==='MAIN') && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
+          if(g.id==='BIG' && !Number.isInteger(v)) return nf(v, 1);
+          return nf(v, g.id==='K' && a<100 ? 1 : 0);
         }}
       })),
       axisPointer:{link:[{xAxisIndex:'all'}], lineStyle:{color:COLORS.pointer, width:1, type:'dashed'},
@@ -395,37 +550,11 @@
          textStyle:{color:COLORS.ink3, fontSize:10},
          labelFormatter:v => dates[Math.round(v)] ? fd(dates[Math.round(v)]) : ''}
       ],
-      series:[
-        { name:'日K', type:'candlestick', data:S.ohlc, xAxisIndex:0, yAxisIndex:0, barMaxWidth:10,
-          markLine: adjMarks(),
-          itemStyle:{color:COLORS.up, borderColor:COLORS.up, color0:COLORS.down, borderColor0:COLORS.down} },
-        line('MA5',  S.ma5,  0, COLORS.ma5,  {width:1}),
-        line('MA20', S.ma20, 0, COLORS.ma20, {width:1}),
-        line('MA60', S.ma60, 0, COLORS.ma60, {width:1}),
-        line('MA240', S.ma240, 0, COLORS.ma240, {width:1}),
-
-        { name:'成交量', type:'bar', xAxisIndex:P.VOL, yAxisIndex:P.VOL, barMaxWidth:8,
-          data: R.map((r,i)=>({value:gap(r.volume),
-            itemStyle:{color: has(r.close) && has(r.open) && r.close < r.open ? COLORS.down : COLORS.up}})) },
-
-        ...instSeries(),
-
-        signBars('主力買賣超', R.map((r,i)=>gap(conv(r.mainForce,i))), P.MAIN),
-        signBars('融資增減', R.map(r=>gap(r.marginChange)), P.MCHG),
-        line('融資餘額', R.map(r=>gap(r.marginBalance)), P.MBAL, COLORS.margin,
-          {areaStyle:{color:alpha(COLORS.margin,.10)}}),
-        line('融資維持率', R.map(r=>gap(r.marginRatio)), P.MRATIO, COLORS.margin,
-          {markLine:{silent:true, symbol:'none', data:[{yAxis:MARGIN_CALL}],
-            lineStyle:{color:COLORS.down, width:1, type:'dashed'}, label:{show:false}}}),
-        // Weekly points on a daily axis: connect across the days in between.
-        line('股東人數', weekly('holders'), P.HOLD, COLORS.holders, {connectNulls:true, showSymbol:true, symbolSize:4}),
-        line('大戶持有佔比', weekly('big400Pct'), P.BIG, COLORS.big, {connectNulls:true, showSymbol:true, symbolSize:4}),
-        ...selMarks()
-      ]
+      series
     }, {notMerge:true});
 
     const instSeg = document.getElementById('seg-inst');
-    instSeg.style.top   = (L.grids[P.INST].top - 31) + 'px';
+    instSeg.style.top   = (L.grids[idx.INST].top - 31) + 'px';
     instSeg.style.right = L.right + 'px';
   }
 
@@ -603,13 +732,39 @@
     });
   }
 
-  seg('seg-range', v=>{ range = +v; if(S) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
-  seg('seg-period', v=>{ period = v; if(S) renderBrokers(); });
-  seg('seg-unit', v=>{
+  function setUnit(v, persist){
+    if(!UNITS[v]) return;
     unit = v;
+    document.querySelectorAll('#seg-unit button').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     document.getElementById('unit-hint').textContent = unit === 'lots' ? '單位：張'
       : `法人、主力：${UNITS[unit].name}，其餘：張`;
-  }, ()=>{ if(S){ renderKpis(); redrawChart(); } });
+    if(persist){ try { localStorage.setItem(UNIT_KEY, v); } catch {} }
+  }
+  try {
+    const savedUnit = localStorage.getItem(UNIT_KEY);
+    if(savedUnit && UNITS[savedUnit]) setUnit(savedUnit, false);
+  } catch {}
+
+  seg('seg-range', v=>{ range = +v; if(S) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
+  seg('seg-period', v=>{ period = v; if(S) renderBrokers(); });
+  seg('seg-kperiod', v=>{ kPeriod = v; }, ()=>{ if(S) renderChart(); });
+  seg('seg-unit', v=>{ setUnit(v, true); }, ()=>{ if(S){ renderKpis(); redrawChart(); } });
+  // Panel visibility toggles (persisted)
+  const panelToggleBox = document.getElementById('panel-toggles');
+  if(panelToggleBox){
+    const syncPanelBtns = () => panelToggleBox.querySelectorAll('[data-pg]').forEach(b =>
+      b.setAttribute('aria-pressed', String(!!panelOn[b.dataset.pg])));
+    syncPanelBtns();
+    panelToggleBox.addEventListener('click', e => {
+      const b = e.target.closest('[data-pg]'); if(!b) return;
+      const k = b.dataset.pg;
+      panelOn[k] = !panelOn[k];
+      syncPanelBtns();
+      try { localStorage.setItem(PANEL_KEY, JSON.stringify(panelOn)); } catch {}
+      if(S) redrawChart();
+    });
+  }
   // The period buttons sit in the 主力 panel's summary: picking one must not fold it
   document.getElementById('seg-period').addEventListener('click', e=>e.preventDefault());
 
@@ -720,7 +875,7 @@
     getState: () => {
       if(!S) return null;
       const dz = (chart.getOption().dataZoom || [])[0] || {};
-      const N = S.dates.length;
+      const N = V().dates.length;
       let s = dz.startValue, e = dz.endValue;
       if(typeof s !== 'number' || typeof e !== 'number'){
         s = typeof dz.start === 'number' ? Math.round(dz.start / 100 * (N - 1)) : 0;
@@ -734,10 +889,38 @@
     if(!S || pan.recentlyPanned()) return;
     const pt = [e.offsetX, e.offsetY];
     // Convert through the grid hit: an {xAxisIndex} finder yields null here.
-    const g = NAMES.findIndex((_,i)=>chart.containPixel({gridIndex:i}, pt));
+    const g = L.grids.findIndex((_,i)=>chart.containPixel({gridIndex:i}, pt));
     if(g < 0) return;
     const i = chart.convertFromPixel({gridIndex:g}, pt)[0];
-    if(Number.isFinite(i)) setSel(Math.round(i), false);
+    if(!Number.isFinite(i)) return;
+    const idx = Math.max(0, Math.min(V().rows.length - 1, Math.round(i)));
+    setSel(kPeriod === 'W' ? V().rows[idx].last : idx, false);
+  });
+
+  // Keyboard shortcuts when not typing in a field:
+  //   /       focus search
+  //   ← / →   previous / next trading day
+  //   [ / ]   previous / next stock in the active watchlist group
+  document.addEventListener('keydown', e => {
+    if(e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+    if(e.key === '/'){
+      e.preventDefault();
+      q.focus(); q.select();
+    } else if(e.key === 'ArrowLeft' && S && sel > 0){
+      e.preventDefault(); setSel(sel - 1, true);
+    } else if(e.key === 'ArrowRight' && S && sel < S.rows.length - 1){
+      e.preventDefault(); setSel(sel + 1, true);
+    } else if((e.key === '[' || e.key === ']') && acct.user && S){
+      const codes = curCodes();
+      if(codes.length < 2) return;
+      const cur = codes.indexOf(S.stock.code);
+      const next = e.key === ']'
+        ? codes[(cur + 1 + codes.length) % codes.length]
+        : codes[(cur - 1 + codes.length) % codes.length];
+      if(next && next !== S.stock.code){ e.preventDefault(); pickStock(next); }
+    }
   });
 
   // ── 法人 toggles ──────────────────────────────────────────

@@ -59,6 +59,22 @@
   .search input:focus{outline:none;border-color:var(--ink-3)}
   .search-msg{position:absolute;left:0;top:100%;margin-top:4px;font-size:11.5px;color:var(--c-up);
     white-space:nowrap;z-index:3}
+  .search-pop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;
+    background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px;
+    max-height:280px;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .search-opt{display:flex;align-items:center;gap:8px;width:100%;appearance:none;border:0;
+    background:transparent;color:var(--ink-2);padding:6px 8px;border-radius:5px;
+    font:inherit;font-size:13px;text-align:left;cursor:pointer}
+  .search-opt:hover,.search-opt[aria-selected="true"]{background:var(--surface-2);color:var(--ink)}
+  .search-opt .code{color:var(--ink-3);min-width:3.4em;font-variant-numeric:tabular-nums}
+  .search-opt .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .search-opt .bdg{font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink-3)}
+  .panel-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  .panel-chips{display:inline-flex;flex-wrap:wrap;gap:5px;align-items:center}
+  .pchip{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--ink-3);
+    border-radius:999px;padding:2px 9px;font:inherit;font-size:11.5px;cursor:pointer}
+  .pchip:hover{color:var(--ink);border-color:var(--ink-4)}
+  .pchip[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--ink-3)}
   .title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .btn-fav{padding:3px 10px;font-size:12.5px}
   .btn-fav[aria-pressed="true"]{color:var(--c-trust);border-color:var(--c-trust)}
@@ -342,7 +358,9 @@
         <label class="ctrl-label" for="q">個股</label>
         <div class="search">
           <input id="q" type="search" autocomplete="off" spellcheck="false"
-                 placeholder="代號或名稱，如 2330 / 台積電" aria-describedby="q-msg">
+                 placeholder="代號或名稱，如 2330 / 台積電（/ 搜尋）" aria-describedby="q-msg"
+                 aria-autocomplete="list" aria-controls="q-pop" aria-expanded="false">
+          <div class="search-pop" id="q-pop" role="listbox" hidden></div>
           <div class="search-msg" id="q-msg" role="status" aria-live="polite"></div>
         </div>
       </div>
@@ -385,8 +403,22 @@
 
     <div class="panel" id="chart-panel">
       <div class="panel-head">
-        <h2>日 K 與籌碼</h2>
-        <span class="hint"><span id="unit-hint">單位：張</span> · 股東與大戶為每週集保資料 · 點圖表可切換日期</span>
+        <div>
+          <h2 id="chart-title">日 K 與籌碼</h2>
+          <span class="hint"><span id="unit-hint">單位：張</span> · 股東與大戶為每週集保資料 · 點圖表可切換日期</span>
+        </div>
+        <div class="panel-tools">
+          <div class="panel-chips" id="panel-toggles" role="group" aria-label="顯示副圖">
+            <button type="button" class="pchip" data-pg="main" aria-pressed="true">主力</button>
+            <button type="button" class="pchip" data-pg="margin" aria-pressed="true">融資</button>
+            <button type="button" class="pchip" data-pg="ratio" aria-pressed="true">維持率</button>
+            <button type="button" class="pchip" data-pg="holders" aria-pressed="true">集保</button>
+          </div>
+          <div class="seg" id="seg-kperiod" role="group" aria-label="K 線週期">
+            <button data-v="D" aria-pressed="true">日</button>
+            <button data-v="W">週</button>
+          </div>
+        </div>
       </div>
       <!-- Each 法人 button toggles its own series; positioned by renderChart()
            on the flow panel's title row. -->
