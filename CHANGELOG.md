@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.8.1 — 2026-12-18
+
+- Redesign the phone layout: tabs in a bottom bar, compact headers, folded notes, and denser cards so more data fits on screen
+- Add a sticky bar to 個股籌碼 on phones with the close and section links, and show buy and sell brokers side by side
+- Show 籌碼排行 presets as group tabs, highlight the ranked column, and highlight the chosen 條件回測 preset
+
 ## v1.8.0 — 2026-12-18: 條件回測
 
 - Add 條件回測 to 全市場回測: pick 法人, 融資, 股價, 股東人數 and 大戶持股 conditions and read the up-probability and 5 / 20 / 60-day returns against all stocks, by year, with today's matches
