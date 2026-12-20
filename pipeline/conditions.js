@@ -337,13 +337,15 @@ function conditions(stocks, taiex) {
       const gs = p.tier[i] ? [0, p.tier[i]] : [0];
       if (p.pool[i]) for (const g of gs) for (let k = 0; k < K; k++)
         if (p.fwd[k][i] !== null) { fwdSum[g][k][ci[i]] += p.fwd[k][i]; fwdCnt[g][k][ci[i]]++; }
-      // daily pool: liquid as of the session before, so today's own price
-      // move does not decide who is in it
+      // daily pool: liquid, and in its tier, as of the session before, so
+      // today's own price move does not decide who is in it (a stock that
+      // jumps today would otherwise leave a small tier on its best day)
       if (!p.liq[i - 1] || ci[i - 1] !== ci[i] - 1) continue;
+      const gd = p.tier[i - 1] ? [0, p.tier[i - 1]] : [0];
       const r = rows[i], q = rows[i - 1];
       const oc = has(r.open) && r.open > 0 && has(r.close) ? r.close / r.open - 1 : null;
       const cc = has(q.close) && q.close > 0 && has(r.close) ? r.close / q.close - 1 : null;
-      for (const g of gs) {
+      for (const g of gd) {
         if (oc !== null) { ocSum[g][ci[i]] += oc; ocCnt[g][ci[i]]++; }
         if (cc !== null) { ccSum[g][ci[i]] += cc; ccCnt[g][ci[i]]++; }
       }

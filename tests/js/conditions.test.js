@@ -128,6 +128,11 @@ module.exports = {
     t.eq("each is filed under its tier that day", [1, 2, 3, 4].map(s => at(MARGIN_UP, s) ? at(MARGIN_UP, s).events : 0), [1, 1, 0, 0]);
     // 中型 on session 60: 10 stocks, one of them +20%
     t.near("a tier's excess is against that tier's pool", at(MARGIN_UP, 2).h[0].ex, 0.2 - 0.2 / 10, 1e-4);
+    // stock 55's +20% day lifts it into 大型 that same day; the 大型 daily pool
+    // takes members as of the day before, so the jump is not in it and the
+    // flat 大型 event shows no drift over its 60 days
+    t.eq("a tier's daily pool is fixed the session before (no t from a stock's own promotion day)",
+      at(MARGIN_UP, 1).h[2].t, null);
     t.near("under 全部, against the whole pool", at(MARGIN_UP, 0).h[0].mean - at(MARGIN_UP, 0).h[0].ex, 0.2 / 60, 1e-4);
     const zero = DIMS.map(() => 0);
     t.ok("a tier's baseline is every pool day of its stocks, with no t",
