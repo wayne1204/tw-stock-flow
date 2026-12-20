@@ -17,7 +17,7 @@
     return;
   }
 
-  const { has, nf, sgn, cls, fd, esc, segHandler, initTheme, staleNote } = window.TWF;
+  const { has, nf, sgn, cls, fd, esc, segHandler, initTheme, staleNote, TIERS, capRanks } = window.TWF;
 
   // Rows arrive as arrays under a shared header; name the fields once.
   const ROWS = D.rows.map(a => {
@@ -30,6 +30,9 @@
     r.search = (r.code + ' ' + r.name).toUpperCase();
     return r;
   });
+  // Size tier by market-cap rank among the listed stocks (ETFs have none)
+  const CAP_RANK = capRanks(ROWS);
+  ROWS.forEach(r => { const c = CAP_RANK.get(r.code); r.capRank = c ? c.rank : null; r.tier = c ? c.tier.key : null; });
 
   // ── Units ─────────────────────────────────────────────────
   // Net buying is reported in lots, which says little across stocks of
@@ -43,7 +46,7 @@
   const UNIT_NAME = { lots: '張', amt: '億', share: '佔總發行量 %' };
 
   const UNIT_KEY = 'atlas-screener-unit';
-  const state = { unit: 'lots', market: 'all', type: 'stock', minValue: 0.5, q: '',
+  const state = { unit: 'lots', market: 'all', type: 'stock', size: 'all', minValue: 0.5, q: '',
                   preset: null, key: null, dir: -1, shown: 100, extras: new Set(), codes: null };
   const PAGE = 100;
 
@@ -76,6 +79,7 @@
       { key: 'chgPct', label: '漲跌 %', fmt: v => sgn(v, 2), signed: true },
       { key: 'ret5', label: '5 日 %', fmt: v => sgn(v, 1), signed: true },
       { key: 'value', label: '成交值（億）', fmt: v => nf(v, v < 10 ? 2 : 1) },
+      { key: 'cap', label: '市值（億）', fmt: (v, r) => `<span title="${r.capRank ? '市值第 ' + r.capRank + ' 名' : ''}">${nf(v, v < 100 ? 1 : 0)}</span>` },
       { key: 'volRatio', label: '量比', fmt: v => nf(v, 2) } ] },
     { label: '外資', flow: true, cols: [ flow('f1', '今日'), flow('f5', '5 日'), flow('f20', '20 日'), streak('fStreak') ] },
     { label: '投信', flow: true, cols: [ flow('t1', '今日'), flow('t5', '5 日'), flow('t20', '20 日'), streak('tStreak') ] },
@@ -191,6 +195,7 @@
     const rows = ROWS.filter(r =>
       (!state.codes || state.codes.has(r.code)) &&
       (state.market === 'all' || (state.market === 'tpex') === !!r.otc) &&
+      (state.size === 'all' || r.tier === state.size) &&
       (q || state.codes || state.type === 'all' || (state.type === 'etf') === r.etf) &&
       (!state.minValue || (has(r.value) && r.value >= state.minValue)) &&
       (!q || r.search.includes(q)) &&
@@ -259,6 +264,7 @@
     const why = [
       p && p.keep && hides(p.keep) && `「${groupOf(state.preset)}${p.label}」排行`,
       state.market !== 'all' && hides(r => (state.market === 'tpex') === !!r.otc) && '市場篩選',
+      state.size !== 'all' && hides(r => r.tier === state.size) && '市值規模篩選',
       state.minValue && hides(r => has(r.value) && r.value >= state.minValue) && `成交值 ≥ ${state.minValue} 億`,
       state.codes && hides(r => state.codes.has(r.code)) && '限定名單',
       ...[...state.extras].map(id => EXTRA_MAP[id]).filter(f => f && hides(f.test)).map(f => `「${f.label}」`)
@@ -270,10 +276,10 @@
   function revealMatches(){
     state.extras.clear();
     state.codes = null;
-    Object.assign(state, { preset: null, market: 'all', minValue: 0, shown: PAGE });
+    Object.assign(state, { preset: null, market: 'all', size: 'all', minValue: 0, shown: PAGE });
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
-    press('seg-market', 'all'); press('seg-value', '0');
+    press('seg-market', 'all'); press('seg-size', 'all'); press('seg-value', '0');
     history.replaceState(null, '', location.pathname + location.search);
     render();
     revealSorted();
@@ -308,10 +314,10 @@
     const list = raw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
     if(!list.length) return false;
     state.codes = new Set(list);
-    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: 'all', minValue: 0, shown: PAGE });
+    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: 'all', size: 'all', minValue: 0, shown: PAGE });
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
-    press('seg-market', 'all'); press('seg-type', 'all'); press('seg-value', '0');
+    press('seg-market', 'all'); press('seg-type', 'all'); press('seg-size', 'all'); press('seg-value', '0');
     render();
     return true;
   }
@@ -354,6 +360,9 @@
   segHandler('seg-unit', v => { setUnit(v, true); }, render);
   segHandler('seg-market', v => { state.market = v; }, refilter);
   segHandler('seg-type', v => { state.type = v; }, refilter);
+  document.getElementById('seg-size').innerHTML = '<button data-v="all" aria-pressed="true">全部</button>' +
+    TIERS.map(t => `<button data-v="${t.key}" aria-pressed="false" title="市值排名${t.range}">${t.short}</button>`).join('');
+  segHandler('seg-size', v => { state.size = v; }, refilter);
   segHandler('seg-value', v => { state.minValue = +v; }, refilter);
   document.getElementById('q').addEventListener('input', e => { state.q = e.target.value; refilter(); });
   moreBtn.addEventListener('click', () => { state.shown += PAGE; render(); });

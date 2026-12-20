@@ -70,6 +70,13 @@
   let popItems = [], popIdx = -1;
   const label = s => `${s.code} ${s.name||''}`.trim();
   const mkt = s => s.exchange === 'TPEx' ? '上櫃' : '上市';
+  // Market cap (newest close × TDCC shares) and its size tier, from the index
+  const CAP_RANK = window.TWF.capRanks(LIST || []);
+  const capNote = e => {
+    if(!e || !has(e.cap)) return '';
+    const r = CAP_RANK.get(e.code);
+    return ` · 市值 ${window.TWF.capText(e.cap)}` + (r ? `（${r.tier.label} · 第 ${nf(r.rank)} 名）` : '');
+  };
   const chips = document.getElementById('chips');
   chips.addEventListener('click', e=>{
     const b = e.target.closest('button'); if(!b) return;
@@ -707,7 +714,7 @@
       document.getElementById('title').textContent = `${stock.code} ${stock.name}`;
       document.title = `${stock.code} ${stock.name} · 個股籌碼監控`;
       document.getElementById('meta').textContent =
-        `${mkt(stock)} · ${fd(stock.start)} – ${fd(stock.end)} · ${S.rows.length} 個交易日 · 更新於 ${stock.generatedAt.replace('T',' ')}` +
+        `${mkt(stock)}${capNote(entry)} · ${fd(stock.start)} – ${fd(stock.end)} · ${S.rows.length} 個交易日 · 更新於 ${stock.generatedAt.replace('T',' ')}` +
         (stock.adjustments || []).map(e=>` · 已還原 ${fd(e.date)} ${e.kind}（${nf(e.before,2)} → 參考價 ${nf(e.ref,2)}` +
           `${e.estimated ? '，依價格推算' : ''}）`).join('');
       // A code that left the listing keeps its history but is no longer

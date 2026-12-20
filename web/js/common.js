@@ -168,6 +168,30 @@
     return { recentlyPanned: () => Date.now() - lastPan < 400 };
   }
 
+  // ── Market-cap size tiers ───────────────────────────────
+  // Rank by market cap among ordinary stocks (ETFs and delisted codes left
+  // out): the first 50 (≈ 台灣50) are 大型, the next 100 (≈ 中型100) 中型, the
+  // next 300 小型, the rest 微型. pipeline/conditions.js SIZE_TIERS is the same
+  // cut, applied on each past session.
+  const TIERS = [
+    { key:'large', label:'大型股', short:'大型', upTo:50,  range:'前 50 大' },
+    { key:'mid',   label:'中型股', short:'中型', upTo:150, range:'51–150' },
+    { key:'small', label:'小型股', short:'小型', upTo:450, range:'151–450' },
+    { key:'micro', label:'微型股', short:'微型', upTo:Infinity, range:'451 之後' }
+  ];
+  const tierOfRank = rank => has(rank) ? TIERS.find(t => rank <= t.upTo) : null;
+  /** rows with {code, cap, delisted?} → Map code → {rank, tier}, largest first. */
+  function capRanks(rows){
+    const out = new Map();
+    rows.filter(r => !/^00/.test(r.code) && !r.delisted && has(r.cap) && r.cap > 0)
+      .sort((a, b) => b.cap - a.cap)
+      .forEach((r, i) => out.set(r.code, { rank: i + 1, tier: tierOfRank(i + 1) }));
+    return out;
+  }
+  // 億 → "1.23 兆" / "4,567 億" / "12.3 億"
+  const capText = v => !has(v) ? '—' : v >= 1e4 ? nf(v / 1e4, 2) + ' 兆' : nf(v, v >= 100 ? 0 : 1) + ' 億';
+
   window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, pct, cls, esc,
-                 isNarrow, segHandler, initTheme, showNoData, staleNote, touchPan };
+                 isNarrow, segHandler, initTheme, showNoData, staleNote, touchPan,
+                 TIERS, tierOfRank, capRanks, capText };
 })();

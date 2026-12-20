@@ -4,7 +4,8 @@
  */
 "use strict";
 
-const { conditions, DIMS, cellId, cellStates, isWeeklyCell } = require("../../pipeline/conditions.js");
+const { conditions, DIMS, SIZE_TIERS, cellId, cellStates, isWeeklyCell, capSeries, sizeTiers } = require("../../pipeline/conditions.js");
+const BT = require("../../web/js/backtest.js");
 
 // Weekday dates from 2024-01-01 (a Monday)
 function sessions(n) {
@@ -52,14 +53,14 @@ module.exports = {
   async run(t) {
     const res = conditions([A, B, C, E, F, ETF, ...POOL], TAIEX);
     const cell = st => res.cells[cellId(st)];
-    const MARGIN_UP = [0, 1, 0, 0, 0], HOLDERS_UP = [0, 0, 0, 1, 0];
+    const MARGIN_UP = [0, 1, 0, 0, 0, 0], HOLDERS_UP = [0, 0, 0, 1, 0, 0];
 
     t.eq("ETFs are left out", res.stocks, 35);
-    t.eq("405 combinations, 3 horizons", [res.cells.length, res.horizons], [405, [5, 20, 60]]);
-    t.ok("cell ids round-trip", [0, 7, 123, 404].every(id => cellId(cellStates(id)) === id));
+    t.eq("405 combinations × 5 size states, 3 horizons", [res.cells.length, res.horizons], [2025, [5, 20, 60]]);
+    t.ok("cell ids round-trip", [0, 7, 123, 404, 2024].every(id => cellId(cellStates(id)) === id));
     t.ok("weekly cells are those with a TDCC state",
       !isWeeklyCell(cellId(MARGIN_UP)) && isWeeklyCell(cellId(HOLDERS_UP)));
-    t.eq("dimension order is fixed", DIMS.map(d => d.key), ["inst", "margin", "price", "holders", "big"]);
+    t.eq("dimension order is fixed, size last", DIMS.map(d => d.key), ["inst", "margin", "price", "holders", "big", "size"]);
 
     const m = cell(MARGIN_UP);
     t.eq("one event: the onset in A; B's locked open and C's thin pool are skipped", m && m.events, 1);
@@ -88,7 +89,57 @@ module.exports = {
       f && (f.m[1] >> 1 & 1) === 1 && (f.pm[1] >> 1 & 1) === 0, JSON.stringify(f));
     const a = res.today.find(r => r.code === "2001");
     t.ok("a stock with fresh TDCC data carries its weekly masks, and the daily masks of that snapshot's session",
-      a.w !== null && Array.isArray(a.wm) && a.wm.length === 3 && Array.isArray(a.pwm), JSON.stringify(a));
+      a.w !== null && Array.isArray(a.wm) && a.wm.length === 4 && Array.isArray(a.pwm), JSON.stringify(a));
     t.ok("F's last-session margin jump is not in its snapshot-day masks (no fresh TDCC week for F)", f.wm === null);
+    t.ok("without TDCC share counts no stock has a size tier, so no tier cell has events",
+      res.cells.every((c, id) => !c || cellStates(id)[DIMS.length - 1] === 0));
+
+    // ── Market cap and size tiers ──
+    // capSeries: shares on today's basis. A 2:1 split on session 30; the
+    // snapshot before it (1,000 lots) counts double, one inside the split's
+    // TDCC lag is skipped, a later one (2,100 lots) takes over.
+    const calIx = new Map(DATES.map((d, i) => [d, i]));
+    const S = flat("5001");
+    S.adjustments = [{ date: DATES[30], ratio: 2 }];
+    S.holders = [{ date: DATES[0], lots: 1000 }, { date: DATES[35], lots: 1000 }, { date: DATES[100], lots: 2100 }];
+    const cap = capSeries(S, BT.restore(S, true), calIx, N);
+    t.eq("before the split: restored close × lots on today's basis", cap[10], 50 * 2000 * 1000);
+    t.eq("after it, the snapshot in the split's TDCC lag is skipped", cap[40], 100 * 2000 * 1000);
+    t.eq("a later snapshot takes over", cap[120], 100 * 2100 * 1000);
+    const H = flat("5002");
+    H.holders = [{ date: DATES[50], holders: 500, avgLots: 4 }];
+    t.eq("without 集保總張數, holders × average lots; before TDCC starts, the first snapshot",
+      capSeries(H, H.daily, calIx, N)[0], 100 * 2000 * 1000);
+
+    // 60 stocks, stock k the (k+1)-th largest: 50 大型, then 中型
+    const SZ = DIMS.length - 1;
+    const sized = k => Object.assign(flat(String(4000 + k)), { holders: [{ date: DATES[0], lots: 1e6 - k * 1000 }] });
+    const MKT = Array.from({ length: 60 }, (_, k) => sized(k));
+    t.eq("tier cut-offs", SIZE_TIERS, [50, 150, 450]);
+    const tiers = sizeTiers(MKT, calIx, N);
+    t.eq("ranks 1–50 大型, 51+ 中型", [0, 49, 50, 59].map(k => tiers.get(MKT[k].code)[70]), [1, 1, 2, 2]);
+    // a margin jump in the largest stock and in a 中型 one; the 中型 one also rises 20%
+    set(MKT[0], 60, N - 1, () => ({ marginBalance: 1100 }));
+    set(set(MKT[55], 60, N - 1, () => ({ marginBalance: 1100 })),
+      62, N - 1, () => ({ open: 120, high: 120, low: 120, close: 120 }));
+    const r2 = conditions(MKT, TAIEX);
+    const at = (st, s) => r2.cells[cellId(st.map((v, d) => d === SZ ? s : v))];
+    t.eq("size 全部 holds both onsets", at(MARGIN_UP, 0).events, 2);
+    t.eq("each is filed under its tier that day", [1, 2, 3, 4].map(s => at(MARGIN_UP, s) ? at(MARGIN_UP, s).events : 0), [1, 1, 0, 0]);
+    // 中型 on session 60: 10 stocks, one of them +20%
+    t.near("a tier's excess is against that tier's pool", at(MARGIN_UP, 2).h[0].ex, 0.2 - 0.2 / 10, 1e-4);
+    t.near("under 全部, against the whole pool", at(MARGIN_UP, 0).h[0].mean - at(MARGIN_UP, 0).h[0].ex, 0.2 / 60, 1e-4);
+    const zero = DIMS.map(() => 0);
+    t.ok("a tier's baseline is every pool day of its stocks, with no t",
+      at(zero, 1).events > 50 * 100 && at(zero, 2).events < at(zero, 1).events && at(zero, 1).h.every(x => x.t === null));
+    t.eq("one weekly baseline per size state", r2.weeklyBases.length, 5);
+    // stock 55 at NT$120 is now among the 50 largest, so ranks move with the price
+    const now = sizeTiers(MKT, calIx, N);
+    t.eq("a rally lifts a stock into 大型, one drops out", [now.get(MKT[55].code)[N - 1], now.get(MKT[49].code)[N - 1]], [1, 2]);
+    t.ok("today's daily masks carry the size state", r2.today.every(r => r.m[3] === 1 << now.get(r.code)[N - 1]));
+    // the stock files one session ahead of the TAIEX calendar: the last tier carries
+    const r3 = conditions(MKT, TAIEX.slice(0, -1));
+    t.ok("a session past the calendar keeps the stock's last size tier",
+      r3.today.length === 60 && r3.today.every(r => r.m[3] === 1 << now.get(r.code)[N - 2]));
   }
 };

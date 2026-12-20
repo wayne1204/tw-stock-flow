@@ -116,6 +116,7 @@ def html_rows(body):
 # Header text (whitespace removed) -> output key
 HOLDER_COLS = {
     "資料日期": "date",
+    "集保總張數": "lots",
     "總股東人數": "holders",
     "平均張數/人": "avgLots",
     ">400張大股東持有百分比": "big400Pct",
@@ -128,7 +129,8 @@ HOLDER_COLS = {
 def parse_holders(body):
     """
     twsthr StockHolders page -> weekly rows, oldest first:
-    {date, holders, avgLots, big400, big400Pct, big1000, big1000Pct}.
+    {date, lots, holders, avgLots, big400, big400Pct, big1000, big1000Pct}.
+    lots is the depository's total (集保總張數): the shares outstanding, in lots.
 
     A row with a handful of holders is the depository's placeholder in the
     week of a share split or capital reduction (2327 shows 1 holder owning

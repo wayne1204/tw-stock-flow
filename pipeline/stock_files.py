@@ -30,6 +30,51 @@ MARGIN_CALL_JS = os.path.join(fd.DATA_DIR, "margin-call.js")
 # it as no longer listed (see write_index).
 DELISTED_AFTER_DAYS = 10
 
+# TDCC shows a split's new share count days to weeks after trading resumes
+# (seen up to 65 days): a snapshot this close after one is on neither basis.
+# Same window as pipeline/conditions.js ADJ_WINDOW.
+ADJ_WINDOW = (-10, 70)
+
+
+def snapshot_lots(h):
+    """Shares outstanding (lots) in one TDCC row: the exact total, else holders × average."""
+    if h.get("lots"):
+        return h["lots"]
+    if h.get("holders") and h.get("avgLots"):
+        return h["holders"] * h["avgLots"]
+    return None
+
+
+def latest_lots(s):
+    """
+    The newest usable shares-outstanding figure (lots), on today's basis:
+    a snapshot from before a split or capital reduction is rescaled the way
+    web/js/backtest.js restore() rescales lots; one inside a split's TDCC lag
+    is skipped.
+    """
+    events = s.get("adjustments") or []
+    for h in reversed(s.get("holders") or []):
+        lots = snapshot_lots(h)
+        if not lots:
+            continue
+        t = date.fromisoformat(h["date"])
+        if any(ADJ_WINDOW[0] <= (t - date.fromisoformat(e["date"])).days <= ADJ_WINDOW[1] for e in events):
+            continue
+        for e in events:
+            if h["date"] < e["date"]:
+                lots *= e["ratio"]
+        return lots
+    return None
+
+
+def market_cap(s):
+    """Market capitalisation in 億 (NT$100M) at the newest close, or None."""
+    daily = s.get("daily") or []
+    close = daily[-1].get("close") if daily else None
+    lots = latest_lots(s)
+    return round(close * lots * 1000 / 1e8, 2) if close and lots else None
+
+
 JS_PREFIX = re.compile(r'^\(window\.STOCK_DATA=window\.STOCK_DATA\|\|\{\}\)\["[^"]*"\]=')
 
 
@@ -153,7 +198,8 @@ def write_index(watchlist, tracked=None):
         if s:
             entries.append({"code": code, "name": s.get("name"), "end": s.get("end"),
                             "tracked": code in tracked,
-                            "exchange": s.get("exchange", "TWSE")})
+                            "exchange": s.get("exchange", "TWSE"),
+                            "cap": market_cap(s)})
     # A code that left the listing is no longer rebuilt (the universe is the
     # latest session's quote table) but its file stays, history intact. Flag
     # it so the page can say the series has stopped rather than pass it off as

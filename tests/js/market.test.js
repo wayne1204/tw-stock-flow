@@ -105,11 +105,12 @@ module.exports = {
 
       // 條件回測: defaults to the first preset (融資增＋法人買)
       t.ok("condition panel is shown", !doc.getElementById("cond").hidden);
-      t.eq("five condition groups", doc.querySelectorAll("#cond-ctl [data-dim]").length, 5);
-      t.eq("the first preset is pressed",
+      t.eq("five condition groups and the size filter", doc.querySelectorAll("#cond-ctl [data-dim]").length, 6);
+      t.eq("the size filter comes first", doc.querySelector("#cond-ctl .cond-dim").classList.contains("size"), true);
+      t.eq("the first preset is pressed, size 全部",
         [...doc.querySelectorAll("#cond-ctl [data-dim]")].map(g => g.querySelector('[aria-pressed="true"]').dataset.v),
-        ["1", "1", "0", "0", "0"]);
-      t.ok("the URL carries the selection", window.location.hash === "#c=1.1.0.0.0", window.location.hash);
+        ["0", "1", "1", "0", "0", "0"]);
+      t.ok("the URL carries the selection", window.location.hash === "#c=1.1.0.0.0.0", window.location.hash);
       const pressedPresets = () => [...doc.querySelectorAll('#cond-presets button[aria-pressed="true"]')].map(b => b.dataset.i);
       t.eq("the matching preset chip is highlighted", pressedPresets(), ["0"]);
       doc.querySelector('#cond-presets button[data-i="5"]').click();
@@ -152,6 +153,16 @@ module.exports = {
       t.ok("rank horizon switch updates the ranking heading to 5 日",
         doc.getElementById("cond-rank-hint").textContent.includes("5 日超額"));
       doc.querySelector('#cond-rank-bar [data-rh="20"]').click();
+      // 市值規模: a filter kept across presets; these stocks have no TDCC
+      // share counts, so no tier has events
+      doc.querySelector('#cond-ctl [data-dim="5"] button[data-v="1"]').click();
+      t.eq("a size tier prefixes the title", doc.getElementById("cond-title").textContent, "大型股 · 近 5 日上漲");
+      t.ok("the ranking names the tier", /^大型股 · /.test(doc.getElementById("cond-rank-hint").textContent));
+      doc.querySelector('#cond-presets button[data-i="0"]').click();
+      t.eq("a preset keeps the size filter", window.location.hash, "#c=1.1.0.0.0.1");
+      doc.querySelector('#cond-presets button[data-i="clear"]').click();
+      t.eq("clearing keeps it too", doc.getElementById("cond-title").textContent, "大型股 · 不設條件");
+      doc.querySelector('#cond-ctl [data-dim="5"] button[data-v="0"]').click();
       doc.querySelector('#cond-presets button[data-i="clear"]').click();
       t.eq("clearing shows every stock", doc.getElementById("cond-title").textContent, "全部股票（不設條件）");
       t.ok("the baseline shows no excess or t against itself",
@@ -164,7 +175,7 @@ module.exports = {
     // A shared link opens on its combination
     dom = new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: conditions(STOCKS, FLAT) }),
       { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
-        url: "http://localhost/backtest.html#c=0.0.2.0.0" });
+        url: "http://localhost/backtest.html#c=0.0.2.0.0.0" });
     ({ window } = dom); doc = window.document;
     try {
       await sleep(300);

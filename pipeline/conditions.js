@@ -17,7 +17,13 @@
  * Pool    Stocks with a 20-session average turnover ≥ NT$20M and a close
  *         ≥ NT$10 on day t, ETFs excluded. Events come from the pool only.
  * Excess  Return minus the equal-weighted mean return of the pool's stocks
- *         that signalled on the same day (same entry, same exit).
+ *         that signalled on the same day (same entry, same exit). Within a
+ *         size tier, the mean of that tier's pool stocks.
+ * Size    Market-cap rank on day t among every built stock (ETFs excluded,
+ *         illiquid ones included): close × shares outstanding from the TDCC
+ *         snapshot on or before t (the first snapshot, before TDCC history
+ *         starts). Tiers: SIZE_TIERS. A filter, not a condition: an event is
+ *         the onset of the chip conditions, filed under the tier on its day.
  * t       Of the excess, from calendar-time portfolios: on each session, the
  *         mean daily excess of every event still held (the entry day open →
  *         close, then close → close, each less the pool's same-day mean), so
@@ -39,6 +45,9 @@ const MAX_WEEK_GAP = 9;          // days between two TDCC snapshots read as one 
 // (seen up to 65 days): a week near one compares two different share bases
 const ADJ_WINDOW = [-10, 70];
 const NW_LAG = 5, MIN_T_DAYS = 60;
+// Rank cut-offs of 大型 / 中型 / 小型; the rest are 微型. Same cut as
+// web/js/common.js TIERS.
+const SIZE_TIERS = [50, 150, 450];
 
 // Each dimension's state 0 is 不限 (any). A day can be in several states of
 // one dimension at once (法人買超 and 外資投信同買), so states are tested, not
@@ -65,12 +74,24 @@ const DIMS = [
   { key: "big", label: "大戶持股", weekly: true, states: [
     { label: "不限" },
     { label: "大戶持股增加", def: "> 400 張大戶持股比週增 > 0.2 個百分點" },
-    { label: "大戶持股減少", def: "> 400 張大戶持股比週減 > 0.2 個百分點" }] }
+    { label: "大戶持股減少", def: "> 400 張大戶持股比週減 > 0.2 個百分點" }] },
+  // Last, so a cell's size state is its id's lowest digit: id + tier files a
+  // condition under a tier. Exactly one state holds on a day with a rank.
+  { key: "size", label: "市值規模", weekly: false, filter: true, states: [
+    { label: "全部" },
+    { label: "大型股", def: "當日市值排名前 50" },
+    { label: "中型股", def: "當日市值排名 51–150" },
+    { label: "小型股", def: "當日市值排名 151–450" },
+    { label: "微型股", def: "當日市值排名 451 之後" }] }
 ];
 const SIZES = DIMS.map(d => d.states.length);
 const CELLS = SIZES.reduce((a, b) => a * b, 1);
 const DAILY_DIMS = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
 const HOLDERS = DIMS.findIndex(d => d.key === "holders"), BIG = DIMS.findIndex(d => d.key === "big");
+const SIZE = DIMS.length - 1, NSIZE = SIZES[SIZE];
+if (DIMS[SIZE].key !== "size") throw new Error("the size dimension must be last");
+// A baseline cell: no chip condition, any size state (every pool day)
+const isBaseCell = id => id < NSIZE;
 
 /** Cell id ↔ the state chosen in each dimension (mixed radix, first dim slowest). */
 function cellId(states) {
@@ -108,9 +129,56 @@ function matching(masks) {
 }
 
 /**
- * Everything one stock contributes, in its own session index i.
+ * Market cap on each market session the stock traded (calendar index → NT$),
+ * on today's share basis: restored close × shares outstanding from the TDCC
+ * snapshot on or before the day (the first one before TDCC history starts),
+ * itself rescaled across later splits as restore() rescales lots. Snapshots
+ * inside a split's TDCC lag are skipped.
  */
-function prepare(s, calIx) {
+function capSeries(s, rows, calIx, N) {
+  const ev = s.adjustments || [];
+  const adj = ev.map(e => Date.parse(e.date));
+  const snaps = [];
+  for (const h of s.holders || []) {
+    let lots = h.lots || (has(h.holders) && has(h.avgLots) ? h.holders * h.avgLots : null);
+    if (!lots) continue;
+    const t = Date.parse(h.date);
+    if (adj.some(a => { const lag = (t - a) / 864e5; return lag >= ADJ_WINDOW[0] && lag <= ADJ_WINDOW[1]; })) continue;
+    for (const e of ev) if (h.date < e.date) lots *= e.ratio;
+    snaps.push({ date: h.date, lots });
+  }
+  const out = new Float64Array(N).fill(NaN);
+  if (!snaps.length) return out;
+  let j = 0;
+  for (const r of rows) {
+    const c = calIx.get(r.date);
+    if (c === undefined || !has(r.close) || !(r.close > 0)) continue;
+    while (j + 1 < snaps.length && snaps[j + 1].date <= r.date) j++;
+    out[c] = r.close * snaps[j].lots * 1000;
+  }
+  return out;
+}
+
+/** Each stock's size tier (1 大型 … 4 微型, 0 = no rank) on every market session. */
+function sizeTiers(stocks, calIx, N) {
+  const caps = stocks.map(s => capSeries(s, B.restore(s, true), calIx, N));
+  const tiers = stocks.map(() => new Uint8Array(N));
+  const ix = stocks.map((_, k) => k);
+  for (let c = 0; c < N; c++) {
+    const on = ix.filter(k => !Number.isNaN(caps[k][c])).sort((a, b) => caps[b][c] - caps[a][c]);
+    on.forEach((k, r) => {
+      const t = SIZE_TIERS.findIndex(u => r < u);
+      tiers[k][c] = t < 0 ? SIZE_TIERS.length + 1 : t + 1;
+    });
+  }
+  return new Map(stocks.map((s, k) => [s.code, tiers[k]]));
+}
+
+/**
+ * Everything one stock contributes, in its own session index i. `tierAt`:
+ * the stock's size tier by market session (sizeTiers).
+ */
+function prepare(s, calIx, tierAt) {
   const rows = B.restore(s, true);
   const n = rows.length;
   const ci = rows.map(r => calIx.has(r.date) ? calIx.get(r.date) : -1);
@@ -155,6 +223,11 @@ function prepare(s, calIx) {
     return t > 0 ? t / 20 : null;
   };
   const masks = rows.map(() => new Array(DIMS.length).fill(0));
+  // A session missing from the market calendar (the stock files a day ahead
+  // of TAIEX) keeps the last tier, so 今日符合 can still filter by size
+  let lastTier = 0;
+  const tier = ci.map(c => (lastTier = c >= 0 && tierAt ? tierAt[c] : lastTier));
+  tier.forEach((t, i) => { if (t) masks[i][SIZE] = 1 << t; });
   const ret5 = new Array(n).fill(null);
   let trustRun = 0;
   for (let i = 0; i < n; i++) {
@@ -206,7 +279,7 @@ function prepare(s, calIx) {
     weeks.push({ k, i, date: h.date, w });
   });
 
-  return { rows, n, ci, entry, exit, fwd, liq, pool, masks, ret5, weeks };
+  return { rows, n, ci, entry, exit, fwd, liq, pool, masks, ret5, weeks, tier };
 }
 
 // Histogram quantiles: 0.05% bins over −50% … +100%, ends clamped
@@ -244,36 +317,46 @@ function conditions(stocks, taiex) {
   const cal = taiex.map(r => r.date);
   const calIx = new Map(cal.map((d, i) => [d, i]));
   const N = cal.length, K = HORIZONS.length;
+  const tiers = sizeTiers(stocks, calIx, N);
 
-  // Pass 1: the pool's same-day means. fwdSum[k][c]: by signal day; oc / cc:
-  // daily returns for the calendar-time portfolios.
-  const fwdSum = HORIZONS.map(() => new Float64Array(N)), fwdCnt = HORIZONS.map(() => new Uint32Array(N));
-  const ocSum = new Float64Array(N), ocCnt = new Uint32Array(N), ccSum = new Float64Array(N), ccCnt = new Uint32Array(N);
+  // Pass 1: the pool's same-day means, for the whole pool (g = 0) and for each
+  // size tier (g = tier). fwdSum[g][k][c]: by signal day; oc / cc: daily
+  // returns for the calendar-time portfolios.
+  const G = NSIZE;
+  const grid = (T) => Array.from({ length: G }, () => new T(N));
+  const fwdSum = Array.from({ length: G }, () => HORIZONS.map(() => new Float64Array(N)));
+  const fwdCnt = Array.from({ length: G }, () => HORIZONS.map(() => new Uint32Array(N)));
+  const ocSum = grid(Float64Array), ocCnt = grid(Uint32Array), ccSum = grid(Float64Array), ccCnt = grid(Uint32Array);
   let lastWeek = null, lastDate = null;
   for (const s of stocks) {
-    const p = prepare(s, calIx);
+    const p = prepare(s, calIx, tiers.get(s.code));
     if (p.n < 120) continue;
     const { rows, ci } = p;
     for (let i = 0; i < p.n; i++) {
       if (ci[i] < 0) continue;
-      if (p.pool[i]) for (let k = 0; k < K; k++) if (p.fwd[k][i] !== null) { fwdSum[k][ci[i]] += p.fwd[k][i]; fwdCnt[k][ci[i]]++; }
+      const gs = p.tier[i] ? [0, p.tier[i]] : [0];
+      if (p.pool[i]) for (const g of gs) for (let k = 0; k < K; k++)
+        if (p.fwd[k][i] !== null) { fwdSum[g][k][ci[i]] += p.fwd[k][i]; fwdCnt[g][k][ci[i]]++; }
       // daily pool: liquid as of the session before, so today's own price
       // move does not decide who is in it
       if (!p.liq[i - 1] || ci[i - 1] !== ci[i] - 1) continue;
-      const r = rows[i];
-      if (has(r.open) && r.open > 0 && has(r.close)) { ocSum[ci[i]] += r.close / r.open - 1; ocCnt[ci[i]]++; }
-      const q = rows[i - 1];
-      if (has(q.close) && q.close > 0 && has(r.close)) { ccSum[ci[i]] += r.close / q.close - 1; ccCnt[ci[i]]++; }
+      const r = rows[i], q = rows[i - 1];
+      const oc = has(r.open) && r.open > 0 && has(r.close) ? r.close / r.open - 1 : null;
+      const cc = has(q.close) && q.close > 0 && has(r.close) ? r.close / q.close - 1 : null;
+      for (const g of gs) {
+        if (oc !== null) { ocSum[g][ci[i]] += oc; ocCnt[g][ci[i]]++; }
+        if (cc !== null) { ccSum[g][ci[i]] += cc; ccCnt[g][ci[i]]++; }
+      }
     }
     for (const w of p.weeks) if (!lastWeek || w.date > lastWeek) lastWeek = w.date;
     if (!lastDate || rows[p.n - 1].date > lastDate) lastDate = rows[p.n - 1].date;
   }
   const mean = (s, c) => Array.from(s, (v, i) => c[i] ? v / c[i] : null);
-  const poolFwd = HORIZONS.map((_, k) => mean(fwdSum[k], fwdCnt[k]));
-  const poolOC = mean(ocSum, ocCnt), poolCC = mean(ccSum, ccCnt);
+  const poolFwd = fwdSum.map((fs, g) => fs.map((f, k) => mean(f, fwdCnt[g][k])));
+  const poolOC = ocSum.map((o, g) => mean(o, ocCnt[g])), poolCC = ccSum.map((c, g) => mean(c, ccCnt[g]));
 
-  // Accumulators, created on a cell's first event. id CELLS is the weekly
-  // baseline: every pool stock on a TDCC snapshot day.
+  // Accumulators, created on a cell's first event. Ids CELLS + g are the
+  // weekly baselines: every pool stock (of tier g) on a TDCC snapshot day.
   const WEEKLY_BASE = CELLS;
   const acc = new Map();
   const accOf = id => {
@@ -288,13 +371,14 @@ function conditions(stocks, taiex) {
   };
   let used = 0, first = null;
 
-  function addEvent(id, p, i, dailyEx) {
+  // One event into cell `id`, its excess against pool group g
+  function addEvent(id, g, p, i, dailyEx) {
     const a = accOf(id), date = p.rows[i].date, y = date.slice(0, 4);
     a.events++;
     if (!a.first || date < a.first) a.first = date;
     if (!a.last || date > a.last) a.last = date;
     for (let k = 0; k < K; k++) {
-      const v = p.fwd[k][i], base = poolFwd[k][p.ci[i]];
+      const v = p.fwd[k][i], base = poolFwd[g][k][p.ci[i]];
       if (v === null || base === null) continue;
       const s = a.h[k], ex = v - base;
       s.n++; s.sum += v; s.ex += ex;
@@ -306,57 +390,64 @@ function conditions(stocks, taiex) {
       // calendar-time portfolio: this position's daily excess while held
       const c0 = p.ci[p.entry[i]], c1 = c0 + HORIZONS[k] - 1;
       for (let c = c0; c <= c1; c++) {
-        const e = dailyEx(c, c0);
+        const e = dailyEx(c, c0, g);
         if (e === null) continue;
         s.tSum[c] += e; s.tCnt[c]++;
       }
     }
   }
+  // An event goes to its condition cell (size 全部) and to the same cell
+  // under the stock's tier that day
+  const file = (id, p, i, dailyEx) => {
+    addEvent(id, 0, p, i, dailyEx);
+    if (p.tier[i]) addEvent(id + p.tier[i], p.tier[i], p, i, dailyEx);
+  };
 
   // Pass 2: events
   const today = [];
   for (const s of stocks) {
-    const p = prepare(s, calIx);
+    const p = prepare(s, calIx, tiers.get(s.code));
     if (p.n < 120) continue;
     used++;
     if (!first || p.rows[0].date < first) first = p.rows[0].date;
     const { rows, ci } = p;
-    // this stock's daily excess on calendar session c (0 while not trading)
+    // this stock's daily excess on calendar session c (0 while not trading),
+    // against pool group g
     const rowAt = new Map(ci.map((c, i) => [c, i]));
-    const dailyEx = (c, c0) => {
+    const dailyEx = (c, c0, g) => {
       const i = rowAt.get(c);
       if (c === c0) {
         const r = rows[i];
-        return poolOC[c] === null || !has(r.open) || !(r.open > 0) || !has(r.close) ? null : r.close / r.open - 1 - poolOC[c];
+        return poolOC[g][c] === null || !has(r.open) || !(r.open > 0) || !has(r.close) ? null : r.close / r.open - 1 - poolOC[g][c];
       }
-      if (poolCC[c] === null) return null;
-      if (i === undefined) return -poolCC[c];
+      if (poolCC[g][c] === null) return null;
+      if (i === undefined) return -poolCC[g][c];
       const q = rows[i - 1], r = rows[i];
-      return q && has(q.close) && q.close > 0 && has(r.close) ? r.close / q.close - 1 - poolCC[c] : null;
+      return q && has(q.close) && q.close > 0 && has(r.close) ? r.close / q.close - 1 - poolCC[g][c] : null;
     };
+    // the chip conditions alone: onset is about them, not a change of tier
+    const chip = m => { const c = m.slice(); c[SIZE] = 0; return c; };
 
     const seen = new Int32Array(CELLS).fill(-2);
     for (let i = 0; i < p.n; i++) {
-      const cells = matching(p.masks[i]);
-      for (const id of cells) {
+      for (const id of matching(chip(p.masks[i]))) {
         const onset = seen[id] !== i - 1;
         seen[id] = i;
         if (!p.pool[i]) continue;
-        if (id === 0) addEvent(0, p, i, dailyEx);           // the daily baseline: every pool day
-        else if (onset) addEvent(id, p, i, dailyEx);
+        if (id === 0 || onset) file(id, p, i, dailyEx);    // id 0: the daily baseline, every pool day
       }
     }
     const seenW = new Int32Array(CELLS).fill(-2);
     for (const w of p.weeks) {
-      const masks = p.masks[w.i].slice();
+      const masks = chip(p.masks[w.i]);
       masks[HOLDERS] = w.w[0]; masks[BIG] = w.w[1];
       for (const id of matching(masks)) {
         if (!isWeeklyCell(id)) continue;
         const onset = seenW[id] !== w.k - 1;
         seenW[id] = w.k;
-        if (p.pool[w.i] && onset) addEvent(id, p, w.i, dailyEx);
+        if (p.pool[w.i] && onset) file(id, p, w.i, dailyEx);
       }
-      if (p.pool[w.i]) addEvent(WEEKLY_BASE, p, w.i, dailyEx);
+      if (p.pool[w.i]) file(WEEKLY_BASE, p, w.i, dailyEx);
     }
 
     // 今日符合: the latest session, for stocks in the pool's liquidity screen
@@ -401,16 +492,18 @@ function conditions(stocks, taiex) {
   };
 
   const cells = [];
-  for (let id = 0; id < CELLS; id++) cells.push(summarize(acc.get(id), id === 0));
+  for (let id = 0; id < CELLS; id++) cells.push(summarize(acc.get(id), isBaseCell(id)));
+  const weeklyBases = Array.from({ length: G }, (_, g) => summarize(acc.get(WEEKLY_BASE + g), true));
   return {
     stocks: used, span: [first, lastDate], lastWeek,
     horizons: HORIZONS,
-    rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, lockUp: LOCK_UP },
+    rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, lockUp: LOCK_UP, sizeTiers: SIZE_TIERS },
     dims: DIMS,
     cells,
-    weeklyBase: summarize(acc.get(WEEKLY_BASE), true),
+    weeklyBase: weeklyBases[0],
+    weeklyBases,
     today: today.sort((a, b) => a.code < b.code ? -1 : 1)
   };
 }
 
-module.exports = { conditions, DIMS, HORIZONS, cellId, cellStates, isWeeklyCell };
+module.exports = { conditions, DIMS, HORIZONS, SIZE_TIERS, cellId, cellStates, isWeeklyCell, capSeries, sizeTiers };

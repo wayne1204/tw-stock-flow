@@ -177,7 +177,7 @@ class TestHolders(Base):
                 + self.row("20261008", "585,575") + "</table>")
         out = pages.parse_holders(body)
         self.assertEqual([r["date"] for r in out], ["2026-10-08", "2026-10-16"])
-        self.assertEqual(out[-1], {"date": "2026-10-16", "holders": 619908, "avgLots": 3.32,
+        self.assertEqual(out[-1], {"date": "2026-10-16", "lots": 2058731, "holders": 619908, "avgLots": 3.32,
                                    "big400Pct": 66.70, "big400": 358, "big1000": 196,
                                    "big1000Pct": 61.74})
 
@@ -544,6 +544,27 @@ class TestScreener(Base):
         self.assertIsNone(r["mf5"])
         self.assertEqual((r["hChgPct"], r["big400Chg"], r["hDate"], r["totalLots"]), (-1.0, 0.5, "2026-10-30", 9999))
         self.assertEqual(set(r), set(screener.COLS))
+
+    def test_market_cap(self):
+        s = self.stock()
+        # holders × average lots: 990 × 10.1 at the newest close, 129
+        self.assertEqual(files.latest_lots(s), 990 * 10.1)
+        self.assertEqual(files.market_cap(s), round(129 * 9999 * 1000 / 1e8, 2))
+        # the exact 集保總張數 wins over the product
+        s["holders"][-1]["lots"] = 10000
+        self.assertEqual(screener.summarize(s)["totalLots"], 10000)
+        self.assertEqual(screener.summarize(s)["cap"], round(129 * 10000 * 1000 / 1e8, 2))
+        self.assertIsNone(files.market_cap(self.stock(holders=[])))
+
+    def test_market_cap_across_a_split(self):
+        # 2:1 on 10-20: the 10-01 snapshot is rescaled; the 10-25 one is in
+        # TDCC's lag after the split and skipped
+        s = self.stock(adjustments=[{"date": "2026-10-20", "ratio": 2}],
+                       holders=[{"date": "2026-10-01", "lots": 1000},
+                                {"date": "2026-10-25", "lots": 1000}])
+        self.assertEqual(files.latest_lots(s), 2000)
+        s["holders"].append({"date": "2027-01-15", "lots": 2100})
+        self.assertEqual(files.latest_lots(s), 2100)
 
     def test_sell_streak_and_short_history(self):
         s = self.stock(n=3)
