@@ -6,7 +6,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { aggregate } = require("../../pipeline/build_market_backtest.js");
+const { aggregate, splitRanges } = require("../../pipeline/build_market_backtest.js");
 const { conditions } = require("../../pipeline/conditions.js");
 
 const { read, inlinePage } = require("./page.js");
@@ -182,6 +182,80 @@ module.exports = {
       t.eq("a #c= link selects its combination", doc.getElementById("cond-title").textContent, "近 5 日下跌");
     } finally {
       window.close();
+    }
+
+    // Look-back windows: the first inline, the other from its own file
+    {
+      const D150 = sessions(150);
+      const { main, extra } = splitRanges(conditions(STOCKS, FLAT,
+        { ranges: [{ key: "10y", years: 10, label: "10 年" }, { key: "late", since: D150[100], label: "近期" }] }));
+      t.eq("the first window stays inline, the other gets a file",
+        [main.ranges.map(r => r.file || null), main.ranges.some(r => r.cells), extra.map(x => x.file)],
+        [[null, "data/market-backtest-late.js"], false, ["data/market-backtest-late.js"]]);
+      const files = { "http://localhost/data/market-backtest-late.js":
+        `(window.MARKET_BACKTEST_RANGES=window.MARKET_BACKTEST_RANGES||{})["late"]=${JSON.stringify(extra[0].table)};` };
+      const { ResourceLoader } = require("jsdom");
+      class Loader extends ResourceLoader {
+        fetch(url, opts) {
+          if (files[url]) return Promise.resolve(Buffer.from(files[url]));
+          return url.startsWith("http://localhost/data/") ? Promise.reject(new Error("404 " + url)) : super.fetch(url, opts);
+        }
+      }
+      const boot = hash => new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: main }),
+        { runScripts: "dangerously", resources: new Loader(), pretendToBeVisual: true, virtualConsole: vc,
+          url: "http://localhost/backtest.html" + hash });
+      dom = boot("#c=0.0.1.0.0.0");
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(300);
+        const seg = doc.getElementById("range-seg");
+        t.ok("the window picker is shown, the first pressed",
+          !seg.closest("[data-range-ctl]").hidden &&
+          [...seg.querySelectorAll("button")].map(b => b.getAttribute("aria-pressed")).join() === "true,false");
+        const events = () => doc.getElementById("cond-meta").textContent.match(/事件 ([\d,]+) 次/)[1];
+        const all = events();
+        t.ok("the first window spans the history", /2024\/01\/01/.test(doc.getElementById("meta").textContent));
+        seg.querySelector('[data-range="late"]').click();
+        await sleep(300);
+        t.ok("picking a window loads its file and redraws on its table",
+          +events().replace(/,/g, "") < +all.replace(/,/g, "") &&
+          doc.getElementById("meta").textContent.includes(D150[100].replace(/-/g, "/")),
+          `${all} → ${events()} · ${doc.getElementById("meta").textContent}`);
+        t.ok("the URL carries the window", /&r=late$/.test(window.location.hash), window.location.hash);
+        t.ok("the note says signals are cut at the window's start", /目前只計 .* 之後的訊號/.test(doc.getElementById("cond-note").textContent));
+        seg.querySelector('[data-range="10y"]').click();
+        await sleep(50);
+        t.ok("back to the first window: its table, no r= in the URL", events() === all && !/r=/.test(window.location.hash));
+        t.ok("no errors switching windows", errors.length === 0 && doc.getElementById("error").hidden,
+          errors.slice(0, 3).join(" || ") || "clean");
+      } finally {
+        window.close();
+      }
+      dom = boot("#c=0.0.1.0.0.0&r=late");
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(400);
+        t.ok("an r= link opens on its window",
+          doc.querySelector('#range-seg [data-range="late"]').getAttribute("aria-pressed") === "true" &&
+          doc.getElementById("meta").textContent.includes(D150[100].replace(/-/g, "/")));
+      } finally {
+        window.close();
+      }
+      // A window whose file is missing: says so and stays on the current one
+      delete files["http://localhost/data/market-backtest-late.js"];
+      dom = boot("#c=0.0.1.0.0.0");
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(300);
+        doc.querySelector('#range-seg [data-range="late"]').click();
+        await sleep(300);
+        t.ok("a window that fails to load: error shown, first window kept",
+          !doc.getElementById("error").hidden &&
+          doc.querySelector('#range-seg [data-range="10y"]').getAttribute("aria-pressed") === "true");
+      } finally {
+        window.close();
+      }
+      errors.length = 0;
     }
 
     // Data built before 條件回測 existed: shows the build notice

@@ -4,7 +4,7 @@
  */
 "use strict";
 
-const { conditions, DIMS, SIZE_TIERS, cellId, cellStates, isWeeklyCell, capSeries, sizeTiers } = require("../../pipeline/conditions.js");
+const { conditions, DIMS, SIZE_TIERS, RANGES, rangeStart, cellId, cellStates, isWeeklyCell, capSeries, sizeTiers } = require("../../pipeline/conditions.js");
 const BT = require("../../web/js/backtest.js");
 
 // Weekday dates from 2024-01-01 (a Monday)
@@ -143,6 +143,22 @@ module.exports = {
     t.eq("a rally lifts a stock into 大型, one drops out", [now.get(MKT[55].code)[N - 1], now.get(MKT[49].code)[N - 1]], [1, 2]);
     t.ok("today's daily masks carry the size state", r2.today.every(r => r.m[3] === 1 << now.get(r.code)[N - 1]));
     // the stock files one session ahead of the TAIEX calendar: the last tier carries
+    // look-back windows
+    t.eq("windows: 10 / 5 / 3 years, the longest first", RANGES.map(r => r.key), ["10y", "5y", "3y"]);
+    t.eq("a window starts the day after the same date years earlier",
+      [rangeStart("2026-12-18", 10), rangeStart("2026-12-18", 3), rangeStart("2028-02-29", 1)],
+      ["2016-12-19", "2023-12-19", "2027-03-01"]);
+    t.eq("the top level is the first window's table", [res.ranges.length, res.cells === res.ranges[0].cells],
+      [3, true]);
+    const rw = conditions([A, B, C, E, F, ETF, ...POOL], TAIEX,
+      { ranges: [{ key: "all", years: 10 }, { key: "late", since: DATES[61] }] });
+    const late = rw.ranges[1], cellIn = (tb, st) => tb.cells[cellId(st)];
+    t.eq("a window drops the signals before its start (A's margin onset on session 60)",
+      [cellIn(rw.ranges[0], MARGIN_UP).events, cellIn(late, MARGIN_UP) ? cellIn(late, MARGIN_UP).events : 0], [1, 0]);
+    t.ok("its baseline counts only its own days, from its start",
+      cellIn(late, zero).events < cellIn(rw.ranges[0], zero).events && cellIn(late, zero).span[0] === DATES[61] &&
+      late.span[0] === DATES[61]);
+    t.eq("今日符合 does not depend on the window", rw.today.length, res.today.length);
     const r3 = conditions(MKT, TAIEX.slice(0, -1));
     t.ok("a session past the calendar keeps the stock's last size tier",
       r3.today.length === 60 && r3.today.every(r => r.m[3] === 1 << now.get(r.code)[N - 2]));

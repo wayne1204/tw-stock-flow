@@ -75,6 +75,10 @@ deploy() {
     if [[ -s web/data/screener.js ]]; then files+=(data/screener.js); fi
     # backtest.html shows its own "run build_market_backtest.js" notice without it
     if [[ -s web/data/market-backtest.js ]]; then files+=(data/market-backtest.js); fi
+    # its other look-back windows, loaded when picked
+    if compgen -G "web/data/market-backtest-*.js" >/dev/null; then
+      files+=($(cd web && echo data/market-backtest-*.js))
+    fi
   else
     echo "run.sh deploy: WARNING no web/data/stocks/ (run python3 pipeline/fetch_stocks.py); stock.html ships without data" >&2
   fi

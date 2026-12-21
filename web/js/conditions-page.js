@@ -1,7 +1,9 @@
 /**
  * 條件回測 (backtest.html): pick chip conditions, read what liquid stocks did
  * over the next 5 / 20 / 60 sessions. Draws the table pipeline/conditions.js
- * precomputed for every combination (MARKET_BACKTEST.conditions).
+ * precomputed for every combination (MARKET_BACKTEST.conditions), over the
+ * look-back window picked (conditions.ranges): the first is inline, the
+ * others are loaded from data/market-backtest-<key>.js when first picked.
  *
  * Plain script, no module system, so the page still opens from file://.
  */
@@ -24,14 +26,25 @@
   }
 
   const { COLORS, has, nf, sgn, pct, cls, esc, fd, initTheme, staleNote } = window.TWF;
+  // The table in use: one look-back window's cells and baselines. Ranges
+  // without inline cells (the built page) come from their own file.
+  const RANGES = D.ranges && D.ranges.length ? D.ranges
+    : [{ key: 'all', label: '全部', span: D.span }];
+  const tables = {};
+  tables[RANGES[0].key] = { span: D.span, cells: D.cells, weeklyBase: D.weeklyBase, weeklyBases: D.weeklyBases };
+  RANGES.forEach(r => { if(r.cells) tables[r.key] = { span: r.span, cells: r.cells, weeklyBase: r.weeklyBase, weeklyBases: r.weeklyBases }; });
+  let range = RANGES[0].key, T = tables[range];
+
   const metaEl = document.getElementById('meta');
-  if(metaEl){
+  const drawMeta = () => {
+    if(!metaEl) return;
     const parts = [];
     if(has(M.stocks)) parts.push(`${nf(M.stocks)} 檔上市櫃股票（不含 ETF）`);
-    if(D.span) parts.push(`${fd(D.span[0])} – ${fd(D.span[1])}`);
+    if(T.span) parts.push(`${fd(T.span[0])} – ${fd(T.span[1])}`);
     if(M.generatedAt) parts.push(`更新於 ${M.generatedAt.replace('T', ' ')}`);
     metaEl.textContent = parts.join(' · ');
-  }
+  };
+  drawMeta();
   document.getElementById('app').hidden = false;
   const DIMS = D.dims, SIZES = DIMS.map(d => d.states.length), HS = D.horizons;
   const DAILY = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
@@ -70,7 +83,7 @@
   // A preset sets the chip conditions and keeps the size filter
   const fromObj = o => DIMS.map((d, i) => i === SZ ? (st ? st[i] : 0) : o[d.key] || 0);
 
-  // ── state & URL (#c=1.1.0.0.0, shareable) ──────────────
+  // ── state & URL (#c=1.1.0.0.0&r=5y, shareable) ─────────
   let st = null;
   const todayOpt = { onlyNew: false, sort: 'new' };
   const rankOpt = { h: HS.includes(20) ? 20 : HS[0], side: 'all', showAll: false, sort: 't', dir: -1 };
@@ -80,7 +93,63 @@
     const xs = m[1].split('.').map(Number);
     return xs.length === DIMS.length && xs.every((x, d) => Number.isInteger(x) && x >= 0 && x < SIZES[d]) ? xs : null;
   };
+  const rangeFromHash = () => {
+    const m = /(?:^|&)r=([\w-]+)/.exec(location.hash.slice(1));
+    return m && RANGES.some(r => r.key === m[1]) ? m[1] : null;
+  };
   st = fromHash() || fromObj(PRESETS[0][1]);
+
+  // ── look-back window ──────────────────────────────────
+  const rangeSeg = document.getElementById('range-seg');
+  const rangeWrap = rangeSeg && rangeSeg.closest('[data-range-ctl]');
+  if(rangeWrap) rangeWrap.hidden = RANGES.length < 2;
+  if(rangeSeg) rangeSeg.innerHTML = RANGES.map(r =>
+    `<button type="button" data-range="${esc(r.key)}" title="${r.span ? esc(`${fd(r.span[0])} – ${fd(r.span[1])}`) : ''}">${esc(r.label)}</button>`).join('');
+  const drawRangeSeg = loading => {
+    if(!rangeSeg) return;
+    rangeSeg.querySelectorAll('button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.range === range));
+      b.disabled = !!loading;
+    });
+  };
+  // Calls back with the window's table, loading its file the first time
+  function loadRange(key, done){
+    if(tables[key]) return done(tables[key]);
+    const r = RANGES.find(x => x.key === key);
+    const fail = () => done(null);
+    if(!r || !r.file) return fail();
+    const el = document.createElement('script');
+    el.src = r.file;
+    el.onload = () => {
+      const t = (window.MARKET_BACKTEST_RANGES || {})[key];
+      if(t) tables[key] = t;
+      done(t || null);
+    };
+    el.onerror = fail;
+    document.head.appendChild(el);
+  }
+  function setRange(key){
+    if(key === range && T) return;
+    drawRangeSeg(true);
+    loadRange(key, t => {
+      if(t){ range = key; T = t; }
+      else showRangeError(key);
+      drawRangeSeg(false);
+      drawMeta(); drawNote();
+      apply();
+    });
+  }
+  const showRangeError = key => {
+    const e = document.getElementById('error');
+    if(!e) return;
+    e.innerHTML = `<strong>載入回測期間「${esc((RANGES.find(r => r.key === key) || {}).label || key)}」失敗。</strong>` +
+      '請重新執行 <code>node pipeline/build_market_backtest.js</code>。';
+    e.hidden = false;
+  };
+  if(rangeSeg) rangeSeg.addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-range]'); if(!b || b.disabled) return;
+    setRange(b.dataset.range);
+  });
 
   // ── controls ──────────────────────────────────────────
   const ctl = document.getElementById('cond-ctl');
@@ -114,8 +183,8 @@
         Math.abs(t) >= 3 ? '|t| ≥ 3：在多組條件中仍較可信' : Math.abs(t) >= 2 ? '2 ≤ |t| < 3：邊緣，條件組合很多，可能是巧合' : '|t| < 2：與隨機無異'}">t ${sgn(t, 2)}</span>`;
   // The baseline of the same tier: every pool day (or TDCC day) of its stocks
   const baseOf = s => isWeekly(s)
-    ? (D.weeklyBases ? D.weeklyBases[tierOf(s)] : D.weeklyBase)
-    : D.cells[idOf(DIMS.map((_, d) => d === SZ ? tierOf(s) : 0))];
+    ? (T.weeklyBases ? T.weeklyBases[tierOf(s)] : T.weeklyBase)
+    : T.cells[idOf(DIMS.map((_, d) => d === SZ ? tierOf(s) : 0))];
   const baseName = s => tierOf(s) ? `基準（${tierName(s)}）` : '基準（所有股票）';
 
   let chart;
@@ -128,12 +197,13 @@
     // A preset chip reads as pressed whenever the conditions match it, however they were picked
     pre.querySelectorAll('button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed',
       String(fromObj(PRESETS[+b.dataset.i][1]).every((x, d) => x === st[d]))));
-    try { history.replaceState(null, '', '#c=' + st.join('.')); } catch(e) {}
+    drawRangeSeg(false);
+    try { history.replaceState(null, '', '#c=' + st.join('.') + (range !== RANGES[0].key ? '&r=' + range : '')); } catch(e) {}
     render();
   }
 
   function render(){
-    const cell = D.cells[idOf(st)], base = baseOf(st), weekly = isWeekly(st);
+    const cell = T.cells[idOf(st)], base = baseOf(st), weekly = isWeekly(st);
     const defs = st.map((s, d) => s ? DIMS[d].states[s].def : null).filter(Boolean);
     document.getElementById('cond-title').textContent = labelOf(st);
     document.getElementById('cond-meta').innerHTML =
@@ -319,7 +389,7 @@
   const rankMore = document.getElementById('btn-rank-more');
   function drawRank(){
     const k = Math.max(0, HS.indexOf(rankOpt.h));
-    const allRows = D.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t) &&
+    const allRows = T.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t) &&
       tierOf(statesOf(x.id)) === tierOf(st));        // the size filter in force
     const strong = allRows.filter(x => Math.abs(x.c.h[k].t) >= 3).length;
     const rows = allRows.filter(x =>
@@ -394,7 +464,7 @@
     document.getElementById('cond').scrollIntoView({behavior:'smooth', block:'start'});
   });
 
-  document.getElementById('cond-note').textContent =
+  const drawNote = () => { document.getElementById('cond-note').textContent =
     `事件 = 條件「開始成立」的那一天（前一個交易日、或前一週集保不成立）。籌碼於收盤後公布，` +
     `次一交易日開盤進場、第 5 / 20 / 60 個交易日收盤計算報酬；開盤一字漲停買不到則略過。` +
     `只納入 20 日均成交值 ≥ ${nf(D.rules.minTurnover / 1e8, 1)} 億元、股價 ≥ ${D.rules.minPrice} 元的上市櫃股票（不含 ETF）。` +
@@ -406,12 +476,21 @@
     `超額 = 報酬減去同一天所有股票的平均報酬，可排除大盤漲跌；t 值以日曆時間組合計算（Newey-West），` +
     `這裡共有數百組條件，|t| ≥ 3 才算較可信。個股報酬右偏（少數大漲拉高平均），所以連基準的上漲機率都低於 50%、` +
     `中位數略負，請看與基準的差距。報酬為價格報酬，已還原分割減資、未還原除權息；` +
-    `未計手續費與證交稅（一買一賣約 0.585%）。集保資料約自 ${D.weeklyBase ? fd(D.weeklyBase.span[0]).slice(0, 7) : '—'} 起，期間短，多空循環不完整。`;
+    `未計手續費與證交稅（一買一賣約 0.585%）。集保資料約自 ${T.weeklyBase ? fd(T.weeklyBase.span[0]).slice(0, 7) : '—'} 起，期間短，多空循環不完整。` +
+    (range !== RANGES[0].key ? `目前只計 ${fd(T.span[0])} 之後的訊號（回測期間：${(RANGES.find(r => r.key === range) || {}).label}）。` : ''); };
+  drawNote();
 
-  window.addEventListener('hashchange', () => { const s = fromHash(); if(s){ st = s; apply(); } });
+  window.addEventListener('hashchange', () => {
+    const s = fromHash(), r = rangeFromHash() || RANGES[0].key;
+    if(s) st = s;
+    if(r !== range) setRange(r);
+    else if(s) apply();
+  });
   window.addEventListener('resize', () => { if(chart) chart.resize(); });
   initTheme(document.getElementById('btn-theme'), () => { if(!document.getElementById('cond-body').hidden) render(); });
   staleNote(D.span[1]);
 
-  apply();
+  const r0 = rangeFromHash();
+  if(r0 && r0 !== range) setRange(r0);
+  else apply();
 })();

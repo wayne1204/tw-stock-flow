@@ -6,6 +6,7 @@
  *
  * Reads every web/data/stocks/<code>.js (ETFs, codes 00xx, are left out) and
  * web/data/taiex-daily.json, and writes web/data/market-backtest.js
+ * (+ market-backtest-<range>.js per extra look-back window)
  * (window.MARKET_BACKTEST). Uses web/js/backtest.js, so a factor here is the
  * same factor the stock page scores. Two views of each factor:
  *
@@ -127,6 +128,25 @@ function aggregate(stocks, taiex) {
   return out;
 }
 
+/**
+ * The first look-back window stays in market-backtest.js (it is the top
+ * level's table); each other one goes to its own file, which backtest.html
+ * loads only when that window is picked. `ranges` keeps every window's
+ * description, with `file` for the ones loaded later.
+ */
+function splitRanges(cond) {
+  const extra = [];
+  const ranges = cond.ranges.map((r, k) => {
+    const meta = { key: r.key, label: r.label, years: r.years, since: r.since, span: r.span };
+    if (k === 0) return meta;
+    const file = `data/market-backtest-${r.key}.js`;
+    extra.push({ key: r.key, file,
+      table: { span: r.span, cells: r.cells, weeklyBase: r.weeklyBase, weeklyBases: r.weeklyBases } });
+    return { ...meta, file };
+  });
+  return { main: { ...cond, ranges }, extra };
+}
+
 function readStock(file) {
   const s = fs.readFileSync(file, "utf8");
   return JSON.parse(s.slice(s.indexOf("={") + 1, s.lastIndexOf("}") + 1));
@@ -143,13 +163,22 @@ function main() {
   const stocks = fs.readdirSync(dir).filter(f => f.endsWith(".js") && f !== "index.js")
     .map(f => readStock(path.join(dir, f)));
   const taiex = JSON.parse(fs.readFileSync(path.join(root, "taiex-daily.json"), "utf8"));
+  const cond = conditions(stocks, taiex);
+  const { main, extra } = splitRanges(cond);
   const res = { generatedAt: new Date().toISOString().slice(0, 19), ...aggregate(stocks, taiex),
-               conditions: conditions(stocks, taiex) };
+               conditions: main };
   const file = path.join(root, "market-backtest.js");
   fs.writeFileSync(file, `window.MARKET_BACKTEST=${JSON.stringify(res)};\n`);
-  console.log(`market backtest: ${res.stocks} stocks · ${res.span.join(" – ")} · ` +
-    `${(fs.statSync(file).size / 1024).toFixed(0)} KB · ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  let kb = fs.statSync(file).size;
+  for (const x of extra) {
+    const f = path.join(root, path.basename(x.file));
+    fs.writeFileSync(f, `(window.MARKET_BACKTEST_RANGES=window.MARKET_BACKTEST_RANGES||{})[${JSON.stringify(x.key)}]=` +
+      `${JSON.stringify(x.table)};\n`);
+    kb += fs.statSync(f).size;
+  }
+  console.log(`market backtest: ${res.stocks} stocks · ${res.span.join(" – ")} · ${cond.ranges.length} ranges · ` +
+    `${(kb / 1024).toFixed(0)} KB · ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
 
 if (require.main === module) main();
-module.exports = { aggregate };
+module.exports = { aggregate, splitRanges };

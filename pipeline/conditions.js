@@ -48,6 +48,21 @@ const NW_LAG = 5, MIN_T_DAYS = 60;
 // Rank cut-offs of 大型 / 中型 / 小型; the rest are 微型. Same cut as
 // web/js/common.js TIERS.
 const SIZE_TIERS = [50, 150, 450];
+// Look-back windows the page can pick, by signal date, ending on the latest
+// session. Each is its own full table; the first is the page's default.
+const RANGES = [
+  { key: "10y", years: 10, label: "10 年" },
+  { key: "5y", years: 5, label: "5 年" },
+  { key: "3y", years: 3, label: "3 年" }
+];
+// The first signal date a window of `years` keeps: the day after the same
+// date `years` earlier (Feb 29 falls back to Feb 28)
+function rangeStart(lastDate, years) {
+  const [y, m, d] = lastDate.split("-").map(Number);
+  const t = new Date(Date.UTC(y - years, m - 1, Math.min(d, m === 2 ? 28 : d)));
+  t.setUTCDate(t.getUTCDate() + 1);
+  return t.toISOString().slice(0, 10);
+}
 
 // Each dimension's state 0 is 不限 (any). A day can be in several states of
 // one dimension at once (法人買超 and 外資投信同買), so states are tested, not
@@ -311,8 +326,14 @@ function neweyWest(xs, lag) {
 /**
  * @param stocks  stock objects as fetch_stocks.py writes them
  * @param taiex   TAIEX daily rows: the market calendar
+ * @param opts    { ranges }: windows other than RANGES; one may name its own
+ *                first date (`since`) in place of `years`
+ * @returns       the RANGES[0] table at the top level, and `ranges`: every
+ *                window's own table ({key, label, since, span, cells,
+ *                weeklyBase, weeklyBases}), the first being the top level's
  */
-function conditions(stocks, taiex) {
+function conditions(stocks, taiex, opts = {}) {
+  const ranges = opts.ranges || RANGES;
   stocks = stocks.filter(s => !/^00/.test(s.code));
   const cal = taiex.map(r => r.date);
   const calIx = new Map(cal.map((d, i) => [d, i]));
@@ -357,11 +378,13 @@ function conditions(stocks, taiex) {
   const poolFwd = fwdSum.map((fs, g) => fs.map((f, k) => mean(f, fwdCnt[g][k])));
   const poolOC = ocSum.map((o, g) => mean(o, ocCnt[g])), poolCC = ccSum.map((c, g) => mean(c, ccCnt[g]));
 
-  // Accumulators, created on a cell's first event. Ids CELLS + g are the
-  // weekly baselines: every pool stock (of tier g) on a TDCC snapshot day.
+  // Accumulators, one set per look-back window, created on a cell's first
+  // event. Ids CELLS + g are the weekly baselines: every pool stock (of tier
+  // g) on a TDCC snapshot day.
   const WEEKLY_BASE = CELLS;
-  const acc = new Map();
-  const accOf = id => {
+  const since = ranges.map(r => r.since || rangeStart(lastDate, r.years));
+  const accs = ranges.map(() => new Map());
+  const accOf = (acc, id) => {
     let a = acc.get(id);
     if (!a) {
       a = { events: 0, first: null, last: null, h: HORIZONS.map(() => ({
@@ -373,28 +396,37 @@ function conditions(stocks, taiex) {
   };
   let used = 0, first = null;
 
-  // One event into cell `id`, its excess against pool group g
+  // One event into cell `id` of every window that holds its date, its
+  // excess against pool group g
   function addEvent(id, g, p, i, dailyEx) {
-    const a = accOf(id), date = p.rows[i].date, y = date.slice(0, 4);
-    a.events++;
-    if (!a.first || date < a.first) a.first = date;
-    if (!a.last || date > a.last) a.last = date;
+    const date = p.rows[i].date, y = date.slice(0, 4);
+    const as = [];
+    for (let r = 0; r < ranges.length; r++) if (date >= since[r]) as.push(accOf(accs[r], id));
+    if (!as.length) return;
+    for (const a of as) {
+      a.events++;
+      if (!a.first || date < a.first) a.first = date;
+      if (!a.last || date > a.last) a.last = date;
+    }
     for (let k = 0; k < K; k++) {
       const v = p.fwd[k][i], base = poolFwd[g][k][p.ci[i]];
       if (v === null || base === null) continue;
-      const s = a.h[k], ex = v - base;
-      s.n++; s.sum += v; s.ex += ex;
-      if (v > 0) s.up++;
-      if (ex > 0) s.exUp++;
-      s.hist[binOf(v)]++;
-      const yr = s.years.get(y) || s.years.set(y, [0, 0, 0]).get(y);
-      yr[0]++; if (v > 0) yr[1]++; yr[2] += ex;
+      const ex = v - base, b = binOf(v);
+      for (const a of as) {
+        const s = a.h[k];
+        s.n++; s.sum += v; s.ex += ex;
+        if (v > 0) s.up++;
+        if (ex > 0) s.exUp++;
+        s.hist[b]++;
+        const yr = s.years.get(y) || s.years.set(y, [0, 0, 0]).get(y);
+        yr[0]++; if (v > 0) yr[1]++; yr[2] += ex;
+      }
       // calendar-time portfolio: this position's daily excess while held
       const c0 = p.ci[p.entry[i]], c1 = c0 + HORIZONS[k] - 1;
       for (let c = c0; c <= c1; c++) {
         const e = dailyEx(c, c0, g);
         if (e === null) continue;
-        s.tSum[c] += e; s.tCnt[c]++;
+        for (const a of as) { a.h[k].tSum[c] += e; a.h[k].tCnt[c]++; }
       }
     }
   }
@@ -493,19 +525,27 @@ function conditions(stocks, taiex) {
     })
   };
 
-  const cells = [];
-  for (let id = 0; id < CELLS; id++) cells.push(summarize(acc.get(id), isBaseCell(id)));
-  const weeklyBases = Array.from({ length: G }, (_, g) => summarize(acc.get(WEEKLY_BASE + g), true));
+  const tables = ranges.map((r, k) => {
+    const acc = accs[k];
+    const cells = [];
+    for (let id = 0; id < CELLS; id++) cells.push(summarize(acc.get(id), isBaseCell(id)));
+    const weeklyBases = Array.from({ length: G }, (_, g) => summarize(acc.get(WEEKLY_BASE + g), true));
+    // span: from the window's start, or the history's when that is later
+    return { key: r.key, label: r.label || r.key, years: r.years || null, since: since[k],
+      span: [first > since[k] ? first : since[k], lastDate], cells, weeklyBase: weeklyBases[0], weeklyBases };
+  });
+  const top = tables[0];
   return {
-    stocks: used, span: [first, lastDate], lastWeek,
+    stocks: used, span: top.span, lastWeek,
     horizons: HORIZONS,
     rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, lockUp: LOCK_UP, sizeTiers: SIZE_TIERS },
     dims: DIMS,
-    cells,
-    weeklyBase: weeklyBases[0],
-    weeklyBases,
+    cells: top.cells,
+    weeklyBase: top.weeklyBase,
+    weeklyBases: top.weeklyBases,
+    ranges: tables,
     today: today.sort((a, b) => a.code < b.code ? -1 : 1)
   };
 }
 
-module.exports = { conditions, DIMS, HORIZONS, SIZE_TIERS, cellId, cellStates, isWeeklyCell, capSeries, sizeTiers };
+module.exports = { conditions, DIMS, HORIZONS, SIZE_TIERS, RANGES, rangeStart, cellId, cellStates, isWeeklyCell, capSeries, sizeTiers };
