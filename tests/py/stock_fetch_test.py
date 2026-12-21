@@ -131,6 +131,19 @@ class TestTpex(Base):
         out = tables.slim_tpex_inst({"tables": [{"fields": fields, "data": [good, bad]}]})
         self.assertEqual(out["rows"], {"6488": [-4456672, 221714, -147433]})
 
+    def test_inst_pre_2018_layout(self):
+        # 16 columns, before TPEx split out 外資自營商 (2018-01-15)
+        fields = ["代號", "名稱", "外資及陸資買股數", "外資及陸資賣股數", "外資及陸資淨買股數",
+                  "投信買進股數", "投信賣股數", "投信淨買股數", "自營淨買股數",
+                  "自營商(自行買賣)買股數", "自營商(自行買賣)賣股數", "自營商(自行買賣)淨買股數",
+                  "自營商(避險)買股數", "自營商(避險)賣股數", "自營商(避險)淨買股數", "三大法人買賣超股數"]
+        good = ["00679B", "元大美債20年", "30,000", "0", "30,000", "0", "0", "0", "-2,400,000",
+                "0", "249,000", "-249,000", "1,385,000", "3,536,000", "-2,151,000", "-2,370,000"]
+        bad = list(good)
+        bad[0], bad[15] = "9999", "1"
+        out = tables.slim_tpex_inst({"tables": [{"fields": fields, "data": [good, bad]}]})
+        self.assertEqual(out["rows"], {"00679B": [30000, 0, -2400000]})
+
     def test_inst_unknown_layout_is_no_data(self):
         out = tables.slim_tpex_inst({"tables": [{"fields": ["代號", "名稱", "x"], "data": [["1", "a", "2"]]}]})
         self.assertTrue(out.get("_empty"))
@@ -615,9 +628,9 @@ class TestWatchlist(Base):
 
 
 class TestHistoryWindow(Base):
-    def test_defaults_to_a_fixed_2022_anchor(self):
-        # Fixed, not rolling: the window grows instead of dropping 2022's bear market
-        self.assertEqual(fs.parse_args([]).start, "2022-01")
+    def test_defaults_to_a_fixed_2017_anchor(self):
+        # Fixed, not rolling: the window grows instead of dropping the 2018 and 2020 crashes
+        self.assertEqual(fs.parse_args([]).start, "2017-01")
 
     def test_start_overrides_the_anchor(self):
         self.assertEqual(fs.parse_args(["--start", "2025-06"]).start, "2025-06")

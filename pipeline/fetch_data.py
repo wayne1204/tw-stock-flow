@@ -10,7 +10,7 @@ single daily series:
   3. Institutional trading   BFI82U          (single-day query)
   4. Margin & short stats    MI_MARGN        (single-day query)
   5. Margin maintenance ratio MI_MARGN ALL + MI_INDEX (single-day, whole market,
-                              from 2017; 2022 on shared with fetch_stocks.py's cache)
+                              from 2017; shared with fetch_stocks.py's cache)
   6. Futures net OI          TAIFEX 區分各期貨契約 (monthly CSV, 臺股期貨 foreign
                               net open interest; TAIFEX serves only ~3 years)
 
@@ -601,9 +601,9 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
 
 
 # The maintenance ratio needs every listed stock's margin lots and close, one
-# whole-market request each per day. fetch_stocks.py caches both from 2022;
-# the 2017-2021 days (~2,400 requests, one-off) are fetched here, so the
-# series covers the 2018 and 2020 crashes like the rest of the market data.
+# whole-market request each per day, the same tables fetch_stocks.py caches
+# (both start in 2017), so the series covers the 2018 and 2020 crashes like
+# the rest of the market data.
 MARGIN_RATIO_START = "2017-01-01"
 
 

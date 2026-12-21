@@ -37,7 +37,7 @@ Usage:
   python3 pipeline/fetch_stocks.py                     # whole market + watchlist extras
   python3 pipeline/fetch_stocks.py --watchlist-only    # just config/stocks.txt (fast)
   python3 pipeline/fetch_stocks.py --stocks 2327,2330  # just these, with broker data
-  python3 pipeline/fetch_stocks.py --start 2024-01     # narrower history (default 2022-01)
+  python3 pipeline/fetch_stocks.py --start 2024-01     # narrower history (default 2017-01)
   python3 pipeline/fetch_stocks.py --refresh-top       # re-rank config/top200.txt, then fetch
   python3 pipeline/fetch_stocks.py --rebuild           # no requests; cache only
   python3 pipeline/fetch_stocks.py --margin-only       # newest session's margin only (~1 min)
@@ -67,8 +67,8 @@ ROOT = fd.ROOT
 WATCHLIST = os.path.join(ROOT, "config", "stocks.txt")
 TOPLIST = os.path.join(ROOT, "config", "top200.txt")
 # Fixed anchor, not a rolling window: the history grows rather than dropping
-# the 2022 bear market, which the backtest panel leans on.
-DEFAULT_START = "2022-01"
+# the 2018, 2020 and 2022 drawdowns, which the backtests lean on.
+DEFAULT_START = "2017-01"
 DEFAULT_BROKER_MONTHS = 12
 TOP_N, TOP_SESSIONS = 200, 60
 LOCK = os.path.join(fd.DATA_DIR, ".fetch_stocks.lock")

@@ -277,22 +277,32 @@ def slim_tpex_quotes(payload):
 
 
 # insti/dailyTrade repeats 買進/賣出/買賣超股數 under group headers the JSON
-# does not carry, so its net columns are taken by position. The layout:
-#   2-4 外資及陸資(不含外資自營商)  5-7 外資自營商  8-10 外資及陸資合計
-#   11-13 投信  14-16 自營商(自行買賣)  17-19 自營商(避險)  20-22 自營商合計
-#   23 三大法人買賣超股數合計
-# and is checked by arithmetic on every row: the three nets must add up to
-# column 23, or the row is skipped.
-TPEX_INST_COLS = {"foreign": 10, "trust": 13, "dealer": 22, "total": 23}
+# does not carry, so its net columns are taken by position. Two layouts, told
+# apart by width and last header:
+#   24 columns (2018-01-15 on, when 外資自營商 was split out):
+#     2-4 外資及陸資(不含外資自營商)  5-7 外資自營商  8-10 外資及陸資合計
+#     11-13 投信  14-16 自營商(自行買賣)  17-19 自營商(避險)  20-22 自營商合計
+#     23 三大法人買賣超股數合計
+#   16 columns (2014-12-01, the first day TPEx serves, to 2018-01-12):
+#     2-4 外資及陸資  5-7 投信  8 自營淨買  9-11 自營商(自行買賣)
+#     12-14 自營商(避險)  15 三大法人買賣超股數
+# Each is checked by arithmetic on every row: the three nets must add up to
+# the total, or the row is skipped.
+TPEX_INST_LAYOUTS = (
+    (24, {"foreign": 10, "trust": 13, "dealer": 22, "total": 23}),
+    (16, {"foreign": 4, "trust": 7, "dealer": 8, "total": 15}),
+)
 
 
 def slim_tpex_inst(payload):
     fields, data = _tpex_table(payload)
     rows = {}
-    if len(fields) != 24 or not fields[23].startswith("三大法人"):
+    cols = next((c for n, c in TPEX_INST_LAYOUTS
+                 if len(fields) == n and fields[-1].startswith("三大法人")), None)
+    if cols is None:
         return _slim_result(rows)
     for r in data:
-        v = {k: fd.parse_num(r[i]) for k, i in TPEX_INST_COLS.items()}
+        v = {k: fd.parse_num(r[i]) for k, i in cols.items()}
         parts = [v["foreign"], v["trust"], v["dealer"]]
         if None not in parts and v["total"] is not None and abs(sum(parts) - v["total"]) > 1:
             continue
