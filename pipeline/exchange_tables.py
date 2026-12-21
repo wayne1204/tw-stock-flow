@@ -318,6 +318,35 @@ def slim_tpex_dividends(payload):
     return _slim_result(events)
 
 
+FREE_SHARES_RE = re.compile(r"([\d,]+(?:\.\d+)?)")
+
+
+def slim_twse_div_detail(payload):
+    """TWT49UDetail -> {"stat": "OK", "free": free shares per 1,000} for 除權息."""
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    free_i = _col(fields, lambda f: "無償配股" in f)
+    rows = payload.get("data") or []
+    if free_i is None or not rows or free_i >= len(rows[0]):
+        return _slim_result({})
+    m = FREE_SHARES_RE.search(str(rows[0][free_i]))
+    free = fd.parse_num(m.group(1)) if m else None
+    if free is None:
+        return _slim_result({})
+    return {"stat": "OK", "free": free}
+
+
+def fetch_twse_div_detail(code, d, rebuild_only=False):
+    """
+    Free stock dividend per 1,000 shares for a TWSE 除權息 event, fetched from
+    exRight/TWT49UDetail and cached permanently per (code, date).
+    """
+    ymd = d.replace("-", "")
+    p = fd.fetch("TWT49U_DETAIL", "exRight/TWT49UDetail",
+                 {"STK_NO": code, "T1": ymd, "response": "json"},
+                 f"{code}_{ymd}", rebuild_only, slim=slim_twse_div_detail)
+    return (p or {}).get("free")
+
+
 def fetch_dividends(months, rebuild_only=False):
     """{code: [{date, kind, before, ref, ratio, sharesRatio?}]} over `months` (YYYYMM)."""
     out = {}
@@ -334,10 +363,14 @@ def fetch_dividends(months, rebuild_only=False):
                          "endDate": f"{y:04d}/{m:02d}/{last:02d}", "response": "json"},
                         f"{y:04d}{m:02d}", cache_only_tpex, slim=slim_tpex_dividends,
                         base=TPEX_BASE, headers=TPEX_HEADERS)
-        for p in (p_tw, p_tp):
+        for is_twse, p in ((True, p_tw), (False, p_tp)):
             for row in (p or {}).get("rows") or []:
                 code, d, kind, before, ref = row[:5]
                 sr = row[5] if len(row) > 5 else None
+                if is_twse and sr is None and kind == "除權息":
+                    free = fetch_twse_div_detail(code, d, rebuild_only)
+                    if free and free > 0:
+                        sr = round(1.0 + free / 1000.0, 6)
                 out.setdefault(code, []).append(
                     {"date": d, "kind": kind, "before": before, "ref": ref,
                      "ratio": round(before / ref, 6), **({"sharesRatio": sr} if sr else {})})

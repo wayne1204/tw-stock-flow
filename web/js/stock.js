@@ -833,9 +833,16 @@
       `低於 30 標示樣本少、低於 10 不列數字；相鄰區間重疊，不提供顯著性檢定。` +
       `本面板僅描述歷史關聯，不構成投資建議。`;
     if(!S || !btPanel.open){ btBody.innerHTML = ''; return; }
-    if(bt.rel === 'raw') return drawBacktest(null);
     const code = S.stock.code, mode = bt.rel;
     const current = () => S && S.stock.code === code && bt.rel === mode && btPanel.open;
+    if(mode === 'raw'){
+      // Share the TAIEX market calendar with the relative modes so halted
+      // stocks keep the same sample set across all three benchmark toggles.
+      if(Array.isArray(window.TAIEX_DATA)) return drawBacktest(null, window.TAIEX_DATA);
+      return loadTaiex().then(m=>{ if(current()) drawBacktest(null, m); }).catch(()=>{
+        if(current()) drawBacktest(null, null);
+      });
+    }
     if(mode === 'pool'){
       return loadBacktestPool().then(p=>{ if(current()) drawBacktest(p); }).catch(()=>{
         if(current()) btBody.innerHTML = '<p>全市場基準資料載入失敗（<code>data/market-backtest-pool.js</code>，請執行 <code>node pipeline/build_market_backtest.js</code>）。</p>';
@@ -845,9 +852,10 @@
       if(current()) btBody.innerHTML = '<p>加權指數資料載入失敗（<code>data/taiex-daily.js</code>），無法計算相對報酬。</p>';
     });
   }
-  function drawBacktest(market){
+  function drawBacktest(market, calendar){
     S.btRows = S.btRows || restore(S.stock, true);
-    const res = StockBacktest.run(S.btRows, S.stock.holders || [], {horizon:bt.h, lookback:bt.L, ma:bt.ma, market});
+    const res = StockBacktest.run(S.btRows, S.stock.holders || [],
+      {horizon:bt.h, lookback:bt.L, ma:bt.ma, market, calendar});
     if(res.status === 'short'){
       btBody.innerHTML = `<p>只有 ${res.days} 個交易日，交易日不足 120 日，暫不回測。</p>`;
       return;

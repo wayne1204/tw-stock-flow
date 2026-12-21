@@ -224,6 +224,20 @@ module.exports = {
       t.near("pre-TDCC market cap deflates future TDCC lots across a stock dividend",
         capSeries(D3, BT.restore(D3, true), calIx, N)[10], 100 * 1000 * 1000, 1);
 
+      // TWSE 除權息 with sharesRatio rescales pre-TDCC capSeries by sharesRatio (not 1 and not total-return ratio) & skips ADJ_WINDOW
+      const D4 = flat("7006");
+      D4.dividends = [{ date: FRIDAYS[12], kind: "除權息", before: 112, ref: 100, ratio: 1.12, sharesRatio: 1.1 }];
+      D4.holders = FRIDAYS.map((date, k) => ({ date, lots: k >= 14 ? 1100 : 1000, holders: 1000, big400Pct: k >= 14 ? 52 : 50 }));
+      const BIG_UP = [0, 0, 0, 0, 0, 1, 0];
+      t.eq("除權息 with sharesRatio skips TDCC big400Pct jump inside ADJ_WINDOW", one(D4, cellId(BIG_UP)), []);
+      const D4Pre = { ...D4, holders: [{ date: DATES[120], lots: 1100 }] };
+      t.near("除權息 with sharesRatio deflates pre-TDCC capSeries by sharesRatio (1.1), not 1 or total-return ratio (1.12)",
+        capSeries(D4Pre, BT.restore(D4Pre, true), calIx, N)[0], 100 * 1000 * 1000, 1);
+      const D5 = flat("7007");
+      D5.dividends = [{ date: FRIDAYS[12], kind: "除權息", before: 112, ref: 100, ratio: 1.12 }];
+      D5.holders = FRIDAYS.map((date, k) => ({ date, lots: 1000, holders: 1000, big400Pct: k >= 14 ? 52 : 50 }));
+      t.eq("除權息 even without sharesRatio still skips TDCC jump inside ADJ_WINDOW", one(D5, cellId(BIG_UP)), []);
+
       // Halt + locked limit-down on 5-day exit (session 65 halted, 66 locked limit-down at 90, 67 unlocks at 85)
       const H1 = set(flat("7004"), 60, N - 1, () => ({ marginBalance: 1100 }));
       Object.assign(H1.daily[65], { open: null, high: null, low: null, close: null, volume: 0 });
@@ -242,6 +256,9 @@ module.exports = {
         pDL.fwd[1][60], -0.7, 1e-6);
       t.near("60d return also keeps the delisting loss instead of dropping out",
         pDL.fwd[2][60], -0.7, 1e-6);
+      // Explicit delisted: false overrides the tail gap (still-listed suspended stock does not settle early)
+      const SUSP = { ...DL, delisted: false };
+      t.eq("explicit delisted=false prevents premature delisting settlement", Core.prepare(SUSP, calIx, null).fwd[1][60], null);
     }
   }
 };

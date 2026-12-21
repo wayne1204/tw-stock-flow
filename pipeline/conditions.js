@@ -27,7 +27,8 @@
  * t       Of the excess, from calendar-time portfolios: on each session, the
  *         mean daily excess of every event still held (the entry day open →
  *         close, then close → close, each less the pool's same-day mean), so
- *         overlapping holdings are not counted twice; Newey-West, lag 5.
+ *         overlapping holdings are not counted twice; Newey-West with adaptive
+ *         bandwidth max(5, round(4·(T/100)^(2/9))).
  *
  * Returns are total returns: splits, capital reductions and ex-rights /
  * ex-dividends are restored (backtest.js restore).
@@ -195,12 +196,18 @@ function conditions(stocks, taiex, opts = {}) {
   // g) on a TDCC snapshot day.
   const since = ranges.map(r => r.since || rangeStart(lastDate, r.years));
   const accs = ranges.map(() => new Map());
+  const isBase = id => isBaseCell(id) || id >= WEEKLY_BASE;
   const accOf = (acc, id) => {
     let a = acc.get(id);
     if (!a) {
+      const base = isBase(id);
       a = { events: 0, first: null, last: null, h: HORIZONS.map(() => ({
         n: 0, up: 0, sum: 0, ex: 0, exUp: 0, hist: new Uint32Array(NBIN),
-        tSum: new Float32Array(N), tCnt: new Uint16Array(N), years: new Map() })) };
+        // Baseline cells discard t (excess is zero by construction) and their
+        // daily overlap would exceed Uint16; skip allocating/filling tSum/tCnt.
+        tSum: base ? null : new Float32Array(N),
+        tCnt: base ? null : new Uint16Array(N),
+        years: new Map() })) };
       acc.set(id, a);
     }
     return a;
@@ -232,6 +239,7 @@ function conditions(stocks, taiex, opts = {}) {
         const yr = s.years.get(y) || s.years.set(y, [0, 0, 0]).get(y);
         yr[0]++; if (v > 0) yr[1]++; yr[2] += ex;
       }
+      if (isBase(id)) continue;
       // calendar-time portfolio: this position's daily excess while actually held
       const c0 = p.ci[p.entry[i]], xIdx = p.exit[k][i], c1 = xIdx >= 0 ? Math.max(c0, p.ci[xIdx]) : -1;
       for (let c = c0; c <= c1; c++) {
@@ -301,7 +309,7 @@ function conditions(stocks, taiex, opts = {}) {
     events: a.events, span: [a.first, a.last],
     h: a.h.map(s => {
       const days = [];
-      for (let c = 0; c < N; c++) if (s.tCnt[c]) days.push(s.tSum[c] / s.tCnt[c]);
+      if (!base && s.tCnt) for (let c = 0; c < N; c++) if (s.tCnt[c]) days.push(s.tSum[c] / s.tCnt[c]);
       const lag = Math.max(NW_LAG, Math.round(4 * Math.pow(days.length / 100, 2 / 9)));
       return {
         n: s.n,

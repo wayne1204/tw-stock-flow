@@ -55,11 +55,15 @@ module.exports = {
       read("pipeline/build_market_backtest.js").includes('"data/market-backtest-pool.js"'));
     t.ok("run.sh deploys the per-day broker tables stock.js loads lazily",
       run.includes("files+=($(cd web && echo data/stocks/brokers/*.js))"));
-    // Injected at runtime rather than by a <script src> tag, so checked by name.
+    // Injected at runtime rather than by a <script src> tag, so checked by name
+    // or against the globs run.sh ships.
+    const hasBacktestGlob = run.includes("files+=($(cd web && echo data/market-backtest-*.js))");
+    const deployedLazy = p => p.startsWith("data/stocks/") || listed.includes(p) ||
+      (hasBacktestGlob && /^data\/market-backtest-[^/]+\.js$/.test(p));
     for (const [page, script] of [["stock.html", "js/stock.js"]]) {
       const lazy = [...read(path.join("web", script)).matchAll(/s\.src = [`'](data\/[^`'$]+)/g)].map(m => m[1]);
       t.ok(`${page} lazy data paths are known to the deploy`,
-        lazy.every(p => p.startsWith("data/stocks/") || p === "data/market-backtest-pool.js" || listed.includes(p)),
+        lazy.every(deployedLazy),
         lazy.join(", "));
     }
     const cronSh = read("scripts/daily_update.sh");

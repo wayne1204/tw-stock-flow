@@ -18,7 +18,9 @@
   // 成交量: the last 5 sessions' mean volume against the 20 sessions before them
   const VOL_UP = 1.5, VOL_DOWN = 0.7;
   const LOCK_UP = 1.095, LOCK_DOWN = 0.905;
-  const DELISTED_SESSIONS = 10;    // trailing market sessions without trades => permanently delisted
+  // Calendar-day gap matching pipeline/stock_files.py DELISTED_AFTER_DAYS when
+  // an explicit `s.delisted` flag is not present on the stock object.
+  const DELISTED_AFTER_DAYS = 10;
   const MAX_WEEK_GAP = 9;          // days between two TDCC snapshots read as one week
   // TDCC shows a split's or stock dividend's new share count days to weeks after
   // the ex-date (seen up to 65 days): a week near one compares two share bases
@@ -102,8 +104,24 @@
     for (const e of s.dividends || []) {
       if (has(e.sharesRatio) && e.sharesRatio !== 1)
         out.push({ date: e.date, t: Date.parse(e.date), ratio: e.sharesRatio });
+      else if (typeof e.kind === "string" && e.kind.includes("權"))
+        // Ex-rights without a fetched sharesRatio still alters TDCC share
+        // counts (triggers ADJ_WINDOW skip without distorting cap rescaling).
+        out.push({ date: e.date, t: Date.parse(e.date), ratio: 1 });
     }
     return out;
+  }
+
+  const calEndCache = new WeakMap();
+  function calEndMs(calIx) {
+    let ms = calEndCache.get(calIx);
+    if (ms === undefined) {
+      let last = null;
+      for (const d of calIx.keys()) last = d;
+      ms = last ? Date.parse(last) : NaN;
+      calEndCache.set(calIx, ms);
+    }
+    return ms;
   }
 
   /**
@@ -147,7 +165,17 @@
         if (ci[i] >= 0) lastTradable = i;
       }
     }
-    const isDelisted = lastTradable >= 0 && calSize - 1 - ci[lastTradable] >= DELISTED_SESSIONS;
+    // Prefer the explicit `delisted` flag written by fetch_stocks.py (same
+    // DELISTED_AFTER_DAYS calendar-day cutoff as stock_files.py) so Python and
+    // JS share one definition; fall back to the calendar-day gap for synthetic
+    // fixtures. Note: a rare prolonged trading suspension at the tail of the
+    // dataset shares this signature until trading resumes.
+    const lastDateMs = lastTradable >= 0 ? Date.parse(rows[lastTradable].date) : NaN;
+    const endMs = typeof s.delisted === "boolean" ? NaN : calEndMs(calIx);
+    const isDelisted = typeof s.delisted === "boolean"
+      ? s.delisted
+      : (!Number.isNaN(lastDateMs) && !Number.isNaN(endMs) &&
+         (endMs - lastDateMs) / 864e5 > DELISTED_AFTER_DAYS);
     const lockedUp = j => {
       const a = rows[j], pc = prevClose[j];
       return !!a && !Number.isNaN(pc) && has(a.open) && has(a.high) && has(a.low) &&
