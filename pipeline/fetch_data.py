@@ -198,11 +198,17 @@ def is_stale(key, payload):
             # to the old, coarser check rather than assume it needs a refetch.
             return key == f"{today.year:04d}{today.month:02d}"
         return fetched_on[:4] + fetched_on[5:7] == key
-    if re.fullmatch(r"\d{8}", key) and payload.get("_empty"):
-        d = parse_twse_date(key)
-        if d is None:
-            return False
-        return (today - date.fromisoformat(d)).days <= EMPTY_RECHECK_DAYS
+    if payload.get("_empty"):
+        if re.fullmatch(r"\d{8}", key):
+            d = parse_twse_date(key)
+            if d is None:
+                return False
+            return (today - date.fromisoformat(d)).days <= EMPTY_RECHECK_DAYS
+        # Per-event detail keys (e.g. TWT49U_DETAIL `5706_20240705`) only exist
+        # for confirmed events; an `_empty` marker means a transient TWSE error
+        # or parse failure and should be retried on a later run.
+        if re.fullmatch(r"[0-9A-Z]+_\d{8}", key):
+            return True
     return False
 
 

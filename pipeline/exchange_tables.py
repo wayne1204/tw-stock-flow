@@ -338,7 +338,10 @@ def slim_twse_div_detail(payload):
 def fetch_twse_div_detail(code, d, rebuild_only=False):
     """
     Free stock dividend per 1,000 shares for a TWSE 除權息 event, fetched from
-    exRight/TWT49UDetail and cached permanently per (code, date).
+    exRight/TWT49UDetail and cached permanently per (code, date) once an OK
+    response is received (`_empty` entries from transient errors are retried).
+    The initial 10-year backfill issues ~700 paced requests once (~10 min);
+    subsequent daily runs are incremental (~0.2/day).
     """
     ymd = d.replace("-", "")
     p = fd.fetch("TWT49U_DETAIL", "exRight/TWT49UDetail",
