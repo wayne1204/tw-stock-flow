@@ -94,6 +94,9 @@
     const m = /(?:^|&)c=([\d.]+)/.exec(location.hash.slice(1));
     if(!m) return null;
     const xs = m[1].split('.').map(Number);
+    // a link from before 成交量 existed: the same combination, 成交量 不限
+    const VOL = DIMS.findIndex(d => d.key === 'volume');
+    if(VOL >= 0 && xs.length === DIMS.length - 1) xs.splice(VOL, 0, 0);
     return xs.length === DIMS.length && xs.every((x, d) => Number.isInteger(x) && x >= 0 && x < SIZES[d]) ? xs : null;
   };
   const rangeFromHash = () => {

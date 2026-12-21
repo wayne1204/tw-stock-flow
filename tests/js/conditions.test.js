@@ -54,14 +54,14 @@ module.exports = {
   async run(t) {
     const res = conditions([A, B, C, E, F, ETF, ...POOL], TAIEX);
     const cell = st => res.cells[cellId(st)];
-    const MARGIN_UP = [0, 1, 0, 0, 0, 0], HOLDERS_UP = [0, 0, 0, 1, 0, 0];
+    const MARGIN_UP = [0, 1, 0, 0, 0, 0, 0], HOLDERS_UP = [0, 0, 0, 0, 1, 0, 0];
 
     t.eq("ETFs are left out", res.stocks, 35);
-    t.eq("405 combinations × 5 size states, 3 horizons", [res.cells.length, res.horizons], [2025, [5, 20, 60]]);
-    t.ok("cell ids round-trip", [0, 7, 123, 404, 2024].every(id => cellId(cellStates(id)) === id));
+    t.eq("1,215 combinations × 5 size states, 3 horizons", [res.cells.length, res.horizons], [6075, [5, 20, 60]]);
+    t.ok("cell ids round-trip", [0, 7, 123, 404, 6074].every(id => cellId(cellStates(id)) === id));
     t.ok("weekly cells are those with a TDCC state",
       !isWeeklyCell(cellId(MARGIN_UP)) && isWeeklyCell(cellId(HOLDERS_UP)));
-    t.eq("dimension order is fixed, size last", DIMS.map(d => d.key), ["inst", "margin", "price", "holders", "big", "size"]);
+    t.eq("dimension order is fixed, size last", DIMS.map(d => d.key), ["inst", "margin", "price", "volume", "holders", "big", "size"]);
 
     const m = cell(MARGIN_UP);
     t.eq("one event: the onset in A; B's locked open and C's thin pool are skipped", m && m.events, 1);
@@ -90,7 +90,7 @@ module.exports = {
       f && (f.m[1] >> 1 & 1) === 1 && (f.pm[1] >> 1 & 1) === 0, JSON.stringify(f));
     const a = res.today.find(r => r.code === "2001");
     t.ok("a stock with fresh TDCC data carries its weekly masks, and the daily masks of that snapshot's session",
-      a.w !== null && Array.isArray(a.wm) && a.wm.length === 4 && Array.isArray(a.pwm), JSON.stringify(a));
+      a.w !== null && Array.isArray(a.wm) && a.wm.length === 5 && Array.isArray(a.pwm), JSON.stringify(a));
     t.ok("F's last-session margin jump is not in its snapshot-day masks (no fresh TDCC week for F)", f.wm === null);
     t.ok("without TDCC share counts no stock has a size tier, so no tier cell has events",
       res.cells.every((c, id) => !c || cellStates(id)[DIMS.length - 1] === 0));
@@ -142,7 +142,7 @@ module.exports = {
     // stock 55 at NT$120 is now among the 50 largest, so ranks move with the price
     const now = sizeTiers(MKT, calIx, N);
     t.eq("a rally lifts a stock into 大型, one drops out", [now.get(MKT[55].code)[N - 1], now.get(MKT[49].code)[N - 1]], [1, 2]);
-    t.ok("today's daily masks carry the size state", r2.today.every(r => r.m[3] === 1 << now.get(r.code)[N - 1]));
+    t.ok("today's daily masks carry the size state", r2.today.every(r => r.m[4] === 1 << now.get(r.code)[N - 1]));
     // the stock files one session ahead of the TAIEX calendar: the last tier carries
     // look-back windows
     t.eq("windows: 10 / 5 / 3 years, the longest first", RANGES.map(r => r.key), ["10y", "5y", "3y"]);
@@ -160,6 +160,21 @@ module.exports = {
       cellIn(late, zero).events < cellIn(rw.ranges[0], zero).events && cellIn(late, zero).span[0] === DATES[61] &&
       late.span[0] === DATES[61]);
     t.eq("今日符合 does not depend on the window", rw.today.length, res.today.length);
+    // 成交量: the last 5 sessions' mean against the 20 before them
+    const V = set(flat("6001"), 70, 74, () => ({ volume: 1600 }));      // 5-day mean 1.6×
+    const W = set(flat("6002"), 70, 74, () => ({ volume: 600 }));       // 0.6×
+    const VOL = Core.DIMS.findIndex(d => d.key === "volume");
+    const volEvents = (s, state) => {
+      const p = Core.prepare(s, calIx, null), id = cellId(DIMS.map((_, d) => d === VOL ? state : 0)), out = [];
+      Core.eachEvent(p, (x, i) => { if (x === id) out.push(p.rows[i].date); });
+      return out;
+    };
+    t.eq("量增 starts once the 5-day mean passes 1.5× the 20 sessions before (four 1,600 days make 1,480; five, 1,600)",
+      volEvents(V, 1), [DATES[74]]);
+    t.eq("量縮 starts once it falls under 0.7× (one 600 day: 920; two: 840; three: 760; four: 680)",
+      volEvents(W, 2), [DATES[73]]);
+    t.eq("a flat stock is neither", [volEvents(POOL[0], 1), volEvents(POOL[0], 2)], [[], []]);
+
     // The shared rules (conditions-core.js) the page runs on one stock
     const one = (s, id) => {
       const p = Core.prepare(s, calIx, null), out = [];
@@ -178,6 +193,6 @@ module.exports = {
       [res.pool.dates.length, res.pool.fwd.length, res.pool.fwd[0][60]], [N, 3, +(0.1 / 33).toFixed(4)]);
     const r3 = conditions(MKT, TAIEX.slice(0, -1));
     t.ok("a session past the calendar keeps the stock's last size tier",
-      r3.today.length === 60 && r3.today.every(r => r.m[3] === 1 << now.get(r.code)[N - 2]));
+      r3.today.length === 60 && r3.today.every(r => r.m[4] === 1 << now.get(r.code)[N - 2]));
   }
 };

@@ -105,12 +105,12 @@ module.exports = {
 
       // 條件回測: defaults to the first preset (融資增＋法人買)
       t.ok("condition panel is shown", !doc.getElementById("cond").hidden);
-      t.eq("five condition groups and the size filter", doc.querySelectorAll("#cond-ctl [data-dim]").length, 6);
+      t.eq("six condition groups and the size filter", doc.querySelectorAll("#cond-ctl [data-dim]").length, 7);
       t.eq("the size filter comes first", doc.querySelector("#cond-ctl .cond-dim").classList.contains("size"), true);
       t.eq("the first preset is pressed, size 全部",
         [...doc.querySelectorAll("#cond-ctl [data-dim]")].map(g => g.querySelector('[aria-pressed="true"]').dataset.v),
-        ["0", "1", "1", "0", "0", "0"]);
-      t.ok("the URL carries the selection", window.location.hash === "#c=1.1.0.0.0.0", window.location.hash);
+        ["0", "1", "1", "0", "0", "0", "0"]);
+      t.ok("the URL carries the selection", window.location.hash === "#c=1.1.0.0.0.0.0", window.location.hash);
       const pressedPresets = () => [...doc.querySelectorAll('#cond-presets button[aria-pressed="true"]')].map(b => b.dataset.i);
       t.eq("the matching preset chip is highlighted", pressedPresets(), ["0"]);
       doc.querySelector('#cond-presets button[data-i="5"]').click();
@@ -155,14 +155,14 @@ module.exports = {
       doc.querySelector('#cond-rank-bar [data-rh="20"]').click();
       // 市值規模: a filter kept across presets; these stocks have no TDCC
       // share counts, so no tier has events
-      doc.querySelector('#cond-ctl [data-dim="5"] button[data-v="1"]').click();
+      doc.querySelector('#cond-ctl [data-dim="6"] button[data-v="1"]').click();
       t.eq("a size tier prefixes the title", doc.getElementById("cond-title").textContent, "大型股 · 近 5 日上漲");
       t.ok("the ranking names the tier", /^大型股 · /.test(doc.getElementById("cond-rank-hint").textContent));
       doc.querySelector('#cond-presets button[data-i="0"]').click();
-      t.eq("a preset keeps the size filter", window.location.hash, "#c=1.1.0.0.0.1");
+      t.eq("a preset keeps the size filter", window.location.hash, "#c=1.1.0.0.0.0.1");
       doc.querySelector('#cond-presets button[data-i="clear"]').click();
       t.eq("clearing keeps it too", doc.getElementById("cond-title").textContent, "大型股 · 不設條件");
-      doc.querySelector('#cond-ctl [data-dim="5"] button[data-v="0"]').click();
+      doc.querySelector('#cond-ctl [data-dim="6"] button[data-v="0"]').click();
       doc.querySelector('#cond-presets button[data-i="clear"]').click();
       t.eq("clearing shows every stock", doc.getElementById("cond-title").textContent, "全部股票（不設條件）");
       t.ok("the baseline shows no excess or t against itself",
@@ -179,7 +179,8 @@ module.exports = {
     ({ window } = dom); doc = window.document;
     try {
       await sleep(300);
-      t.eq("a #c= link selects its combination", doc.getElementById("cond-title").textContent, "近 5 日下跌");
+      t.eq("a #c= link from before 成交量 existed selects its combination, 成交量 不限",
+        [doc.getElementById("cond-title").textContent, window.location.hash], ["近 5 日下跌", "#c=0.0.2.0.0.0.0"]);
     } finally {
       window.close();
     }
@@ -204,7 +205,7 @@ module.exports = {
       const boot = hash => new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: main }),
         { runScripts: "dangerously", resources: new Loader(), pretendToBeVisual: true, virtualConsole: vc,
           url: "http://localhost/backtest.html" + hash });
-      dom = boot("#c=0.0.1.0.0.0");
+      dom = boot("#c=0.0.1.0.0.0.0");
       ({ window } = dom); doc = window.document;
       try {
         await sleep(300);
@@ -231,7 +232,7 @@ module.exports = {
       } finally {
         window.close();
       }
-      dom = boot("#c=0.0.1.0.0.0&r=late");
+      dom = boot("#c=0.0.1.0.0.0.0&r=late");
       ({ window } = dom); doc = window.document;
       try {
         await sleep(400);
@@ -243,7 +244,7 @@ module.exports = {
       }
       // A window whose file is missing: says so and stays on the current one
       delete files["http://localhost/data/market-backtest-late.js"];
-      dom = boot("#c=0.0.1.0.0.0");
+      dom = boot("#c=0.0.1.0.0.0.0");
       ({ window } = dom); doc = window.document;
       try {
         await sleep(300);
@@ -279,13 +280,13 @@ module.exports = {
       }
       // what the page should find: the price-up cell's onsets in this stock
       const calIx = new Map(pool.dates.map((d, i) => [d, i]));
-      const p = Core.prepare(S, calIx, null), PRICE_UP = Core.cellId([0, 0, 1, 0, 0, 0]);
+      const p = Core.prepare(S, calIx, null), PRICE_UP = Core.cellId([0, 0, 1, 0, 0, 0, 0]);
       const want = [];
       Core.eachEvent(p, (id, i) => { if (id === PRICE_UP) want.push(i); });
       const boot = hash => new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: main }),
         { runScripts: "dangerously", resources: new Loader(), pretendToBeVisual: true, virtualConsole: vc,
           url: "http://localhost/backtest.html" + hash });
-      dom = boot(`#c=0.0.1.0.0.2&s=${code}`);
+      dom = boot(`#c=0.0.1.0.0.0.2&s=${code}`);
       ({ window } = dom); doc = window.document;
       try {
         await sleep(400);
@@ -322,7 +323,7 @@ module.exports = {
       } finally {
         window.close();
       }
-      dom = boot("#c=0.0.1.0.0.0&s=0050");
+      dom = boot("#c=0.0.1.0.0.0.0&s=0050");
       ({ window } = dom); doc = window.document;
       try {
         await sleep(300);
@@ -330,7 +331,7 @@ module.exports = {
       } finally {
         window.close();
       }
-      dom = boot("#c=0.0.1.0.0.0&s=1007");
+      dom = boot("#c=0.0.1.0.0.0.0&s=1007");
       ({ window } = dom); doc = window.document;
       try {
         await sleep(300);

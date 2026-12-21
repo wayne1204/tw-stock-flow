@@ -15,6 +15,8 @@
   const HORIZONS = [5, 20, 60];
   const MIN_TURNOVER = 2e7, MIN_PRICE = 10;
   const MIN_MARGIN_BASE = 100;     // lots; a smaller base makes the % change noise
+  // 成交量: the last 5 sessions' mean volume against the 20 sessions before them
+  const VOL_UP = 1.5, VOL_DOWN = 0.7;
   const LOCK_UP = 1.095;
   const MAX_WEEK_GAP = 9;          // days between two TDCC snapshots read as one week
   // TDCC shows a split's new share count days to weeks after trading resumes
@@ -39,6 +41,10 @@
       { label: "不限" },
       { label: "近 5 日上漲", def: "收盤價近 5 日上漲 > 3%" },
       { label: "近 5 日下跌", def: "收盤價近 5 日下跌 > 3%" }] },
+    { key: "volume", label: "成交量", weekly: false, states: [
+      { label: "不限" },
+      { label: "量增", def: `近 5 日均量 > 再前 20 日均量的 ${VOL_UP} 倍` },
+      { label: "量縮", def: `近 5 日均量 < 再前 20 日均量的 ${VOL_DOWN} 倍` }] },
     { key: "holders", label: "股東人數（散戶）", weekly: true, states: [
       { label: "不限" },
       { label: "股東人數增加", def: "集保總股東人數週增 > 1%" },
@@ -60,6 +66,7 @@
   const CELLS = SIZES.reduce((a, b) => a * b, 1);
   const DAILY_DIMS = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
   const HOLDERS = DIMS.findIndex(d => d.key === "holders"), BIG = DIMS.findIndex(d => d.key === "big");
+  const VOLUME = DIMS.findIndex(d => d.key === "volume");
   const SIZE = DIMS.length - 1, NSIZE = SIZES[SIZE];
   if (DIMS[SIZE].key !== "size") throw new Error("the size dimension must be last");
   // A baseline cell: no chip condition, any size state (every pool day)
@@ -142,6 +149,13 @@
       for (let j = i - L + 1; j <= i; j++) { if (!has(rows[j][k])) return null; t += rows[j][k]; }
       return t;
     };
+    // mean of field k over the L sessions from `from` on; null if one is missing
+    const mean = (from, L, k) => {
+      if (from < 0) return null;
+      let t = 0;
+      for (let j = from; j < from + L; j++) { if (!has(rows[j][k])) return null; t += rows[j][k]; }
+      return t / L;
+    };
     const baseVol = i => {
       if (i < 20) return null;
       let t = 0;
@@ -178,6 +192,11 @@
         const c = ret5[i] = r.close / rows[i - 5].close - 1;
         if (c > 0.03) m[2] |= 1 << 1;
         if (c < -0.03) m[2] |= 1 << 2;
+      }
+      const v5 = i >= 24 ? mean(i - 4, 5, "volume") : null, v20 = v5 !== null ? mean(i - 24, 20, "volume") : null;
+      if (v5 !== null && v20) {
+        if (v5 > v20 * VOL_UP) m[VOLUME] |= 1 << 1;
+        if (v5 < v20 * VOL_DOWN) m[VOLUME] |= 1 << 2;
       }
     }
 
@@ -243,6 +262,6 @@
     }
   }
 
-  return { HORIZONS, MIN_TURNOVER, MIN_PRICE, LOCK_UP, DIMS, SIZES, CELLS, DAILY_DIMS, HOLDERS, BIG, SIZE, NSIZE,
+  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, LOCK_UP, DIMS, SIZES, CELLS, DAILY_DIMS, HOLDERS, BIG, SIZE, NSIZE,
     WEEKLY_BASE, isBaseCell, cellId, cellStates, isWeeklyCell, has, r4, matching, prepare, eachEvent, ADJ_WINDOW };
 });
