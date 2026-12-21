@@ -139,6 +139,9 @@
   .favs button[data-code]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .favs button.dragging{opacity:.55;outline:1px dashed var(--ink-3);outline-offset:-1px}
   .favs.sorting,.favs.sorting button{cursor:grabbing}
+  .grp-list:has(button[data-code]) .muted{display:none}
+  .fav-grp.drop-over{border-radius:7px;outline:1px dashed var(--ink-3);outline-offset:2px}
+  .fav-grp.drop-over .grp-hd{color:var(--ink);background:var(--surface-2)}
   .favs .code{color:var(--ink-3);min-width:3.4em;font-variant-numeric:tabular-nums}
   .favs .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .favs .tag{margin-left:auto;font-size:10.5px;color:var(--ink-3)}

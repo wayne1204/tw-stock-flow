@@ -587,6 +587,49 @@ async function accountFlow(t, fx) {
     await sleep(50);
     t.eq("[account] opening a stock from a group makes that group active",
       [chipCodes(), doc.getElementById("btn-fav").textContent], [["9999"], "★ 已自選"]);
+    // Drag a stock across groups: 9999 from AI 股 onto 8888 in 預設 (above it)
+    const dragChip = (fromSel, toEl, y = -10) => {
+      const src = doc.querySelector(fromSel);
+      doc.elementFromPoint = () => toEl;
+      ptr("pointerdown", src, 40); ptr("pointermove", src, y); ptr("pointerup", src, y);
+    };
+    dragChip('#chips .grp-list[data-gi="1"] button[data-code="9999"]',
+      doc.querySelector('#chips .grp-list[data-gi="0"] button[data-code="8888"]'), -10);
+    await sleep(50);
+    t.eq("[account] dragging a stock onto another group moves it there",
+      [window.__api.groups, chipCodes()],
+      [[{ name: "預設", codes: ["9999", "8888"] }, { name: "AI 股", codes: [] }], ["9999", "8888"]]);
+    // Drag 9999 into the now-empty AI 股 group's list area
+    dragChip('#chips .grp-list[data-gi="0"] button[data-code="9999"]',
+      doc.querySelector('#chips .grp-list[data-gi="1"] .muted'), 10);
+    await sleep(50);
+    t.eq("[account] dragging a stock into an empty group moves it there",
+      [window.__api.groups, chipCodes()],
+      [[{ name: "預設", codes: ["8888"] }, { name: "AI 股", codes: ["9999"] }], ["9999"]]);
+    // Fold 預設, then drag 9999 onto its folded header
+    header("預設").click();
+    dragChip('#chips .grp-list[data-gi="1"] button[data-code="9999"]', header("預設"), 10);
+    await sleep(50);
+    t.eq("[account] dragging a stock onto a folded group header moves it there",
+      [window.__api.groups, chipCodes()],
+      [[{ name: "預設", codes: ["8888", "9999"] }, { name: "AI 股", codes: [] }], ["8888", "9999"]]);
+    // Unfold 預設 and drag 9999 back to AI 股, also test deduplication when target already has the stock
+    header("預設").click();
+    dragChip('#chips .grp-list[data-gi="0"] button[data-code="9999"]', header("AI 股"), 10);
+    await sleep(50);
+    t.eq("[account] dragging a stock onto an open group header moves it there",
+      [window.__api.groups, chipCodes()],
+      [[{ name: "預設", codes: ["8888"] }, { name: "AI 股", codes: ["9999"] }], ["9999"]]);
+    // Put 9999 into 預設 too (via ☆), then drag 9999 from 預設 into AI 股 (which already has 9999)
+    header("預設").click(); header("預設").click();  // make 預設 active & open
+    fav.click();
+    await sleep(50);
+    dragChip('#chips .grp-list[data-gi="0"] button[data-code="9999"]',
+      doc.querySelector('#chips .grp-list[data-gi="1"] button[data-code="9999"]'), 10);
+    await sleep(50);
+    t.eq("[account] moving a stock that is already in the target group does not duplicate it",
+      [window.__api.groups, chipCodes()],
+      [[{ name: "預設", codes: ["8888"] }, { name: "AI 股", codes: ["9999"] }], ["9999"]]);
     // Deleting a non-empty group asks for inline confirmation first
     doc.getElementById("btn-grp-del").click();
     t.ok("[account] deleting a non-empty group shows inline confirmation", !doc.getElementById("fav-confirm").hidden);

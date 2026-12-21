@@ -1270,32 +1270,70 @@
     saveCurCodes(codes.includes(code) ? codes.filter(c=>c!==code) : [...codes, code]);
   });
 
-  // Drag a chip to reorder the list. A mouse drags once it moves a few px; a
-  // finger has to hold still for a moment first, so a swipe still scrolls the
-  // chip row on a phone. The new order is saved when the chip is dropped.
+  // Drag a chip to reorder within its group or move it to another group. A
+  // mouse drags once it moves a few px; a finger has to hold still for a
+  // moment first, so a swipe still scrolls the chip row on a phone.
   let drag = null, dropped = {b:null, at:0};
+  const clearDropOver = () => {
+    if(drag && drag.overGrp){
+      drag.overGrp.classList.remove('drop-over');
+      drag.overGrp = null;
+    }
+  };
+  const setDropOver = grp => {
+    if(drag.overGrp === grp) return;
+    clearDropOver();
+    if(grp && +grp.dataset.gi !== drag.from){
+      grp.classList.add('drop-over');
+      drag.overGrp = grp;
+    }
+  };
   const startDrag = () => {
     drag.on = true;
     drag.b.classList.add('dragging'); chips.classList.add('sorting');
-    acct.active = +drag.b.dataset.gi;
+    acct.active = drag.from;
     try { drag.b.setPointerCapture(drag.id); } catch {}
   };
   const endDrag = save => {
     if(!drag) return;
     clearTimeout(drag.t);
+    clearDropOver();
     if(drag.on){
       drag.b.classList.remove('dragging'); chips.classList.remove('sorting');
       dropped = {b:drag.b, at:performance.now()};
-      const next = [...drag.b.parentNode.querySelectorAll('button[data-code]')].map(b=>b.dataset.code);
-      if(save && next.join() !== curCodes().join()) saveCurCodes(next);
-      else renderChips();
+      const from = drag.from;
+      const code = drag.b.dataset.code;
+      const to = drag.foldedTo != null ? drag.foldedTo : +drag.b.parentNode.dataset.gi;
+      if(save && to === from){
+        const next = [...drag.b.parentNode.querySelectorAll('button[data-code]')].map(b=>b.dataset.code);
+        if(next.join() !== acct.groups[from].codes.join()) saveCurCodes(next);
+        else renderChips();
+      } else if(save && to !== from){
+        const nextGroups = acct.groups.map((g, i) => {
+          if(i === from) return {name: g.name, codes: g.codes.filter(c => c !== code)};
+          if(i === to){
+            if(drag.foldedTo != null){
+              return {name: g.name, codes: g.codes.includes(code) ? g.codes.slice() : [...g.codes, code]};
+            }
+            const codes = [...drag.b.parentNode.querySelectorAll('button[data-code]')]
+              .filter(b => b === drag.b || b.dataset.code !== code)
+              .map(b => b.dataset.code);
+            return {name: g.name, codes};
+          }
+          return g;
+        });
+        saveGroups(nextGroups, to);
+      } else {
+        renderChips();
+      }
     }
     drag = null;
   };
   chips.addEventListener('pointerdown', e=>{
     const b = e.target.closest('button[data-code]');
     if(!b || !acct.user || e.button || e.target.closest('.rm')) return;
-    drag = {b, id:e.pointerId, x:e.clientX, y:e.clientY, on:false,
+    drag = {b, from:+b.dataset.gi, id:e.pointerId, x:e.clientX, y:e.clientY,
+      on:false, overGrp:null, foldedTo:null,
       t: e.pointerType === 'mouse' ? 0 : setTimeout(()=>{ if(drag) startDrag(); }, 300)};
   });
   chips.addEventListener('pointermove', e=>{
@@ -1307,13 +1345,27 @@
       if(!drag.on) return;
     }
     const over = document.elementFromPoint(e.clientX, e.clientY);
-    const t = over && over.closest('#chips button[data-code]');
-    const list = drag.b.parentNode;                 // only within its own group
-    if(!t || t === drag.b || t.parentNode !== list) return;
-    const r = t.getBoundingClientRect();
-    const row = getComputedStyle(list).flexDirection === 'row';
-    const after = row ? e.clientX > r.left + r.width/2 : e.clientY > r.top + r.height/2;
-    list.insertBefore(drag.b, after ? t.nextSibling : t);
+    const grp = over && over.closest('#chips .fav-grp');
+    if(!grp){ drag.foldedTo = null; clearDropOver(); return; }
+    const list = grp.querySelector('.grp-list');
+    // Folded group: highlight it and move the stock there on release.
+    if(list.hidden){
+      drag.foldedTo = +grp.dataset.gi;
+      setDropOver(grp);
+      return;
+    }
+    drag.foldedTo = null;
+    setDropOver(grp);
+    const t = over.closest('#chips button[data-code]');
+    if(t && t !== drag.b && t.parentNode === list){
+      const r = t.getBoundingClientRect();
+      const row = getComputedStyle(list).flexDirection === 'row';
+      const after = row ? e.clientX > r.left + r.width/2 : e.clientY > r.top + r.height/2;
+      list.insertBefore(drag.b, after ? t.nextSibling : t);
+    } else if(drag.b.parentNode !== list){
+      const hd = over.closest('#chips .grp-hd');
+      list.insertBefore(drag.b, hd ? list.firstChild : null);
+    }
   });
   chips.addEventListener('pointerup', ()=>endDrag(true));
   chips.addEventListener('pointercancel', ()=>endDrag(false));
