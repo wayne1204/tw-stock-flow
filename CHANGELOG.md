@@ -2,6 +2,14 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.9.1 — 2026-12-21
+
+- `daily_update.sh --margin-only` 補抓融資後同步重建 `market-backtest.js`，修正平日晚間融資條件「最新符合的股票」空白問題，並移除已廢棄的單因子 `aggregate()` 計算
+- 串接上市櫃除權息（`TWT49U` / `exDailyQ`）與上櫃減資（`revivt`）資料，回測與籌碼排行改採還原權息總報酬，且不扭曲交易張數與集保快照區間
+- 建置母體改為納入 2017 年以來曾掛牌之已下市股票以消除存活者偏差；歷史市值依無償配股回推股本、出場遇停牌或一字跌停順延結算，下市改以最後交易日收盤結算
+- 修正條件回測「新」符合在市值篩選下的判定、加入集保週快照時效提示、排行排除事件超額與日曆組合 `t` 值反向者；個股籌碼回測改採滾動歷史五分位並新增「相對同日全市場」基準
+- `./run.sh` 本機抓取改由 `scripts/daily_update.sh` 統一執行
+
 ## v1.9.0 — 2026-12-21: 市值分級與條件回測擴充
 
 - Add 大型 / 中型 / 小型 / 微型 market-cap tiers: market cap on 個股籌碼, a size filter on 籌碼排行, and per-tier baselines in 條件回測
