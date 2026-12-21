@@ -108,8 +108,8 @@ function sizeTiers(stocks, calIx, N) {
 }
 
 
-// Histogram quantiles: 0.05% bins over −95% … +255%, ends clamped
-const BIN = 0.0005, LO = -0.95, NBIN = 7000;
+// Histogram quantiles: 0.1% bins over −95% … +205%, ends clamped
+const BIN = 0.001, LO = -0.95, NBIN = 3000;
 const binOf = v => Math.max(0, Math.min(NBIN - 1, Math.floor((v - LO) / BIN)));
 function quantileOf(hist, n, p) {
   const want = p * n;
@@ -200,7 +200,7 @@ function conditions(stocks, taiex, opts = {}) {
     if (!a) {
       a = { events: 0, first: null, last: null, h: HORIZONS.map(() => ({
         n: 0, up: 0, sum: 0, ex: 0, exUp: 0, hist: new Uint32Array(NBIN),
-        tSum: new Float64Array(N), tCnt: new Uint32Array(N), years: new Map() })) };
+        tSum: new Float32Array(N), tCnt: new Uint16Array(N), years: new Map() })) };
       acc.set(id, a);
     }
     return a;

@@ -203,9 +203,18 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         holders = prev.get("holders") or []
 
     divs = dividend_events(daily, dividends)
+    # A dividend scheduled on a typhoon/closure day takes effect on the next
+    # traded session; map each date forward so infer_splits does not double-count it.
+    traded_dates = [r["date"] for r in daily]
+    div_sessions = set()
+    for e in divs:
+        div_sessions.add(e["date"])
+        nxt = next((d for d in traded_dates if d >= e["date"]), None)
+        if nxt:
+            div_sessions.add(nxt)
     adjs = adjust_events(daily, calendar, adjustments,
                          reference and (lambda d: reference(d, code)),
-                         known={e["date"] for e in divs})
+                         known=div_sessions)
     adj_dates = {e["date"] for e in adjs}
     divs = [e for e in divs if e["date"] not in adj_dates]
 
