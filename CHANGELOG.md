@@ -2,6 +2,14 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.9.0 — 2026-12-21: 市值分級與條件回測擴充
+
+- Add 大型 / 中型 / 小型 / 微型 market-cap tiers: market cap on 個股籌碼, a size filter on 籌碼排行, and per-tier baselines in 條件回測
+- Add a 10 / 5 / 3-year look-back window, a 成交量 condition, and a single-stock filter to 條件回測
+- Sort 條件回測's ranking by 事件, 上漲機率, 平均超額, 正超額年數 or t
+- Extend stock history back to 2017
+- Show 自選 groups on 個股籌碼 as foldable sections
+
 ## v1.8.6 — 2026-12-18
 
 - Remove the 單因子分析 section from 全市場回測 (`backtest.html`), keeping 條件回測 as the sole focus of the page
