@@ -249,6 +249,44 @@ class TestAdjustments(Base):
                   {"date": "2025-06-09", "kind": "減資", "before": 1, "ref": 2, "ratio": 0.5}]
         self.assertEqual(fs.adjust_events(d, self.cal, listed), listed[:1])
 
+    def test_cash_capred_and_tpex_capred_shares_ratio(self):
+        # TWSE cash capital reduction (退還股款): par NT$10 -> sharesRatio = (before - 10)/(ref - 10)
+        p_tw = {"stat": "OK",
+                "fields": ["恢復買賣日期", "股票代號", "名稱", "停止買賣前收盤價格", "恢復買賣參考價", "減資原因"],
+                "data": [["113/04/01", "3308", "聯德", "28.20", "31.26", "退還股款"]]}
+        row_tw = tables.slim_adjust(p_tw)["rows"][0]
+        self.assertEqual(row_tw[:4], ["3308", "2024-04-01", 28.2, 31.26])
+        self.assertAlmostEqual(row_tw[4], (28.2 - 10) / (31.26 - 10), places=5)
+        # TPEx revivt table with 7-digit ROC date and HTML detail
+        p_tp = {"stat": "ok", "tables": [{
+            "fields": ["恢復買賣日期", "股票代號", "名稱", "最後交易日之收盤價格", "減資恢復買賣開始日參考價格", "減資原因", "詳細資料"],
+            "data": [["1130205", "3064", "泰偉", "10.65", "35.50", "彌補虧損",
+                      "<table><tr><th>每壹仟股換發新股票:</th><td>300.00000000&nbsp股</td></tr></table>"]]}]}
+        self.assertEqual(tables.slim_adjust(p_tp)["rows"], [["3064", "2024-02-05", 10.65, 35.5]])
+
+    def test_twse_and_tpex_dividends(self):
+        p_tw = {"stat": "OK",
+                "fields": ["資料日期", "股票代號", "股票名稱", "除權息前收盤價", "除權息參考價",
+                           "權值+息值", "權/息", "漲停價格", "跌停價格", "開盤競價基準", "減除股利參考價"],
+                "data": [
+                    ["113年07月01日", "1101", "台泥", "34.20", "33.20", "1.00", "息", "36.5", "29.9", "33.2", "33.20"],
+                    ["113年06月19日", "3518", "柏騰", "32.00", "31.12", "0.87", "權", "35.2", "28.05", "32.0", "32.00"],  # pure SPO: skipped
+                    ["113年07月10日", "2884", "玉山金", "28.60", "26.00", "2.60", "權", "28.6", "23.4", "26.0", "26.00"],
+                ]}
+        self.assertEqual(tables.slim_twse_dividends(p_tw)["rows"], [
+            ["1101", "2024-07-01", "除息", 34.2, 33.2],
+            ["2884", "2024-07-10", "除權", 28.6, 26.0, 1.1],
+        ])
+        p_tp = {"stat": "ok", "tables": [{
+            "fields": ["除權息日期", "代號", "名稱", "除權息前收盤價", "除權息參考價", "權值", "息值",
+                       "權值+息值", "權/息", "減除股利參考價", "現金股利", "每仟股無償配股"],
+            "data": [["113/06/21", "5904", "寶雅", "526.00", "500.00", "5.0", "21.0", "26.0", "除權息",
+                      "500.00", "21.0", "10.000000"]],
+        }]}
+        self.assertEqual(tables.slim_tpex_dividends(p_tp)["rows"], [
+            ["5904", "2024-06-21", "除權息", 526.0, 500.0, 1.01],
+        ])
+
 
 class TestBrokers(Base):
     def test_parse(self):
@@ -578,6 +616,46 @@ class TestScreener(Base):
         self.assertEqual(files.latest_lots(s), 2000)
         s["holders"].append({"date": "2027-01-15", "lots": 2100})
         self.assertEqual(files.latest_lots(s), 2100)
+        # Cash dividend does NOT skip TDCC snapshots or rescale lots, whereas stock dividend DOES
+        s_cash = self.stock(dividends=[{"date": "2026-10-25", "kind": "除息", "ratio": 1.05}],
+                            holders=[{"date": "2026-10-30", "lots": 1000}])
+        self.assertEqual(files.latest_lots(s_cash), 1000)
+        s_stk = self.stock(dividends=[{"date": "2026-10-20", "kind": "除權", "ratio": 1.1, "sharesRatio": 1.1}],
+                           holders=[{"date": "2026-10-01", "lots": 1000}])
+        self.assertAlmostEqual(files.latest_lots(s_stk), 1100)
+
+    def test_dividend_inside_screener_window_restores_returns_not_lots(self):
+        plain = screener.summarize(self.stock())
+        s = self.stock()
+        # Ex-dividend on the last day: all earlier prices were 1.05x higher on traded tape
+        for d in s["daily"][:-1]:
+            d["close"] = round(d["close"] * 1.05, 6)
+        s["dividends"] = [{"date": s["daily"][-1]["date"], "kind": "除息", "ratio": 1.05}]
+        r = screener.summarize(s)
+        self.assertAlmostEqual(r["chgPct"], plain["chgPct"], places=2)
+        self.assertAlmostEqual(r["ret5"], plain["ret5"], places=2)
+        self.assertEqual(r["f5"], plain["f5"])
+        self.assertEqual(r["mBal"], plain["mBal"])
+
+    def test_delisted_stock_uses_permanent_holders_cache(self):
+        days = ["2025-01-02", "2025-01-03", "2026-10-16"]
+        market = {
+            "2025-01-02": ({"9988": [10, 10, 10, 10, 100], "2330": [100, 100, 100, 100, 1000]}, {}, {}),
+            "2025-01-03": ({"9988": [10, 10, 10, 10, 100], "2330": [100, 100, 100, 100, 1000]}, {}, {}),
+            "2026-10-16": ({"2330": [100, 100, 100, 100, 1000]}, {}, {}),
+        }
+        calls = []
+        def fake_page(source, key, url, encoding, rebuild_only=False, permanent=False, fresh_since=None):
+            calls.append((key, permanent, fresh_since))
+            return None
+        with patch.object(pages, "fetch_page", side_effect=fake_page), \
+             patch.object(files, "load_previous", return_value={}):
+            fs.build_stock("9988", "下市股", days, market, tracked=False)
+            fs.build_stock("2330", "台積電", days, market, tracked=False)
+        self.assertEqual(calls[0][:2], ("9988", True))
+        self.assertIsNone(calls[0][2])
+        self.assertEqual(calls[1][:2], ("2330", False))
+        self.assertIsNotNone(calls[1][2])
 
     def test_sell_streak_and_short_history(self):
         s = self.stock(n=3)

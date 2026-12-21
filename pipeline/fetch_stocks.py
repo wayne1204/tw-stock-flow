@@ -130,12 +130,13 @@ def write_toplist(top, asof, path=TOPLIST):
 # --------------------------------------------------------------------------
 
 def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange="TWSE",
-                broker_from=None, adjustments=None, reference=None):
+                broker_from=None, adjustments=None, dividends=None, reference=None):
     """
     market: {date: (quotes, t86_rows, margin_rows)} shared across stocks.
     `tracked` adds the per-stock broker data (main force, broker tables).
     `broker_from` (ISO date): day tables before it come from the cache only.
     `adjustments`: this code's split / capital-reduction events (tables.fetch_adjustments).
+    `dividends`: this code's ex-rights / ex-dividend events (tables.fetch_dividends).
     `reference(date, code)`: that day's reference price, or None (tables.infer_splits).
     Returns None for a code with no quotes in range.
     """
@@ -190,11 +191,23 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
             "mainForce": main.get(d),
         })
 
+    # A delisted code's TDCC table never changes again: cache any copy permanently
+    # instead of re-polling twsthr every Saturday.
+    delisted = bool(calendar and (date.fromisoformat(calendar[-1])
+                                  - date.fromisoformat(days[-1])).days > files.DELISTED_AFTER_DAYS)
     holders = pages.parse_holders(
         pages.fetch_page("TWSTHR", code, pages.HOLDERS_URL.format(code=code), "utf-8", rebuild_only,
-                   fresh_since=pages.holders_fresh_since()))
+                   permanent=delisted,
+                   fresh_since=None if delisted else pages.holders_fresh_since()))
     if not holders:
         holders = prev.get("holders") or []
+
+    divs = dividend_events(daily, dividends)
+    adjs = adjust_events(daily, calendar, adjustments,
+                         reference and (lambda d: reference(d, code)),
+                         known={e["date"] for e in divs})
+    adj_dates = {e["date"] for e in adjs}
+    divs = [e for e in divs if e["date"] not in adj_dates]
 
     return {
         "code": code, "name": name or prev.get("name") or code, "tracked": tracked,
@@ -203,17 +216,23 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         "start": days[0], "end": days[-1],
         "daily": daily, "holders": holders, "brokers": brokers,
         "brokerDaily": broker_daily,
-        "adjustments": adjust_events(daily, calendar, adjustments,
-                                     reference and (lambda d: reference(d, code))),
+        "adjustments": adjs,
+        "dividends": divs,
     }
 
 
-def adjust_events(daily, calendar, listed, reference=None):
+def adjust_events(daily, calendar, listed, reference=None, known=()):
     """Listed events with sessions on both sides, plus inferred splits."""
     first, last = daily[0]["date"], daily[-1]["date"]
     ev = [e for e in listed or [] if first < e["date"] <= last]
-    ev += tables.infer_splits(daily, calendar, {e["date"] for e in ev}, reference)
+    ev += tables.infer_splits(daily, calendar, {e["date"] for e in ev} | set(known), reference)
     return sorted(ev, key=lambda e: e["date"])
+
+
+def dividend_events(daily, listed):
+    """Ex-rights and ex-dividend events inside the stock's traded span."""
+    first, last = daily[0]["date"], daily[-1]["date"]
+    return sorted((e for e in listed or [] if first < e["date"] <= last), key=lambda e: e["date"])
 
 
 def patch_margin(s, rows):
@@ -364,7 +383,9 @@ def main():
             print(f"  {d}  {i}/{len(calendar)}  {(time.time() - t0) / 60:.1f} min", flush=True)
 
     adjustments = tables.fetch_adjustments(months, args.rebuild)
-    print(f"  {sum(map(len, adjustments.values()))} TWSE split / capital-reduction event(s); "
+    dividends = tables.fetch_dividends(months, args.rebuild)
+    print(f"  {sum(map(len, adjustments.values()))} split / capital-reduction event(s), "
+          f"{sum(map(len, dividends.values()))} ex-rights / dividend event(s); "
           "other splits are inferred from the price gap")
 
     if args.refresh_top:
@@ -381,15 +402,17 @@ def main():
         y2, m2 = y2 - 1, m2 + 12
     broker_from = f"{y2:04d}-{m2:02d}-{today.day:02d}"
 
-    # Today's listing decides the universe; a delisted code drops out of it.
-    latest = next((market[d][0] for d in reversed(calendar) if market[d][0]), {})
+    # Every ordinary stock or ETF that traded anywhere in the window is built
+    # (not only today's listing), so delisted stocks stay in the backtest pool
+    # rather than introducing survivorship bias.
+    ever_listed = {c for d in calendar for c in market[d][0] if UNIVERSE_RE.fullmatch(c)}
     if explicit:
         codes = explicit
     elif args.watchlist_only:
         codes = watchlist
     else:
         codes = list(dict.fromkeys(
-            watchlist + toplist + sorted(c for c in latest if UNIVERSE_RE.fullmatch(c))))
+            watchlist + toplist + sorted(ever_listed)))
     if not codes:
         raise SystemExit("ERROR: no stocks to build. Add codes to stocks.txt.")
     print(f"  building {len(codes)} stock(s), {len(tracked & set(codes))} with broker data "
@@ -409,7 +432,7 @@ def main():
             s = build_stock(code, names.get(code), calendar, market, code in tracked,
                             args.rebuild, exchange="TPEx" if code in otc else "TWSE",
                             broker_from=broker_from, adjustments=adjustments.get(code),
-                            reference=reference)
+                            dividends=dividends.get(code), reference=reference)
         except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
             failed += 1
             print(f"  !! {code} failed: {e}", file=sys.stderr)

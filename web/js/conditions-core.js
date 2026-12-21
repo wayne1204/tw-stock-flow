@@ -17,10 +17,11 @@
   const MIN_MARGIN_BASE = 100;     // lots; a smaller base makes the % change noise
   // 成交量: the last 5 sessions' mean volume against the 20 sessions before them
   const VOL_UP = 1.5, VOL_DOWN = 0.7;
-  const LOCK_UP = 1.095;
+  const LOCK_UP = 1.095, LOCK_DOWN = 0.905;
+  const DELISTED_SESSIONS = 10;    // trailing market sessions without trades => permanently delisted
   const MAX_WEEK_GAP = 9;          // days between two TDCC snapshots read as one week
-  // TDCC shows a split's new share count days to weeks after trading resumes
-  // (seen up to 65 days): a week near one compares two different share bases
+  // TDCC shows a split's or stock dividend's new share count days to weeks after
+  // the ex-date (seen up to 65 days): a week near one compares two share bases
   const ADJ_WINDOW = [-10, 70];
 
   // Each dimension's state 0 is 不限 (any). A day can be in several states of
@@ -87,6 +88,25 @@
   const r4 = v => has(v) ? Math.round(v * 1e4) / 1e4 : null;
 
   /**
+   * Corporate actions that change the issued share count (splits, capital
+   * reductions and stock dividends). Cash dividends (`除息`) do not alter the
+   * share count and are excluded here so they neither trigger ADJ_WINDOW skips
+   * nor rescale historical TDCC share counts.
+   */
+  function shareEvents(s) {
+    const out = [];
+    for (const e of s.adjustments || []) {
+      const r = has(e.sharesRatio) ? e.sharesRatio : (has(e.ratio) ? e.ratio : 1);
+      out.push({ date: e.date, t: Date.parse(e.date), ratio: r });
+    }
+    for (const e of s.dividends || []) {
+      if (has(e.sharesRatio) && e.sharesRatio !== 1)
+        out.push({ date: e.date, t: Date.parse(e.date), ratio: e.sharesRatio });
+    }
+    return out;
+  }
+
+  /**
    * Every cell whose chosen states are all true for one set of state masks
    * (bit s of masks[d] set = state s of dimension d holds). Memoized: there
    * are only a few thousand distinct mask sets.
@@ -113,16 +133,59 @@
    */
   function prepare(s, calIx, tierAt) {
     const rows = B.restore(s, true);
-    const n = rows.length;
+    const n = rows.length, calSize = calIx.size;
     const ci = rows.map(r => calIx.has(r.date) ? calIx.get(r.date) : -1);
-    // the stock's row on market session ci[i] + k, if it traded then
-    const at = (i, k) => {
+    const tradable = r => !!r && has(r.open) && has(r.close) && r.open > 0 && r.close > 0 &&
+      (!has(r.volume) || r.volume > 0);
+    // Most recent valid close before row i (already restored for splits & dividends)
+    const prevClose = new Float64Array(n).fill(NaN);
+    let lastClose = NaN, lastTradable = -1;
+    for (let i = 0; i < n; i++) {
+      prevClose[i] = lastClose;
+      if (has(rows[i].close) && rows[i].close > 0 && (!has(rows[i].volume) || rows[i].volume > 0)) {
+        lastClose = rows[i].close;
+        if (ci[i] >= 0) lastTradable = i;
+      }
+    }
+    const isDelisted = lastTradable >= 0 && calSize - 1 - ci[lastTradable] >= DELISTED_SESSIONS;
+    const lockedUp = j => {
+      const a = rows[j], pc = prevClose[j];
+      return !!a && !Number.isNaN(pc) && has(a.open) && has(a.high) && has(a.low) &&
+        a.open >= pc * LOCK_UP && a.open === a.high && a.open === a.low;
+    };
+    const lockedDown = j => {
+      const b = rows[j], pc = prevClose[j];
+      return !!b && !Number.isNaN(pc) && has(b.open) && has(b.high) && has(b.low) && has(b.close) &&
+        b.close <= pc * LOCK_DOWN && b.open === b.high && b.close === b.low;
+    };
+
+    // Entry must happen on the exact next market session ci[i] + 1
+    const atExact = (i, k) => {
       if (ci[i] < 0) return -1;
-      for (let j = i + 1; j < n && ci[j] <= ci[i] + k; j++) if (ci[j] === ci[i] + k) return j;
+      const target = ci[i] + k;
+      for (let j = i + 1; j < n && ci[j] <= target; j++) if (ci[j] === target) return j;
       return -1;
     };
-    const entry = rows.map((_, i) => at(i, 1));
-    const exit = HORIZONS.map(h => rows.map((_, i) => at(i, h)));
+    const entry = rows.map((_, i) => {
+      const j = atExact(i, 1);
+      return j >= 0 && tradable(rows[j]) ? j : -1;
+    });
+    // Exit targets ci[i] + h; if halted or locked limit-down then, defer to the
+    // first resumed / unlocked session. A stock that permanently delisted before
+    // ci[i] + h settles at its final tradable close instead of vanishing.
+    const resolveExit = (i, h) => {
+      const e = entry[i];
+      if (ci[i] < 0 || e < 0) return -1;
+      const target = ci[i] + h;
+      if (target >= calSize) return -1;
+      for (let j = e + 1; j < n; j++) {
+        if (ci[j] < target) continue;
+        if (has(rows[j].close) && rows[j].close > 0 && (!has(rows[j].volume) || rows[j].volume > 0) &&
+            !lockedDown(j)) return j;
+      }
+      return isDelisted && lastTradable >= e ? lastTradable : -1;
+    };
+    const exit = HORIZONS.map(h => rows.map((_, i) => resolveExit(i, h)));
     const fwd = HORIZONS.map((_, k) => rows.map((_, i) => {
       const a = rows[entry[i]], b = rows[exit[k][i]];
       return a && b && has(a.open) && a.open > 0 && has(b.close) ? b.close / a.open - 1 : null;
@@ -132,15 +195,16 @@
     let tv = 0;
     for (let i = 0; i < n; i++) {
       const r = rows[i];
-      tv += has(r.volume) && has(r.close) ? r.volume * 1000 * r.close : 0;
-      if (i >= 20) { const q = rows[i - 20]; tv -= has(q.volume) && has(q.close) ? q.volume * 1000 * q.close : 0; }
-      liq[i] = i >= 19 && tv / 20 >= MIN_TURNOVER && has(r.close) && r.close >= MIN_PRICE;
+      // Liquidity screen uses actual traded turnover & unadjusted close price
+      const raw = r.raw || r;
+      tv += has(raw.volume) && has(raw.close) ? raw.volume * 1000 * raw.close : 0;
+      if (i >= 20) {
+        const q = rows[i - 20].raw || rows[i - 20];
+        tv -= has(q.volume) && has(q.close) ? q.volume * 1000 * q.close : 0;
+      }
+      liq[i] = i >= 19 && tv / 20 >= MIN_TURNOVER && has(raw.close) && raw.close >= MIN_PRICE;
     }
-    const locked = i => {
-      const a = rows[entry[i]], p = rows[i];
-      return !!a && has(a.open) && has(p.close) && a.open >= p.close * LOCK_UP && a.open === a.low;
-    };
-    const pool = rows.map((_, i) => liq[i] && entry[i] >= 0 && fwd[0][i] !== null && !locked(i));
+    const pool = rows.map((_, i) => liq[i] && entry[i] >= 0 && fwd[0][i] !== null && !lockedUp(entry[i]));
 
     // Daily state masks
     const sum = (i, L, k) => {
@@ -202,7 +266,7 @@
 
     // TDCC snapshots on this stock's sessions, each against the one before
     const ix = new Map(rows.map((r, i) => [r.date, i]));
-    const adj = (s.adjustments || []).map(e => Date.parse(e.date));
+    const adj = shareEvents(s).map(e => e.t);
     const weeks = [];
     (s.holders || []).forEach((h, k, hs) => {
       const i = ix.get(h.date), p = hs[k - 1];
@@ -224,7 +288,7 @@
       weeks.push({ k, i, date: h.date, w });
     });
 
-    return { rows, n, ci, entry, exit, fwd, liq, pool, masks, ret5, weeks, tier };
+    return { rows, n, ci, entry, exit, fwd, liq, pool, masks, ret5, weeks, tier, prevClose };
   }
 
   // Weekly baseline id, past the last cell: every pool day on a TDCC snapshot
@@ -262,6 +326,7 @@
     }
   }
 
-  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, LOCK_UP, DIMS, SIZES, CELLS, DAILY_DIMS, HOLDERS, BIG, SIZE, NSIZE,
-    WEEKLY_BASE, isBaseCell, cellId, cellStates, isWeeklyCell, has, r4, matching, prepare, eachEvent, ADJ_WINDOW };
+  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, LOCK_UP, LOCK_DOWN, DIMS, SIZES, CELLS, DAILY_DIMS,
+    HOLDERS, BIG, SIZE, NSIZE, WEEKLY_BASE, isBaseCell, cellId, cellStates, isWeeklyCell, has, r4,
+    shareEvents, matching, prepare, eachEvent, ADJ_WINDOW };
 });

@@ -6,7 +6,7 @@
  */
 "use strict";
 
-const { forwardReturns, spearman, summarize, factorSeries, run } = require("../../web/js/backtest.js");
+const { restore, forwardReturns, spearman, summarize, factorSeries, run } = require("../../web/js/backtest.js");
 
 // Sessions from explicit [open, close] pairs; dates are only labels here.
 const bars = pairs => pairs.map(([o, c], i) => ({
@@ -138,5 +138,55 @@ module.exports = {
     t.eq("effN < 10 is insufficient (樣本不足)", at(60).status, "insufficient");
     t.eq("weekly samples overlap by horizon ÷ 5 weeks", at(20, true).effN, 50);
     t.eq("a weekly sample shorter than its horizon is not overlapped", at(5, true).effN, 200);
+
+    // ── Dividends, locked bars, halted exits, pool benchmark & walk-forward ──
+    {
+      // Cash dividend rescales backtest prices (chips=true) without touching lots or K-chart restore(s)
+      const s = {
+        daily: [
+          { date: "2024-07-01", open: 100, high: 100, low: 100, close: 100, volume: 1000, marginBalance: 500 },
+          { date: "2024-07-02", open: 95, high: 95, low: 95, close: 95, volume: 1000, marginBalance: 500 }
+        ],
+        adjustments: [],
+        dividends: [{ date: "2024-07-02", kind: "除息", before: 100, ref: 95, ratio: +(100 / 95).toFixed(6) }]
+      };
+      t.eq("K-chart restore(s) without chips leaves cash dividends unadjusted", restore(s)[0].close, 100);
+      const adj = restore(s, true);
+      t.near("backtest restore(s, true) restores pre-dividend price to total-return basis", adj[0].close, 95, 1e-2);
+      t.eq("cash dividend leaves lot fields untouched", [adj[0].volume, adj[0].marginBalance], [1000, 500]);
+
+      // Locked limit-up entry skipped; halted & locked limit-down exits deferred
+      const series = [
+        { date: "2024-03-01", open: 100, high: 100, low: 100, close: 100, volume: 500 },
+        { date: "2024-03-04", open: 110, high: 110, low: 110, close: 110, volume: 500 }, // locked limit-up entry for day 0
+        { date: "2024-03-05", open: 110, high: 112, low: 108, close: 110, volume: 500 }, // normal entry for day 1
+        { date: "2024-03-06", open: null, high: null, low: null, close: null, volume: 0 }, // halted on day 1's 2-day exit
+        { date: "2024-03-07", open: 99, high: 99, low: 99, close: 99, volume: 100 },     // locked limit-down (-10% from 110)
+        { date: "2024-03-08", open: 95, high: 96, low: 92, close: 93.5, volume: 800 }    // unlocked exit!
+      ];
+      const fw = forwardReturns(series, 2);
+      t.eq("locked limit-up open on t+1 yields null (unbuyable)", fw[0], null);
+      t.near("halted + locked limit-down exit defers to first unlocked close", fw[1], 93.5 / 110 - 1, 1e-12);
+
+      // Equal-weighted pool benchmark subtraction
+      const pRows = [
+        { date: "2024-04-01", open: 100, high: 100, low: 100, close: 100, volume: 500 },
+        { date: "2024-04-02", open: 100, high: 102, low: 99, close: 101, volume: 500 },
+        { date: "2024-04-03", open: 101, high: 103, low: 100, close: 102, volume: 500 },
+        { date: "2024-04-04", open: 102, high: 104, low: 101, close: 103, volume: 500 },
+        { date: "2024-04-05", open: 103, high: 105, low: 102, close: 104, volume: 500 },
+        { date: "2024-04-08", open: 104, high: 112, low: 104, close: 110, volume: 500 }
+      ];
+      const pool = { dates: pRows.map(r => r.date), fwd: [[0.03, 0, 0, 0, 0, 0], [], []] };
+      t.near("pool relative return subtracts pool.fwd[hIdx][signalCalIdx]",
+        forwardReturns(pRows, 5, pool)[0], (110 / 100 - 1) - 0.03, 1e-12);
+
+      // Walk-forward quintiles: immune to a regime shift in later factor values
+      const wfX = [...Array.from({ length: 50 }, (_, i) => i % 5), ...Array.from({ length: 50 }, (_, i) => 1000 + (i % 5))];
+      const wfY = wfX.map(x => (x % 5) * 0.01);
+      const wf = summarize(wfX, wfY, { horizon: 1, walkForward: true });
+      t.ok("walk-forward quintiles bucket early samples against past history, not future regime levels",
+        wf.quintiles.every(q => q.n > 0) && wf.spread > 0.025, JSON.stringify(wf.quintiles));
+    }
   }
 };

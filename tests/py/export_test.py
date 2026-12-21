@@ -347,10 +347,13 @@ class TestAnnouncements(Base):
 class TestBackfill(Base):
     def test_cut_at_drops_later_rows_and_events(self):
         s = dict(stock("2330", "台積電"), adjustments=[{"date": "2026-11-20", "ratio": 2.0},
-                                                      {"date": "2026-11-24", "ratio": 4.0}])
+                                                      {"date": "2026-11-24", "ratio": 4.0}],
+                 dividends=[{"date": "2026-11-20", "ratio": 1.02},
+                            {"date": "2026-11-24", "ratio": 1.05}])
         t = ex.cut_at(s, "2026-11-20")
         self.assertEqual([r["date"] for r in t["daily"]], ["2026-11-19", "2026-11-20"])
         self.assertEqual(t["adjustments"], [{"date": "2026-11-20", "ratio": 2.0}])
+        self.assertEqual(t["dividends"], [{"date": "2026-11-20", "ratio": 1.02}])
         self.assertEqual(len(s["daily"]), 3)        # the original is untouched
         self.assertEqual(ex.cut_at({}, "2026-11-20"), {})
 

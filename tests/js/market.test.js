@@ -1,12 +1,12 @@
 /**
- * The whole-market backtest: pipeline/build_market_backtest.js's aggregate()
- * over synthetic stocks, then backtest.html booted in jsdom on its output.
+ * The whole-market backtest: pipeline/build_market_backtest.js's payload
+ * builder over synthetic stocks, then backtest.html booted in jsdom.
  */
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
-const { aggregate, splitRanges } = require("../../pipeline/build_market_backtest.js");
+const { buildMarketBacktest, splitRanges } = require("../../pipeline/build_market_backtest.js");
 const { conditions } = require("../../pipeline/conditions.js");
 
 const { read, inlinePage } = require("./page.js");
@@ -53,7 +53,7 @@ function buildHtml(data) {
 }
 
 module.exports = {
-  name: "market backtest — aggregate & backtest.html",
+  name: "market backtest — buildMarketBacktest & backtest.html",
 
   needs() {
     try { require.resolve("jsdom"); require.resolve("echarts/dist/echarts.min.js"); }
@@ -62,20 +62,13 @@ module.exports = {
   },
 
   async run(t) {
-    const res = aggregate(STOCKS, FLAT);
-    const raw5 = res.views["raw-5"];
-    const vol = raw5.find(f => f.key === "volume");
-    t.eq("ETFs and stocks under 120 sessions are left out", res.stocks, 40);
-    t.eq("three horizons, raw and relative", Object.keys(res.views),
-      ["raw-5", "raw-20", "raw-60", "rel-5", "rel-20", "rel-60"]);
-    t.eq("factors keep the fixed order; those without data (or never varying, 投信) are left out",
-      raw5.map(f => f.key), ["ma", "volume", "foreign", "margin"]);
-    t.ok("per-stock IC box runs low to high", vol.box.every((v, i) => !i || v >= vol.box[i - 1]), vol.box.join(" "));
-    t.ok("the cross-section sees the volume lead (IC well above 0)",
-      vol.cross.sessions > 100 && vol.cross.meanIC > 0.9, `${vol.cross.sessions} sessions, IC ${vol.cross.meanIC}`);
-    t.eq("cross-sectional IC is averaged by month", vol.cross.months.map(m => m[0]),
-      ["2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06", "2024-07"]);
-    t.ok("against a flat index, relative equals raw", JSON.stringify(res.views["rel-5"]) === JSON.stringify(raw5));
+    const built = buildMarketBacktest(STOCKS, FLAT);
+    const res = { stocks: built.res.stocks, span: built.res.span };
+    t.eq("ETFs and stocks under 120 sessions are left out", built.res.stocks, 40);
+    t.ok("deprecated single-factor views are no longer shipped in the payload",
+      !("views" in built.res) && !("lookback" in built.res));
+    t.eq("three look-back windows, pool split out", [built.ranges, built.extra.length, built.pool.dates.length],
+      [3, 2, 150]);
 
     const { JSDOM, VirtualConsole } = require("jsdom");
     const errors = [];
@@ -170,6 +163,53 @@ module.exports = {
       t.ok("no errors in the condition panel", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
     } finally {
       window.close();
+    }
+
+    // Tier promotion alone is not marked 新, weekly lag warns when entry passed,
+    // and sign-conflicted t values do not enter positive-excess rankings
+    {
+      const cond = conditions(STOCKS, FLAT);
+      // Stock 0: chip condition (price up, dim 2 state 1) already held yesterday,
+      // only its size tier promoted from 中型 (1<<2) to 大型 (1<<1) today
+      cond.lastWeek = "2024-07-19";
+      cond.today[0].m = [0, 0, 1 << 1, 0, 1 << 1];
+      cond.today[0].pm = [0, 0, 1 << 1, 0, 1 << 2];
+      // Stock 1: chip condition did NOT hold yesterday, already 大型
+      cond.today[1].m = [0, 0, 1 << 1, 0, 1 << 1];
+      cond.today[1].pm = [0, 0, 0, 0, 1 << 1];
+      // Inject two cells with >= 300 events on 20d: one consistent (ex > 0, t = +3.5),
+      // one sign-conflicted (ex > 0, t = -3.8 from clustered sessions)
+      const Core = require("../../web/js/conditions-core.js");
+      const idOk = Core.cellId([1, 0, 0, 0, 0, 0, 0]), idFlip = Core.cellId([2, 0, 0, 0, 0, 0, 0]);
+      const mkH = (ex, tVal) => ({ n: 400, up: 0.55, mean: 0.03, q: [-0.05, -0.01, 0.01, 0.05, 0.1], ex, exUp: 0.54, t: tVal, years: [[2024, 400, 0.55, ex]] });
+      cond.cells[idOk] = { events: 400, span: cond.span, h: [mkH(0.02, 3.5), mkH(0.02, 3.5), mkH(0.02, 3.5)] };
+      cond.cells[idFlip] = { events: 400, span: cond.span, h: [mkH(0.02, -3.8), mkH(0.02, -3.8), mkH(0.02, -3.8)] };
+      dom = new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: cond }),
+        { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+          url: "http://localhost/backtest.html#c=0.0.1.0.0.0.1" });
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(300);
+        const chip0 = [...doc.querySelectorAll("#cond-today a.chip")].find(a => a.textContent.includes(cond.today[0].code));
+        const chip1 = [...doc.querySelectorAll("#cond-today a.chip")].find(a => a.textContent.includes(cond.today[1].code));
+        t.ok("size-tier promotion alone is not marked 新 when the chip condition already held",
+          chip0 && !chip0.querySelector(".new") && chip1 && !!chip1.querySelector(".new"));
+        // Switch size back to 全部 and check positive-excess ranking excludes t = -3.8
+        doc.querySelector('#cond-ctl [data-dim="6"] button[data-v="0"]').click();
+        doc.querySelector('#cond-rank-bar [data-rside="pos"]').click();
+        const rankIds = [...doc.querySelectorAll("#t-cond-rank tbody tr")].map(r => +r.dataset.id);
+        t.ok("positive-excess ranking excludes cells whose calendar-time t is negative",
+          rankIds.includes(idOk) && !rankIds.includes(idFlip), rankIds.join(","));
+        t.ok("strong |t| >= 3 count excludes sign-conflicted cells",
+          doc.getElementById("cond-rank-hint").textContent.includes("有 1 組"),
+          doc.getElementById("cond-rank-hint").textContent);
+        // Weekly condition on a weekday after lastWeek warns that entry passed
+        doc.querySelector('#cond-ctl [data-dim="4"] button[data-v="1"]').click();
+        t.ok("weekly condition warns when lastWeek trails the latest trading day",
+          /進場點已過/.test(doc.getElementById("cond-today").textContent));
+      } finally {
+        window.close();
+      }
     }
 
     // A shared link opens on its combination

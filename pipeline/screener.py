@@ -51,22 +51,34 @@ MIN_AVG_VOL_DAYS = 10
 
 
 def restored_tail(s, n=TAIL):
-    """The last n daily rows, sessions before each adjustment rescaled to today's terms."""
-    events = s.get("adjustments") or []
+    """
+    The last n daily rows, prices rescaled across splits, capital reductions
+    and ex-dividends/ex-rights, and lot fields rescaled across splits and
+    capital reductions (dividends do not alter traded lot counts).
+    """
+    adjs = s.get("adjustments") or []
+    divs = s.get("dividends") or []
     out = []
     for r in (s.get("daily") or [])[-n:]:
-        f = 1.0
-        for e in events:
+        fp = 1.0
+        fl = 1.0
+        for e in adjs:
             if r["date"] < e["date"]:
-                f *= e["ratio"]
-        if f != 1.0:
+                fp *= e["ratio"]
+                fl *= e.get("sharesRatio", e["ratio"])
+        for e in divs:
+            if r["date"] < e["date"]:
+                fp *= e["ratio"]
+        if fp != 1.0 or fl != 1.0:
             r = dict(r)
-            for k in PRICE:
-                if r.get(k) is not None:
-                    r[k] = r[k] / f
-            for k in LOT_FIELDS:
-                if r.get(k) is not None:
-                    r[k] = r[k] * f
+            if fp != 1.0:
+                for k in PRICE:
+                    if r.get(k) is not None:
+                        r[k] = r[k] / fp
+            if fl != 1.0:
+                for k in LOT_FIELDS:
+                    if r.get(k) is not None:
+                        r[k] = r[k] * fl
         out.append(r)
     return out
 

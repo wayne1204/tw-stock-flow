@@ -188,9 +188,14 @@
   // ── helpers ───────────────────────────────────────────
   const pct1 = v => has(v) ? nf(v * 100, 1) + '%' : '—';
   const pp = v => has(v) ? sgn(v * 100, 1) + ' pp' : '—';
-  const tTag = t => !has(t) ? '<span class="tt">t —</span>'
-    : `<span class="tt ${Math.abs(t) >= 3 ? 'strong' : Math.abs(t) >= 2 ? 'edge' : ''}" title="${
-        Math.abs(t) >= 3 ? '|t| ≥ 3：在多組條件中仍較可信' : Math.abs(t) >= 2 ? '2 ≤ |t| < 3：邊緣，條件組合很多，可能是巧合' : '|t| < 2：與隨機無異'}">t ${sgn(t, 2)}</span>`;
+  // Event-weighted excess and calendar-time t can disagree in sign when events
+  // cluster on a few sessions; only consistent directions carry significance.
+  const sameSign = (ex, t) => !has(ex) || !has(t) || ex === 0 || (ex > 0) === (t > 0);
+  const tTag = (t, ex) => !has(t) ? '<span class="tt">t —</span>'
+    : !sameSign(ex, t)
+      ? `<span class="tt" title="事件平均與日曆時間組合方向相反（訊號集中於少數交易日），不具穩定超額">t ${sgn(t, 2)}</span>`
+      : `<span class="tt ${Math.abs(t) >= 3 ? 'strong' : Math.abs(t) >= 2 ? 'edge' : ''}" title="${
+          Math.abs(t) >= 3 ? '|t| ≥ 3：在多組條件中仍較可信' : Math.abs(t) >= 2 ? '2 ≤ |t| < 3：邊緣，條件組合很多，可能是巧合' : '|t| < 2：與隨機無異'}">t ${sgn(t, 2)}</span>`;
   // The baseline of the same tier: every pool day (or TDCC day) of its stocks
   const baseOf = s => isWeekly(s)
     ? (T.weeklyBases ? T.weeklyBases[tierOf(s)] : T.weeklyBase)
@@ -404,7 +409,7 @@
         `</div>` +
         `<div class="tile-foot">平均 <b class="${cls(s.mean)}">${pct(s.mean)}</b>` +
           (isBase ? `（這是${tierOf(st) ? tierName(st) : '所有股票'}的基準，選條件後才有超額與 t 值）`
-            : `（基準 ${pct(b.mean)}） · 超額 <b class="${cls(s.ex)}" data-k="ex">${pct(s.ex)}</b> ${tTag(s.t)}` +
+            : `（基準 ${pct(b.mean)}） · 超額 <b class="${cls(s.ex)}" data-k="ex">${pct(s.ex)}</b> ${tTag(s.t, s.ex)}` +
               ` · 跑贏同日 ${pct1(s.exUp)}`) + `</div>` +
       `</div>`;
     }).join('');
@@ -470,14 +475,17 @@
 
   // 今日符合: daily states from the latest session, TDCC from the latest week
   const holds = (mask, s) => !!mask && ((mask >> s) & 1) === 1;
+  const hasChipCond = () => st.some((s, d) => s && d !== SZ);
   // A condition with a TDCC state is read on the snapshot's own session, as
-  // in the backtest; a daily-only one on the latest session
+  // in the backtest; a daily-only one on the latest session. When `prev` is
+  // true we test whether the *chip* conditions already held on the prior
+  // session/week (ignoring SZ, just as eachEvent's onset ignores tier shifts).
   function matchToday(r, prev){
     const weekly = isWeekly(st);
     const m = weekly ? (prev ? r.pwm : r.wm) : (prev ? r.pm : r.m), w = prev ? r.pw : r.w;
     if(!m) return false;
     return st.every((s, d) => {
-      if(!s) return true;
+      if(!s || (prev && d === SZ)) return true;
       const j = DAILY.indexOf(d);
       if(j >= 0) return holds(m[j], s);
       return !!w && holds(w[WEEKLY.indexOf(d)], s);
@@ -492,8 +500,11 @@
       return;
     }
     const allHits = D.today.filter(r => matchToday(r, false));
-    // new = did not hold on the session (week) before; unknown counts as not new
+    // new = chip conditions did not hold on the session (week) before; a size-only
+    // filter has no chip onset, and unknown prior week counts as not new
+    const chipOn = hasChipCond();
     const isNew = r => {
+      if(!chipOn) return false;
       if(isWeekly(st) && (!r.pw || !r.pwm)) return false;
       return !matchToday(r, true);
     };
@@ -517,11 +528,13 @@
               `<button type="button" data-tsort="${v}" aria-pressed="${todayOpt.sort === v}">${l}</button>`).join('') +
           `</div></div>`
       : '';
+    const weekLag = isWeekly(st) && D.lastWeek && D.span && D.span[1] && D.lastWeek < D.span[1];
     el.innerHTML =
       `<p class="hint">${isWeekly(st)
-        ? `含集保條件：以最新集保週 ${fd(D.lastWeek)} 當天的籌碼判斷（與回測相同），符合 ${nf(allHits.length)} 檔`
+        ? `含集保條件：以最新集保週 ${fd(D.lastWeek)} 當天的籌碼判斷（與回測相同），符合 ${nf(allHits.length)} 檔` +
+          (weekLag ? `（集保於週末更新，此快照對應的次一交易日開盤進場點已過）` : '')
         : `${fd(D.span[1])} 收盤後符合 ${nf(allHits.length)} 檔`}（${fd(D.span[1])} 仍在流動性門檻內）` +
-      `。<b>新</b> = 前一${isWeekly(st) ? '週' : '個交易日'}不符合。僅供觀察，不是買賣訊號。</p>` +
+      `。<b>新</b> = 前一${isWeekly(st) ? '週' : '個交易日'}籌碼條件不符合。僅供觀察，不是買賣訊號。</p>` +
       bar +
       (hits.length ? '<div class="chips">' + hits.slice(0, SHOW).map(r =>
         `<a class="chip stock" href="stock.html#${encodeURIComponent(r.code)}">` +
@@ -549,7 +562,7 @@
     up:     (c, s) => s.up,
     ex:     (c, s) => s.ex,
     pos:    (c, s) => { const p = posYearsOf(s); return p ? p[0] / p[1] + p[1] * 1e-6 : null; },
-    t:      (c, s) => has(s.t) ? Math.abs(s.t) : null
+    t:      (c, s) => has(s.t) ? (sameSign(s.ex, s.t) ? Math.abs(s.t) : -Math.abs(s.t)) : null
   };
   // Every combination's excess t, so one lucky cell is read against the rest
   const rankBar = document.getElementById('cond-rank-bar');
@@ -558,10 +571,10 @@
     const k = Math.max(0, HS.indexOf(rankOpt.h));
     const allRows = T.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t) &&
       tierOf(statesOf(x.id)) === tierOf(st));        // the size filter in force
-    const strong = allRows.filter(x => Math.abs(x.c.h[k].t) >= 3).length;
+    const strong = allRows.filter(x => Math.abs(x.c.h[k].t) >= 3 && sameSign(x.c.h[k].ex, x.c.h[k].t)).length;
     const rows = allRows.filter(x =>
-      rankOpt.side === 'pos' ? x.c.h[k].ex > 0 :
-      rankOpt.side === 'neg' ? x.c.h[k].ex < 0 : true);
+      rankOpt.side === 'pos' ? x.c.h[k].ex > 0 && sameSign(x.c.h[k].ex, x.c.h[k].t) :
+      rankOpt.side === 'neg' ? x.c.h[k].ex < 0 && sameSign(x.c.h[k].ex, x.c.h[k].t) : true);
     const keyOf = RANK_SORT[rankOpt.sort];
     rows.sort((a, b) => {
       const x = keyOf(a.c, a.c.h[k]), y = keyOf(b.c, b.c.h[k]);
@@ -594,7 +607,7 @@
         const s = c.h[k], ss = statesOf(id);
         return `<tr data-id="${id}" class="${id === cur ? 'cur' : ''}"><td>${esc(chipLabel(ss))}${isWeekly(ss) ? ' <span class="badge">週</span>' : ''}</td>` +
           `<td>${nf(c.events)}</td><td>${pct1(s.up)}</td><td class="${cls(s.ex)}">${pct(s.ex)}</td>` +
-          `<td>${posYears(s)}</td><td>${tTag(s.t)}</td></tr>`;
+          `<td>${posYears(s)}</td><td>${tTag(s.t, s.ex)}</td></tr>`;
       }).join('') + '</tbody>';
     if(rankMore){
       rankMore.hidden = rows.length <= 12;
@@ -633,16 +646,17 @@
 
   const drawNote = () => { document.getElementById('cond-note').textContent =
     `事件 = 條件「開始成立」的那一天（前一個交易日、或前一週集保不成立）。籌碼於收盤後公布，` +
-    `次一交易日開盤進場、第 5 / 20 / 60 個交易日收盤計算報酬；開盤一字漲停買不到則略過。` +
-    `只納入 20 日均成交值 ≥ ${nf(D.rules.minTurnover / 1e8, 1)} 億元、股價 ≥ ${D.rules.minPrice} 元的上市櫃股票（不含 ETF）。` +
+    `次一交易日開盤進場、第 5 / 20 / 60 個交易日收盤計算報酬；開盤一字漲停買不到則略過，` +
+    `到期日遇停牌或一字跌停則順延至恢復交易日結算（期間下市則以最後交易日結算）。` +
+    `只納入 20 日均成交值 ≥ ${nf(D.rules.minTurnover / 1e8, 1)} 億元、股價 ≥ ${D.rules.minPrice} 元的上市櫃普通股（不含 ETF，含歷史已下市股）。` +
     `基準 = 同樣門檻下的所有股票、所有交易日（集保條件則為所有集保公布日）。` +
-    (SZ >= 0 && D.rules.sizeTiers ? `市值規模依訊號日當天的市值排名（收盤價 × 集保總張數，不含 ETF）：` +
+    (SZ >= 0 && D.rules.sizeTiers ? `市值規模依訊號日當天的市值排名（實際股價 × 經分割、減資與無償配股調整之集保股數，不含 ETF）：` +
       `前 ${D.rules.sizeTiers[0]} 大型、${D.rules.sizeTiers[0] + 1}–${D.rules.sizeTiers[1]} 中型、` +
       `${D.rules.sizeTiers[1] + 1}–${D.rules.sizeTiers[2]} 小型、其後微型；選定規模後，基準與超額都只比同規模的股票。` +
-      `集保資料開始前的市值用第一筆集保股數推算。` : '') +
+      `集保資料開始前的市值依第一筆集保股數扣除期間分割、減資與無償配股回推。` : '') +
     `超額 = 報酬減去同一天所有股票的平均報酬，可排除大盤漲跌；t 值以日曆時間組合計算（Newey-West），` +
-    `這裡共有數百組條件，|t| ≥ 3 才算較可信。個股報酬右偏（少數大漲拉高平均），所以連基準的上漲機率都低於 50%、` +
-    `中位數略負，請看與基準的差距。報酬為價格報酬，已還原分割減資、未還原除權息；` +
+    `這裡共有數百組條件，|t| ≥ 3 且與事件超額同向才算較可信。個股報酬右偏（少數大漲拉高平均），所以連基準的上漲機率都低於 50%、` +
+    `中位數略負，請看與基準的差距。報酬為還原權息總報酬（已還原分割、減資與除權息）；` +
     `未計手續費與證交稅（一買一賣約 0.585%）。集保資料約自 ${T.weeklyBase ? fd(T.weeklyBase.span[0]).slice(0, 7) : '—'} 起，期間短，多空循環不完整。` +
     (range !== RANGES[0].key ? `目前只計 ${fd(T.span[0])} 之後的訊號（回測期間：${(RANGES.find(r => r.key === range) || {}).label}）。` : ''); };
   drawNote();
