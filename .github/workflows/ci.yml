@@ -63,8 +63,10 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Room to wait out a long full update run (it has taken up to ~2 h).
-    timeout-minutes: 180
+    # Room to wait out the longest update run (update.yml caps it at 330 min)
+    # and still deploy, within the 360 min job limit. Skipping the deploy while
+    # an update runs would not do: that run checked out the older code.
+    timeout-minutes: 355
     permissions:
       contents: read
       actions: read
