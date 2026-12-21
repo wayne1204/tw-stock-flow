@@ -93,12 +93,6 @@
     font:inherit;font-size:12px;cursor:pointer;padding:0}
   .icon-btn:hover:not(:disabled){color:var(--ink);background:var(--surface-2)}
   .icon-btn:disabled{opacity:.3;cursor:default}
-  .fav-groups{display:flex;flex-wrap:wrap;gap:4px;margin:0 4px 8px}
-  .fav-groups button{appearance:none;border:1px solid var(--line);background:transparent;color:var(--ink-3);
-    padding:2px 8px;border-radius:99px;font:inherit;font-size:11.5px;cursor:pointer;
-    max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .fav-groups button:hover{color:var(--ink);border-color:var(--ink-4)}
-  .fav-groups button[aria-selected="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--ink-3)}
   .fav-edit,.fav-confirm{display:flex;align-items:center;gap:4px;margin:0 4px 8px;font-size:12px;color:var(--ink-2)}
   .fav-edit input{flex:1;min-width:0;background:var(--bg);color:var(--ink);border:1px solid var(--line);
     border-radius:6px;padding:3px 7px;font:inherit;font-size:12px}
@@ -114,11 +108,24 @@
      browser paints it an opaque white box. Matching the scheme keeps it transparent. */
   #gsi{color-scheme:light;padding:0 4px}
   .acct-msg:empty{display:none}
-  .favs{display:flex;flex-direction:column;gap:2px}
-  .favs button{appearance:none;border:0;background:transparent;color:var(--ink-2);width:100%;
+  .favs{display:flex;flex-direction:column;gap:6px}
+  .fav-grp + .fav-grp{border-top:1px solid var(--line);padding-top:6px}
+  .favs .grp-hd{appearance:none;border:0;background:transparent;color:var(--ink-3);width:100%;
+    display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;
+    font:inherit;font-size:12px;letter-spacing:.04em;text-align:left;cursor:pointer}
+  .favs .grp-hd:hover{color:var(--ink);background:var(--surface-2)}
+  .fav-grp.on .grp-hd{color:var(--ink)}
+  .grp-hd .caret{font-size:10px;transition:transform .15s;flex:0 0 auto}
+  .grp-hd[aria-expanded="true"] .caret{transform:rotate(90deg)}
+  .grp-hd .gname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .grp-hd .gnum{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .grp-list{display:flex;flex-direction:column;gap:2px;margin-top:2px}
+  .grp-list[hidden]{display:none}
+  .grp-list .muted{padding:2px 8px}
+  .favs button[data-code]{appearance:none;border:0;background:transparent;color:var(--ink-2);width:100%;
     display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:6px;
     font:inherit;font-size:13px;text-align:left;cursor:pointer}
-  .favs button:hover{color:var(--ink);background:var(--surface-2)}
+  .favs button[data-code]:hover{color:var(--ink);background:var(--surface-2)}
   .favs button[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);box-shadow:inset 2px 0 0 var(--c-up)}
   /* × to drop a stock from the list: on hover, or on the open stock's chip
      where there is no hover (phones). */
@@ -129,7 +136,7 @@
   .favs .rm:hover{color:var(--ink);background:var(--line)}
   .favs button:hover .rm{visibility:visible}
   @media (hover:none){ .favs button[aria-pressed="true"] .rm{visibility:visible} }
-  .favs button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  .favs button[data-code]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .favs button.dragging{opacity:.55;outline:1px dashed var(--ink-3);outline-offset:-1px}
   .favs.sorting,.favs.sorting button{cursor:grabbing}
   .favs .code{color:var(--ink-3);min-width:3.4em;font-variant-numeric:tabular-nums}
@@ -139,10 +146,8 @@
     /* Narrow: the column folds into a block above the page, the list into one swipeable row. */
     .layout.with-side{display:block}
     .side{position:static;max-height:none;margin-bottom:14px}
-    .fav-groups{flex-wrap:nowrap;overflow-x:auto}
-    .fav-groups button{flex:0 0 auto}
-    .favs{flex-direction:row;overflow-x:auto;gap:6px}
-    .favs button{width:auto;flex:0 0 auto;white-space:nowrap;border:1px solid var(--line);border-radius:99px;padding:4px 11px}
+    .grp-list{flex-direction:row;overflow-x:auto;gap:6px}
+    .favs button[data-code]{width:auto;flex:0 0 auto;white-space:nowrap;border:1px solid var(--line);border-radius:99px;padding:4px 11px}
     .favs button[aria-pressed="true"]{box-shadow:none;border-color:var(--ink-3)}
     .favs .code{min-width:0}
     .favs .rm{display:none;margin-left:4px}
@@ -319,7 +324,6 @@
         <button class="icon-btn" id="btn-grp-del" type="button" title="刪除群組" aria-label="刪除群組">✕</button>
       </div>
     </div>
-    <div class="fav-groups" id="fav-groups" hidden role="tablist" aria-label="自選群組"></div>
     <form class="fav-edit" id="fav-edit" hidden>
       <input id="fav-edit-input" type="text" maxlength="20" placeholder="群組名稱" aria-label="群組名稱">
       <button class="btn btn-xs" type="submit">確定</button>

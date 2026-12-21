@@ -492,7 +492,8 @@ async function accountFlow(t, fx) {
   const dom = new JSDOM(buildHtml(fx, API), { runScripts: "dangerously", pretendToBeVisual: true,
     virtualConsole: vc, url: "http://localhost/stock.html" });
   const { window } = dom, doc = window.document;
-  const chipCodes = () => [...doc.querySelectorAll("#chips button")].map(b => b.dataset.code);
+  // The active group's rows; every group is a foldable section in #chips.
+  const chipCodes = () => [...doc.querySelectorAll("#chips .fav-grp.on button[data-code]")].map(b => b.dataset.code);
   try {
     await sleep(1200);
     t.ok("[account] no errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
@@ -541,7 +542,8 @@ async function accountFlow(t, fx) {
       [["8888"], { groups: [{ name: "預設", codes: ["8888"] }] }, "9999 測試股"]);
 
     // ── Watchlist groups: add, add stock, switch, rename, delete ──
-    const groupNames = () => [...doc.querySelectorAll("#fav-groups button")].map(b => b.textContent);
+    const groupNames = () => [...doc.querySelectorAll("#chips .grp-hd .gname")].map(b => b.textContent);
+    const header = name => [...doc.querySelectorAll("#chips .grp-hd")].find(b => b.querySelector(".gname").textContent === name);
     t.eq("[account] starts with one default group and delete disabled",
       [groupNames(), doc.getElementById("btn-grp-del").disabled], [["預設"], true]);
     doc.getElementById("btn-grp-add").click();
@@ -561,6 +563,21 @@ async function accountFlow(t, fx) {
     doc.getElementById("fav-edit").dispatchEvent(new window.Event("submit", { cancelable: true }));
     await sleep(50);
     t.eq("[account] renaming updates the active group", groupNames(), ["預設", "AI 股"]);
+    t.eq("[account] every group is listed at once under its own header",
+      [...doc.querySelectorAll("#chips .grp-list")].map(l => [...l.querySelectorAll("button[data-code]")].map(b => b.dataset.code)),
+      [["8888"], ["9999"]]);
+    header("預設").click();
+    t.eq("[account] a header click picks the group and folds it",
+      [chipCodes(), header("預設").getAttribute("aria-expanded"), doc.querySelector('#chips .grp-list[data-gi="0"]').hidden,
+       JSON.parse(window.localStorage.getItem("atlas-fav-folded"))],
+      [["8888"], "false", true, ["預設"]]);
+    header("預設").click();
+    t.eq("[account] a second click unfolds it", [header("預設").getAttribute("aria-expanded"),
+      doc.querySelector('#chips .grp-list[data-gi="0"]').hidden], ["true", false]);
+    doc.querySelector('#chips .grp-list[data-gi="1"] button[data-code="9999"]').click();
+    await sleep(50);
+    t.eq("[account] opening a stock from a group makes that group active",
+      [chipCodes(), doc.getElementById("btn-fav").textContent], [["9999"], "★ 已自選"]);
     // Deleting a non-empty group asks for inline confirmation first
     doc.getElementById("btn-grp-del").click();
     t.ok("[account] deleting a non-empty group shows inline confirmation", !doc.getElementById("fav-confirm").hidden);
@@ -580,7 +597,7 @@ async function accountFlow(t, fx) {
     doc.getElementById("btn-logout").click();
     await sleep(50);
     t.ok("[account] logout hides the list and asks to sign in",
-      doc.getElementById("chips").hidden && doc.getElementById("fav-groups").hidden &&
+      doc.getElementById("chips").hidden &&
       doc.getElementById("fav-acts").hidden && doc.getElementById("acct-user").hidden &&
       !doc.getElementById("gsi").hidden && !doc.getElementById("fav-signin").hidden && !doc.getElementById("side").hidden);
     fav.click();
