@@ -399,13 +399,16 @@ async function backtestFlow(t) {
   const list = [{ code: "7777", name: "長期股", end: long.end, tracked: true },
                 { code: "9999", name: "測試股", end: short.end, tracked: true }];
   const market = long.daily.map(r => ({ date: r.date, open: 1000, close: 1000 + (+r.date.slice(-2) % 7) * 20 }));
-  const preset = `<script>window.TAIEX_DATA=${JSON.stringify(market)};</script>`;
+  const pool = { dates: long.daily.map(r => r.date),
+    fwd: [long.daily.map(() => 0.005), long.daily.map((_, i) => 0.01 + (i % 5) * 0.002), long.daily.map(() => 0.03)] };
+  const preset = `<script>window.TAIEX_DATA=${JSON.stringify(market)};window.MARKET_BACKTEST_POOL=${JSON.stringify(pool)};</script>`;
   const dom = new JSDOM(buildHtml({ stock: long, other: short, list }, preset), { runScripts: "dangerously",
     pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/stock.html" });
   const { window } = dom, doc = window.document;
   const panel = () => doc.getElementById("bt");
   const rows = () => [...doc.querySelectorAll("#bt-table tbody tr.bt-row")];
   const cell = (key, col) => doc.querySelector(`#bt-table tr[data-key="${key}"] td[data-col="${col}"]`).textContent;
+  const hasText = s => typeof s === "string" && s.length > 0 && s !== "—";
   try {
     await sleep(1200);
     t.eq("[回測] the long stock is open", doc.getElementById("title").textContent, "7777 長期股");
@@ -439,13 +442,19 @@ async function backtestFlow(t) {
     t.eq("[回測] and clicking again folds them", doc.querySelectorAll("#bt-table tr.bt-detail").length, 0);
 
     const raw = cell("ma", "spread");
+    doc.querySelector('#bt-rel button[data-v="pool"]').click();
+    await sleep(50);
+    const poolSpread = cell("ma", "spread");
+    t.ok("[回測] 相對同日全市場 recomputes against the equal-weighted pool",
+      /相對同日全市場/.test(doc.getElementById("bt-note").textContent) && hasText(poolSpread),
+      `${raw} → ${poolSpread}`);
     doc.querySelector('#bt-rel button[data-v="rel"]').click();
     await sleep(50);
     t.ok("[回測] 相對加權指數 recomputes against TAIEX and says so",
       cell("ma", "spread") !== raw && /相對加權指數/.test(doc.getElementById("bt-note").textContent),
       `${raw} → ${cell("ma", "spread")}`);
-    t.ok("[回測] footnotes: full-sample quintiles and no investment advice",
-      /全樣本/.test(panel().textContent) && /不構成投資建議/.test(panel().textContent));
+    t.ok("[回測] footnotes: walk-forward quintiles and no investment advice",
+      /滾動切分/.test(panel().textContent) && /不構成投資建議/.test(panel().textContent));
 
     window.location.hash = "#9999";
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));

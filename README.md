@@ -93,8 +93,8 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 
 - **修正波段**（`web/js/detect.js`）：預設 7% 門檻、收盤價、嚴格收復前高才算一波結束（頁面可即時調整）。提供大盤融資維持率（130% 追繳線）與排除 ETF 視角。
 - **個股與排行**（`fetch_stocks.py` / `screener.py`）：單位一律為張；自動依證交所事件還原分割與減資 K 線。支援 `--start`、`--refresh-top`（重排 `config/top200.txt`）、`--watchlist-only`、`--stocks 2454` 等選項。
-- **籌碼回測**（`web/js/backtest.js` / `pipeline/build_market_backtest.js`）：事件研究而非交易策略。次一交易日開盤進場、第 5 / 20 / 60 日收盤出場，計算 Spearman IC、五分位報酬與橫斷面 IC；已還原分割減資、**未還原除權息**。
-- **條件回測**（`pipeline/conditions.js`，併入 `market-backtest.js`）：預先計算 1,215 組條件組合（法人、融資、股價、成交量、股東人數、大戶持股），各再分 5 種市值規模。事件為條件開始成立日；只納入 20 日均成交值 ≥ 2,000 萬、股價 ≥ 10 元的股票；超額報酬扣除同日全體平均，t 值以日曆時間組合（Newey-West）計算。10 / 5 / 3 年回測期間各自計算；10 年留在 `market-backtest.js`，其餘寫成 `market-backtest-5y.js`、`-3y.js`，切換時才載入。個股・篩選在瀏覽器裡用同一套規則（`web/js/conditions-core.js`）算出單一股票的事件，比較對象是 `market-backtest-pool.js` 的每日全市場平均報酬。
+- **個股籌碼回測**（`web/js/backtest.js`，於 `stock.html`）：事件研究而非交易策略。次一交易日開盤進場（排除一字漲停）、第 5 / 20 / 60 日收盤出場（停牌或一字跌停順延），計算 Spearman IC 與滾動歷史五分位報酬；已還原分割、減資與除權息，可切換相對同日全市場等權或加權指數。
+- **全市場條件回測**（`pipeline/conditions.js` → `market-backtest.js`）：預先計算 1,215 組條件組合（法人、融資、股價、成交量、股東人數、大戶持股），各再分 5 種市值規模；涵蓋 2017 年以來所有曾掛牌之上市櫃普通股（含已下市股，消除存活者偏差），報酬已還原分割、減資與除權息。事件為條件開始成立日；只納入 20 日均成交值 ≥ 2,000 萬、股價 ≥ 10 元的股票；超額報酬扣除同日全體平均，t 值以日曆時間組合（Newey-West）計算。10 / 5 / 3 年回測期間各自計算；10 年留在 `market-backtest.js`，其餘寫成 `market-backtest-5y.js`、`-3y.js`，切換時才載入。個股・篩選在瀏覽器裡用同一套規則（`web/js/conditions-core.js`）算出單一股票的事件，比較對象是 `market-backtest-pool.js` 的每日全市場平均報酬。
 
 ## 帳號與自選（Google 登入）
 

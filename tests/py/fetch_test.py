@@ -143,6 +143,11 @@ class TestParseTwseDate(NetworkGuardedTestCase):
     def test_compact_gregorian_format(self):
         self.assertEqual(fetch_data.parse_twse_date("20260717"), "2026-07-17")
 
+    def test_roc_cjk_and_compact_7_digit_formats(self):
+        self.assertEqual(fetch_data.parse_twse_date("113年07月01日"), "2024-07-01")
+        self.assertEqual(fetch_data.parse_twse_date("1060330"), "2017-03-30")
+        self.assertEqual(fetch_data.parse_twse_date("1130205"), "2024-02-05")
+
     def test_single_digit_month_and_day(self):
         self.assertEqual(fetch_data.parse_twse_date("115/7/7"), "2026-07-07")
 

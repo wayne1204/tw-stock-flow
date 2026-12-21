@@ -398,8 +398,11 @@ def cut_at(s, d):
     if not s:
         return s
     keep = lambda xs: [x for x in xs or [] if x.get("date") and x["date"] <= d]  # noqa: E731
-    return dict(s, daily=keep(s.get("daily")), adjustments=keep(s.get("adjustments")),
-                holders=keep(s.get("holders")))
+    out = dict(s, daily=keep(s.get("daily")), adjustments=keep(s.get("adjustments")),
+               holders=keep(s.get("holders")))
+    if "dividends" in s:
+        out["dividends"] = keep(s.get("dividends"))
+    return out
 
 
 def screeners_for(dates, codes=None, load=files.load_previous):

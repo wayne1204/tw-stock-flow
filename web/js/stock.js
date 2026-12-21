@@ -787,15 +787,26 @@
   // ── 回測 ──────────────────────────────────────────────────
   // Computed only while the panel is open; describes the past, so there is
   // deliberately no "where today's value sits" reading.
-  const bt = {h:20, L:5, ma:20, rel:false, open:null};
+  const bt = {h:20, L:5, ma:20, rel:'raw', open:null};
   const btPanel = document.getElementById('bt'), btBody = document.getElementById('bt-body');
-  // TAIEX only for the relative toggle: a lazy <script>, like the stock files
+  // TAIEX and whole-market pool benchmarks for the relative toggle: lazy <script>s
   function loadTaiex(){
     if(Array.isArray(window.TAIEX_DATA)) return Promise.resolve(window.TAIEX_DATA);
     return new Promise((resolve, reject)=>{
       const s = document.createElement('script');
       s.src = 'data/taiex-daily.js';
       s.onload = () => Array.isArray(window.TAIEX_DATA) ? resolve(window.TAIEX_DATA) : reject();
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+  function loadBacktestPool(){
+    if(window.MARKET_BACKTEST_POOL && Array.isArray(window.MARKET_BACKTEST_POOL.dates))
+      return Promise.resolve(window.MARKET_BACKTEST_POOL);
+    return new Promise((resolve, reject)=>{
+      const s = document.createElement('script');
+      s.src = 'data/market-backtest-pool.js';
+      s.onload = () => window.MARKET_BACKTEST_POOL ? resolve(window.MARKET_BACKTEST_POOL) : reject();
       s.onerror = reject;
       document.head.appendChild(s);
     });
@@ -811,15 +822,25 @@
   }
   function renderBacktest(){
     const note = document.getElementById('bt-note');
+    const relNote = bt.rel === 'pool'
+      ? '，相對同日全市場：扣除同一訊號日全市場流動性合格普通股的等權平均報酬'
+      : bt.rel === 'rel'
+        ? '，相對加權指數：扣除同期加權指數報酬（上市市值加權；上櫃與中小型股可改看相對同日全市場）'
+        : '，原始還原權息總報酬';
     note.textContent = `報酬 = 訊號日（籌碼於收盤後公布）的次一交易日開盤進場、第 ${bt.h} 個交易日收盤出場` +
-      (bt.rel ? '，相對加權指數：扣除同期加權指數報酬（上櫃股票亦同）' : '，原始報酬') +
-      `。分位以全樣本切分，用於描述過去，並非模擬交易。有效樣本 = n ÷ 持有天數（週資料 ÷ 持有週數），` +
+      `（已還原分割、減資與除權息；開盤一字漲停略過，到期遇停牌或一字跌停順延）` + relNote +
+      `。五分位以訊號當下已知的歷史樣本滾動切分（不偷看未來分位分布）。有效樣本 = n ÷ 持有天數（週資料 ÷ 持有週數），` +
       `低於 30 標示樣本少、低於 10 不列數字；相鄰區間重疊，不提供顯著性檢定。` +
       `本面板僅描述歷史關聯，不構成投資建議。`;
     if(!S || !btPanel.open){ btBody.innerHTML = ''; return; }
-    if(!bt.rel) return drawBacktest(null);
-    const code = S.stock.code;
-    const current = () => S && S.stock.code === code && bt.rel && btPanel.open;
+    if(bt.rel === 'raw') return drawBacktest(null);
+    const code = S.stock.code, mode = bt.rel;
+    const current = () => S && S.stock.code === code && bt.rel === mode && btPanel.open;
+    if(mode === 'pool'){
+      return loadBacktestPool().then(p=>{ if(current()) drawBacktest(p); }).catch(()=>{
+        if(current()) btBody.innerHTML = '<p>全市場基準資料載入失敗（<code>data/market-backtest-pool.js</code>，請執行 <code>node pipeline/build_market_backtest.js</code>）。</p>';
+      });
+    }
     loadTaiex().then(m=>{ if(current()) drawBacktest(m); }).catch(()=>{
       if(current()) btBody.innerHTML = '<p>加權指數資料載入失敗（<code>data/taiex-daily.js</code>），無法計算相對報酬。</p>';
     });
@@ -854,7 +875,7 @@
   seg('bt-h', v=>{ bt.h = +v; renderBacktest(); });
   seg('bt-l', v=>{ bt.L = +v; renderBacktest(); });
   seg('bt-ma', v=>{ bt.ma = +v; renderBacktest(); });
-  seg('bt-rel', v=>{ bt.rel = v === 'rel'; renderBacktest(); });
+  seg('bt-rel', v=>{ bt.rel = v; renderBacktest(); });
 
   // ── Date ──────────────────────────────────────────────────
   const dPick = document.getElementById('d-pick');

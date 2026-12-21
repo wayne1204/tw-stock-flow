@@ -103,17 +103,19 @@ def parse_num(raw):
 
 def parse_twse_date(raw):
     """
-    TWSE dates come back either as ROC calendar `115/07/17` or Gregorian
-    `2026/07/17` / `20260717`. Detect rather than hardcode; always return ISO.
+    TWSE / TPEx dates come back as ROC calendar (`115/07/17`, `113年07月01日`,
+    `1130205`) or Gregorian (`2026/07/17`, `20260717`). Detect rather than
+    hardcode; always return ISO.
     """
     if raw is None:
         return None
     s = str(raw).strip()
-    m = re.match(r"^(\d{2,4})[/\-](\d{1,2})[/\-](\d{1,2})$", s)
+    m = (re.match(r"^(\d{2,4})[/\-](\d{1,2})[/\-](\d{1,2})$", s)
+         or re.match(r"^(\d{2,4})年(\d{1,2})月(\d{1,2})日$", s))
     if m:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
     else:
-        m = re.match(r"^(\d{4})(\d{2})(\d{2})$", s)
+        m = re.match(r"^(\d{3,4})(\d{2})(\d{2})$", s)
         if m:
             y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
         else:

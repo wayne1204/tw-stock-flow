@@ -6,8 +6,8 @@
 #   scripts/daily_update.sh --start 2026-01  Narrow the fetch window (see pipeline/fetch_data.py)
 #   scripts/daily_update.sh --bundle         Also rebuild dist/taiex-atlas-standalone.html
 #   scripts/daily_update.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
-#   scripts/daily_update.sh --margin-only    Stocks: patch in the newest margin only (no rebuild,
-#                                           no backtest); for a run after margin is out (~20:45)
+#   scripts/daily_update.sh --margin-only    Stocks: patch in the newest margin and rebuild
+#                                           the market backtest; for a run after margin is out (~20:45)
 #   scripts/daily_update.sh --export         Refresh MOPS filings (pipeline/fetch_announcements.py),
 #                                           then write the day's JSON summary into $DAILY_DATA_DIR
 #                                           (pipeline/export_daily.py), commit and push it
@@ -114,13 +114,28 @@ if ! "$PYTHON" pipeline/fetch_data.py "${START_ARGS[@]}" >>"$LOG" 2>&1; then
   fail "fetch_data.py exited non-zero"
 fi
 
+# backtest.html's whole-market summary, rebuilt from the refreshed stock files
+# (both after the 20:00 full build and after 21:00 --margin-only patches today's
+# margin, which 條件回測 and its 今日符合 matches depend on).
+rebuild_backtest() {
+  NODE="${NODE:-$(command -v node || ls -1d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)}"
+  if [[ -n "$NODE" ]] && "$NODE" pipeline/build_market_backtest.js >>"$LOG" 2>&1; then
+    say "  market backtest rebuilt"
+  else
+    say "  WARNING: build_market_backtest.js failed (see $LOG)"
+    echo "daily_update.sh: build_market_backtest.js failed; backtest.html keeps its last summary" >&2
+  fi
+}
+
 # The watchlist is optional; a failure here is reported but does not block the
 # market-level refresh and deploy below.
 if [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
-  # The rest of each stock file was built by the last full run; only margin
-  # was missing, so skip the rebuild and the backtest (it reads no margin).
+  # The rest of each stock file was built by the last full run; patch in the
+  # evening's margin and rebuild the market backtest so margin conditions and
+  # today's matches reflect the newly published figures.
   if "$PYTHON" pipeline/fetch_stocks.py --margin-only >>"$LOG" 2>&1; then
     say "  stock margin patched"
+    rebuild_backtest
   else
     say "  WARNING: fetch_stocks.py --margin-only exited non-zero (see $LOG)"
     echo "daily_update.sh: fetch_stocks.py --margin-only failed; market data still updated" >&2
@@ -128,15 +143,7 @@ if [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
 elif [[ -s config/stocks.txt ]]; then
   if "$PYTHON" pipeline/fetch_stocks.py >>"$LOG" 2>&1; then
     say "  watchlist stocks refreshed"
-    # backtest.html's whole-market summary, rebuilt from the refreshed files.
-    # Cron's PATH has no nvm, so fall back to the newest nvm node.
-    NODE="${NODE:-$(command -v node || ls -1d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)}"
-    if [[ -n "$NODE" ]] && "$NODE" pipeline/build_market_backtest.js >>"$LOG" 2>&1; then
-      say "  market backtest rebuilt"
-    else
-      say "  WARNING: build_market_backtest.js failed (see $LOG)"
-      echo "daily_update.sh: build_market_backtest.js failed; backtest.html keeps its last summary" >&2
-    fi
+    rebuild_backtest
   else
     say "  WARNING: fetch_stocks.py exited non-zero (see $LOG)"
     echo "daily_update.sh: fetch_stocks.py failed; market data still updated" >&2

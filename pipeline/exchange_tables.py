@@ -7,7 +7,8 @@ market maintenance ratio in fetch_data.py).
   Daily OHLC + volume          MI_INDEX             afterTrading/otc
   Institutional net            T86                  insti/dailyTrade
   Margin balance               MI_MARGN ALL         margin/balance
-  Splits / capital reductions  TWTB8U, TWTAUU       (inferred from the price gap)
+  Splits / capital reductions  TWTB8U, TWTAUU       bulletin/revivt (+ price gap)
+  Ex-rights / ex-dividends     exRight/TWT49U       bulletin/exDailyQ
 
 Each is one request per day for the whole market, cached slimmed down to the
 columns read back (fetch_data.fetch), and shaped the same for both exchanges.
@@ -18,6 +19,7 @@ Note: Chinese string literals below are matched against response payloads
 
 import calendar as calendar_mod
 import os
+import re
 import sys
 
 import fetch_data as fd
@@ -150,25 +152,60 @@ def fetch_quotes_day(ymd, rebuild_only=False):
 ADJUST_SOURCES = {"TWTB8U": ("change/TWTB8U", "面額變更"),
                   "TWTAUU": ("reducation/TWTAUU", "減資")}
 
+NEW_SHARES_RE = re.compile(r"每壹仟股換發新股票.*?([\d,]+(?:\.\d+)?)")
+
+
+def _cash_capred_shares_ratio(before, ref):
+    """
+    Taiwan par value is NT$10, so a cash capital reduction returning 10*(1-s)
+    per share sets ref = (before - 10*(1-s)) / s -> s = (before - 10)/(ref - 10).
+    """
+    if ref == 10:
+        return None
+    s = (before - 10.0) / (ref - 10.0)
+    return round(s, 6) if 0 < s < 1.0 and abs(s - before / ref) > 1e-4 else None
+
 
 def slim_adjust(payload):
     fields = [str(f).strip() for f in payload.get("fields") or []]
+    if not fields:
+        fields, data = _tpex_table(payload)
+    else:
+        data = payload.get("data") or []
     ix = {k: _col(fields, lambda f, k=k: f.startswith(k))
-          for k in ("恢復買賣日期", "股票代號", "停止買賣前收盤價格", "恢復買賣參考價")}
+          for k in ("恢復買賣日期", "股票代號")}
+    ix["before"] = _col(fields, lambda f: f.startswith("停止買賣前收盤價格")
+                        or f.startswith("最後交易日之收盤價格"))
+    ix["ref"] = _col(fields, lambda f: f.startswith("恢復買賣參考價")
+                     or f.startswith("減資恢復買賣開始日參考價格"))
+    reason_i = _col(fields, lambda f: f.startswith("減資原因"))
+    detail_i = _col(fields, lambda f: f.startswith("詳細資料"))
     events = []
     if None in ix.values():
         return _slim_result(events)
-    for r in payload.get("data") or []:
-        y, m, d = str(r[ix["恢復買賣日期"]]).strip().split("/")
-        before, ref = fd.parse_num(r[ix["停止買賣前收盤價格"]]), fd.parse_num(r[ix["恢復買賣參考價"]])
-        if before and ref:
-            events.append([str(r[ix["股票代號"]]).strip(), f"{int(y) + 1911:04d}-{m}-{d}",
-                           before, ref])
+    for r in data:
+        d = fd.parse_twse_date(r[ix["恢復買賣日期"]])
+        before, ref = fd.parse_num(r[ix["before"]]), fd.parse_num(r[ix["ref"]])
+        if not (d and before and ref and before > 0 and ref > 0):
+            continue
+        sr = None
+        if detail_i is not None and detail_i < len(r):
+            m = NEW_SHARES_RE.search(str(r[detail_i]))
+            if m:
+                v = fd.parse_num(m.group(1))
+                if v and v > 0 and abs(v / 1000.0 - before / ref) > 1e-4:
+                    sr = round(v / 1000.0, 6)
+        if sr is None and reason_i is not None and reason_i < len(r) and "退還股款" in str(r[reason_i]):
+            sr = _cash_capred_shares_ratio(before, ref)
+        row = [str(r[ix["股票代號"]]).strip(), d, before, ref]
+        if sr is not None:
+            row.append(sr)
+        events.append(row)
     return _slim_result(events)
 
 
 def fetch_adjustments(months, rebuild_only=False):
-    """{code: [{date, kind, before, ref, ratio}]} over `months` (YYYYMM)."""
+    """{code: [{date, kind, before, ref, ratio, sharesRatio?}]} over `months` (YYYYMM)."""
     out = {}
     for src, (path, kind) in ADJUST_SOURCES.items():
         for ym in months:
@@ -177,9 +214,133 @@ def fetch_adjustments(months, rebuild_only=False):
             p = fd.fetch(src, path, {"startDate": f"{y:04d}{m:02d}01",
                                      "endDate": f"{y:04d}{m:02d}{last:02d}", "response": "json"},
                          f"{y:04d}{m:02d}", rebuild_only, slim=slim_adjust)
-            for code, d, before, ref in (p or {}).get("rows") or []:
-                out.setdefault(code, []).append({"date": d, "kind": kind, "before": before,
-                                                 "ref": ref, "ratio": round(before / ref, 6)})
+            for row in (p or {}).get("rows") or []:
+                code, d, before, ref = row[:4]
+                sr = row[4] if len(row) > 4 else None
+                out.setdefault(code, []).append(
+                    {"date": d, "kind": kind, "before": before, "ref": ref,
+                     "ratio": round(before / ref, 6), **({"sharesRatio": sr} if sr else {})})
+    cache_only = rebuild_only or _tpex["offline"]
+    for ym in months:
+        y, m = int(ym[:4]), int(ym[4:])
+        last = calendar_mod.monthrange(y, m)[1]
+        p = fd.fetch("TPEX_CAPRED", "bulletin/revivt",
+                     {"startDate": f"{y:04d}/{m:02d}/01",
+                      "endDate": f"{y:04d}/{m:02d}/{last:02d}", "response": "json"},
+                     f"{y:04d}{m:02d}", cache_only, slim=slim_adjust,
+                     base=TPEX_BASE, headers=TPEX_HEADERS)
+        for row in (p or {}).get("rows") or []:
+            code, d, before, ref = row[:4]
+            sr = row[4] if len(row) > 4 else None
+            out.setdefault(code, []).append(
+                {"date": d, "kind": "減資", "before": before, "ref": ref,
+                 "ratio": round(before / ref, 6), **({"sharesRatio": sr} if sr else {})})
+    for ev in out.values():
+        ev.sort(key=lambda e: e["date"])
+    return out
+
+
+# --------------------------------------------------------------------------
+# Ex-rights and ex-dividends (除權息): total-return price factor before / ref,
+# where ref is 減除股利參考價 (excluding pure cash rights issues that leave the
+# opening auction reference unchanged), plus sharesRatio where free stock
+# dividends change the issued share count.
+# --------------------------------------------------------------------------
+
+def _div_kind(raw):
+    s = str(raw or "").strip()
+    if "權" in s and "息" in s:
+        return "除權息"
+    return "除權" if "權" in s else "除息"
+
+
+def slim_twse_dividends(payload):
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    date_i = _col(fields, lambda f: f.startswith("資料日期") or f.startswith("除權息日期"))
+    code_i = _col(fields, lambda f: f.startswith("股票代號") or f == "代號")
+    before_i = _col(fields, lambda f: f.startswith("除權息前收盤價"))
+    ex_ref_i = _col(fields, lambda f: f.startswith("除權息參考價"))
+    div_ref_i = _col(fields, lambda f: f.startswith("減除股利參考價"))
+    kind_i = _col(fields, lambda f: f.startswith("權/息"))
+    events = []
+    if None in (date_i, code_i, before_i) or (div_ref_i is None and ex_ref_i is None):
+        return _slim_result(events)
+    for r in payload.get("data") or []:
+        d = fd.parse_twse_date(r[date_i])
+        before = fd.parse_num(r[before_i])
+        div_ref = fd.parse_num(r[div_ref_i]) if div_ref_i is not None and div_ref_i < len(r) else None
+        ex_ref = fd.parse_num(r[ex_ref_i]) if ex_ref_i is not None and ex_ref_i < len(r) else None
+        ref = div_ref if div_ref and div_ref > 0 else ex_ref
+        if not (d and before and ref and before > 0 and ref > 0):
+            continue
+        kind = _div_kind(r[kind_i] if kind_i is not None and kind_i < len(r) else "")
+        sr = round(before / ref, 6) if kind == "除權" and abs(before - ref) > 1e-6 else None
+        if abs(before - ref) <= 1e-6 and not sr:
+            continue
+        row = [str(r[code_i]).strip(), d, kind, before, ref]
+        if sr is not None:
+            row.append(sr)
+        events.append(row)
+    return _slim_result(events)
+
+
+def slim_tpex_dividends(payload):
+    fields, data = _tpex_table(payload)
+    date_i = _col(fields, lambda f: f.startswith("除權息日期") or f.startswith("資料日期"))
+    code_i = _col(fields, lambda f: f == "代號" or f.startswith("股票代號"))
+    before_i = _col(fields, lambda f: f.startswith("除權息前收盤價"))
+    ex_ref_i = _col(fields, lambda f: f.startswith("除權息參考價"))
+    div_ref_i = _col(fields, lambda f: f.startswith("減除股利參考價"))
+    kind_i = _col(fields, lambda f: f.startswith("權/息"))
+    free_i = _col(fields, lambda f: f.startswith("每仟股無償配股"))
+    events = []
+    if None in (date_i, code_i, before_i) or (div_ref_i is None and ex_ref_i is None):
+        return _slim_result(events)
+    for r in data:
+        d = fd.parse_twse_date(r[date_i])
+        before = fd.parse_num(r[before_i])
+        div_ref = fd.parse_num(r[div_ref_i]) if div_ref_i is not None and div_ref_i < len(r) else None
+        ex_ref = fd.parse_num(r[ex_ref_i]) if ex_ref_i is not None and ex_ref_i < len(r) else None
+        ref = div_ref if div_ref and div_ref > 0 else ex_ref
+        if not (d and before and ref and before > 0 and ref > 0):
+            continue
+        free = fd.parse_num(r[free_i]) if free_i is not None and free_i < len(r) else None
+        sr = round(1.0 + free / 1000.0, 6) if free and free > 0 else None
+        kind = _div_kind(r[kind_i] if kind_i is not None and kind_i < len(r) else "")
+        if sr is None and kind == "除權" and abs(before - ref) > 1e-6:
+            sr = round(before / ref, 6)
+        if abs(before - ref) <= 1e-6 and not sr:
+            continue
+        row = [str(r[code_i]).strip(), d, kind, before, ref]
+        if sr is not None:
+            row.append(sr)
+        events.append(row)
+    return _slim_result(events)
+
+
+def fetch_dividends(months, rebuild_only=False):
+    """{code: [{date, kind, before, ref, ratio, sharesRatio?}]} over `months` (YYYYMM)."""
+    out = {}
+    cache_only_tpex = rebuild_only or _tpex["offline"]
+    for ym in months:
+        y, m = int(ym[:4]), int(ym[4:])
+        last = calendar_mod.monthrange(y, m)[1]
+        p_tw = fd.fetch("TWT49U", "exRight/TWT49U",
+                        {"startDate": f"{y:04d}{m:02d}01",
+                         "endDate": f"{y:04d}{m:02d}{last:02d}", "response": "json"},
+                        f"{y:04d}{m:02d}", rebuild_only, slim=slim_twse_dividends)
+        p_tp = fd.fetch("TPEX_EXRIGHT", "bulletin/exDailyQ",
+                        {"startDate": f"{y:04d}/{m:02d}/01",
+                         "endDate": f"{y:04d}/{m:02d}/{last:02d}", "response": "json"},
+                        f"{y:04d}{m:02d}", cache_only_tpex, slim=slim_tpex_dividends,
+                        base=TPEX_BASE, headers=TPEX_HEADERS)
+        for p in (p_tw, p_tp):
+            for row in (p or {}).get("rows") or []:
+                code, d, kind, before, ref = row[:5]
+                sr = row[5] if len(row) > 5 else None
+                out.setdefault(code, []).append(
+                    {"date": d, "kind": kind, "before": before, "ref": ref,
+                     "ratio": round(before / ref, 6), **({"sharesRatio": sr} if sr else {})})
     for ev in out.values():
         ev.sort(key=lambda e: e["date"])
     return out

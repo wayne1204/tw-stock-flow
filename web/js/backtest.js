@@ -14,44 +14,109 @@
   const has = v => v !== null && v !== undefined && !Number.isNaN(v);
 
   /**
-   * A split or capital reduction resumes trading at a reference price, not
-   * the last close. Sessions before it are rescaled to today's terms (price
-   * ÷ close/reference, volume × the same); each such row keeps the traded
-   * figures in `raw`. `chips` rescales the lot-denominated chip fields the
-   * same way (the backtest compares them across the event); the chart shows
-   * them as reported.
+   * Splits and capital reductions (`adjustments`) rescale both prices and
+   * traded lot counts before resumption; when `chips` is true (backtests),
+   * ex-dividends and ex-rights (`dividends`) also rescale prices so returns
+   * and price/MA factors reflect total return without distorting traded lots.
    */
   const CHIP_LOTS = ["foreign", "trust", "dealer", "mainForce", "marginBalance", "marginChange"];
   function restore(s, chips) {
-    const ev = s.adjustments || [];
-    if (!ev.length) return s.daily;
+    const adjs = s.adjustments || [];
+    const divs = chips ? (s.dividends || []) : [];
+    if (!adjs.length && !divs.length) return s.daily;
     const px = (v, f) => has(v) ? +(v / f).toFixed(4) : v;
     const lots = (v, f) => has(v) ? Math.round(v * f) : v;
     return s.daily.map(r => {
-      const f = ev.reduce((a, e) => r.date < e.date ? a * e.ratio : a, 1);
-      if (f === 1) return r;
-      const out = { ...r, open: px(r.open, f), high: px(r.high, f), low: px(r.low, f),
-                    close: px(r.close, f), volume: lots(r.volume, f), raw: r };
-      if (chips) for (const k of CHIP_LOTS) out[k] = lots(r[k], f);
+      let fp = 1, fl = 1;
+      for (const e of adjs) if (r.date < e.date) {
+        fp *= e.ratio;
+        fl *= has(e.sharesRatio) ? e.sharesRatio : e.ratio;
+      }
+      for (const e of divs) if (r.date < e.date) fp *= e.ratio;
+      if (fp === 1 && fl === 1) return r;
+      const out = { ...r, open: px(r.open, fp), high: px(r.high, fp), low: px(r.low, fp),
+                    close: px(r.close, fp), volume: lots(r.volume, fl), raw: r };
+      if (chips && fl !== 1) for (const k of CHIP_LOTS) out[k] = lots(r[k], fl);
       return out;
     });
   }
 
+  const LOCK_UP = 1.095, LOCK_DOWN = 0.905, MAX_ENTRY_GAP_DAYS = 10;
+  const tradable = r => !!r && has(r.open) && has(r.close) && r.open > 0 && r.close > 0 &&
+    (!has(r.volume) || r.volume > 0);
+
   /**
    * Forward return for each session. Chip data for day t is published after
-   * the close, so the first price anyone could trade on it is day t+1's open;
-   * the position is closed at day t+N's close. With `market` (TAIEX rows),
-   * the index's return over the same two sessions is subtracted.
+   * the close, so the first price anyone could trade on it is day t+1's open
+   * (skipped when halted or locked limit-up); the position exits at day t+N's
+   * close (deferred to the first resumed / unlocked session if halted or locked
+   * limit-down). `market` may be TAIEX rows or a pool `{ dates, fwd }`.
    */
   function forwardReturns(rows, N, market) {
-    const byDate = market ? new Map(market.map(r => [r.date, r])) : null;
+    const n = rows.length;
+    const prevClose = new Float64Array(n).fill(NaN);
+    let lastClose = NaN;
+    for (let i = 0; i < n; i++) {
+      prevClose[i] = lastClose;
+      if (has(rows[i].close) && rows[i].close > 0) lastClose = rows[i].close;
+    }
+    const lockedUp = j => {
+      const a = rows[j], pc = prevClose[j];
+      return !!a && !Number.isNaN(pc) && has(a.open) && has(a.high) && has(a.low) &&
+        a.open >= pc * LOCK_UP && a.open === a.high && a.open === a.low;
+    };
+    const lockedDown = j => {
+      const b = rows[j], pc = prevClose[j];
+      return !!b && !Number.isNaN(pc) && has(b.open) && has(b.high) && has(b.low) && has(b.close) &&
+        b.close <= pc * LOCK_DOWN && b.open === b.high && b.close === b.low;
+    };
+
+    const isPool = market && !Array.isArray(market) && Array.isArray(market.dates);
+    const calDates = Array.isArray(market) ? market.map(r => r.date) : isPool ? market.dates : null;
+    const calIx = calDates ? new Map(calDates.map((d, i) => [d, i])) : null;
+    const byDate = Array.isArray(market) ? new Map(market.map(r => [r.date, r])) : null;
+    const poolIdx = isPool ? [5, 20, 60].indexOf(N) : -1;
+    const poolFwd = isPool && poolIdx >= 0 && market.fwd ? market.fwd[poolIdx] : null;
+    const ci = calIx ? rows.map(r => calIx.has(r.date) ? calIx.get(r.date) : -1) : null;
+    const calSize = calDates ? calDates.length : 0;
     const ret = (a, b) => a && b && has(a.open) && has(b.close) && a.open > 0 ? b.close / a.open - 1 : null;
-    return rows.map((_, i) => {
-      const a = rows[i + 1], b = rows[i + N];
-      const own = ret(a, b);
-      if (!byDate || own === null) return own;
-      const m = ret(byDate.get(a.date), byDate.get(b.date));
-      return m === null ? null : own - m;
+
+    return rows.map((r, i) => {
+      let e = -1, x = -1;
+      if (ci) {
+        const c = ci[i];
+        if (c < 0 || c + N >= calSize) return null;
+        for (let j = i + 1; j < n && ci[j] <= c + 1; j++) if (ci[j] === c + 1) { e = j; break; }
+        if (e < 0 || !tradable(rows[e]) || lockedUp(e)) return null;
+        for (let j = e; j < n; j++) {
+          if (ci[j] < c + N) continue;
+          if (has(rows[j].close) && rows[j].close > 0 && (!has(rows[j].volume) || rows[j].volume > 0) &&
+              !lockedDown(j)) { x = j; break; }
+        }
+        if (x < 0) return null;
+      } else {
+        e = i + 1;
+        if (e >= n || !tradable(rows[e]) || lockedUp(e)) return null;
+        const t0 = Date.parse(r.date), t1 = Date.parse(rows[e].date);
+        if (!Number.isNaN(t0) && !Number.isNaN(t1) && (t1 - t0) / 864e5 > MAX_ENTRY_GAP_DAYS) return null;
+        if (i + N >= n) return null;
+        for (let j = i + N; j < n; j++) {
+          if (has(rows[j].close) && rows[j].close > 0 && (!has(rows[j].volume) || rows[j].volume > 0) &&
+              !lockedDown(j)) { x = j; break; }
+        }
+        if (x < 0) return null;
+      }
+      const a = rows[e], b = rows[x], own = ret(a, b);
+      if (own === null) return null;
+      if (byDate) {
+        const m = ret(byDate.get(a.date), byDate.get(b.date));
+        return m === null ? null : own - m;
+      }
+      if (isPool) {
+        const m = poolFwd ? poolFwd[ci[i]] : null;
+        return has(m) ? own - m : null;
+      }
+      return own;
     });
   }
 
@@ -68,6 +133,17 @@
     return out;
   }
 
+  // Average 1-based rank of xs[end] within xs[0..end], for walk-forward quintiles
+  function rankAt(xs, end) {
+    const v = xs[end];
+    let less = 0, eq = 0;
+    for (let j = 0; j <= end; j++) {
+      if (xs[j] < v) less++;
+      else if (xs[j] === v) eq++;
+    }
+    return less + (eq + 1) / 2;
+  }
+
   /** Spearman rank correlation of paired samples; null when either side is constant. */
   function spearman(xs, ys) {
     const rx = ranks(xs), ry = ranks(ys), n = xs.length;
@@ -81,26 +157,36 @@
   }
 
   const THIN = 30, INSUFFICIENT = 10;
+  const WF_MIN_DAILY = 30, WF_MIN_WEEKLY = 10;
 
   /**
    * Statistics for one factor's paired (factor, forward return) samples.
-   * Quintile cut points come from the full sample: this describes the past,
-   * it does not simulate trading it. Consecutive N-day windows share N−1
-   * days, so the effective sample is n ÷ N (n ÷ N/5 for weekly samples);
-   * the status flags read off that, not off n.
+   * With `opts.walkForward`, each sample after a warm-up is bucketed into Q1–Q5
+   * using only factor values observed up to that date (no look-ahead into
+   * future factor distributions). Consecutive N-day windows share N−1 days, so
+   * the effective sample is n ÷ N (n ÷ N/5 for weekly samples).
    *
-   * @param opts  { horizon, weekly }
+   * @param opts  { horizon, weekly, walkForward? }
    */
   function summarize(xs, ys, opts) {
     const n = xs.length;
     const overlap = Math.max(1, opts.weekly ? opts.horizon / 5 : opts.horizon);
     const effN = n / overlap;
-    const r = ranks(xs);
     const qs = Array.from({ length: 5 }, () => ({ sum: 0, n: 0, up: 0 }));
-    for (let i = 0; i < n; i++) {
-      // By average rank, so tied factor values land in the same quintile
-      const q = qs[Math.min(4, Math.floor((r[i] - 0.5) * 5 / n))];
-      q.sum += ys[i]; q.n++; if (ys[i] > 0) q.up++;
+    const wfMin = opts.weekly ? WF_MIN_WEEKLY : WF_MIN_DAILY;
+    if (opts.walkForward && n > wfMin) {
+      for (let i = wfMin; i < n; i++) {
+        const rk = rankAt(xs, i), m = i + 1;
+        const q = qs[Math.min(4, Math.floor((rk - 0.5) * 5 / m))];
+        q.sum += ys[i]; q.n++; if (ys[i] > 0) q.up++;
+      }
+    } else {
+      const r = ranks(xs);
+      for (let i = 0; i < n; i++) {
+        // By average rank, so tied factor values land in the same quintile
+        const q = qs[Math.min(4, Math.floor((r[i] - 0.5) * 5 / n))];
+        q.sum += ys[i]; q.n++; if (ys[i] > 0) q.up++;
+      }
     }
     const quintiles = qs.map(q => ({ n: q.n, mean: q.n ? q.sum / q.n : null }));
     const lo = quintiles[0], hi = quintiles[4];
@@ -126,8 +212,8 @@
     { key: "trust", label: "投信", def: flowDef },
     { key: "margin", label: "融資", def: o => `融資餘額近 ${o.lookback} 日增減 %（基期至少 100 張）` },
     { key: "mainForce", label: "主力", def: o => `近 ${o.lookback} 日主力買賣超 ÷ 前 20 日均量` },
-    // TDCC dates a week by its last business day and publishes it that
-    // evening, so the next session's open is the first tradable price here too
+    // TDCC dates a week by its last business day and publishes it over the
+    // weekend, so Monday's open (the next session) is the first tradable price
     { key: "holders", label: "股東人數變化", weekly: true, def: () => "集保總股東人數週增減 %" },
     { key: "big400", label: "大戶持股比變化", weekly: true, def: () => "> 400 張大戶持股比週增減（百分點）" }
   ];
@@ -137,7 +223,7 @@
    * (after its close). A window with any missing input yields no point rather
    * than a partial sum.
    *
-   * @param rows     split-adjusted daily rows (restore(stock, true))
+   * @param rows     restored daily rows (restore(stock, true))
    * @param holders  weekly TDCC rows
    * @param opts     { lookback: L, ma: 5 | 20 | 60 }
    */
@@ -211,22 +297,22 @@
    * The whole panel: every factor that has data, paired with its forward
    * return and summarized, in FACTORS order.
    *
-   * @param opts  { horizon, lookback, ma, market? }  market = TAIEX rows for
-   *              returns relative to the index
+   * @param opts  { horizon, lookback, ma, market?, walkForward? }
    */
   function run(rows, holders, opts) {
     if (rows.length < MIN_DAYS) return { status: "short", days: rows.length, factors: [] };
     const fwd = forwardReturns(rows, opts.horizon, opts.market);
+    const wf = opts.walkForward !== false;
     const factors = [];
     for (const f of factorSeries(rows, holders, opts)) {
       if (!f.points.length) continue;
       const xs = [], ys = [];
       for (const p of f.points) if (has(fwd[p.i])) { xs.push(p.x); ys.push(fwd[p.i]); }
       factors.push({ key: f.key, label: f.label, def: f.def, weekly: f.weekly,
-                     ...summarize(xs, ys, { horizon: opts.horizon, weekly: f.weekly }) });
+                     ...summarize(xs, ys, { horizon: opts.horizon, weekly: f.weekly, walkForward: wf }) });
     }
     return { status: "ok", days: rows.length, factors };
   }
 
-  return { FACTORS, restore, forwardReturns, spearman, summarize, factorSeries, run };
+  return { FACTORS, LOCK_UP, LOCK_DOWN, restore, forwardReturns, spearman, summarize, factorSeries, run };
 });

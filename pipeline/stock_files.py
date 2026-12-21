@@ -45,24 +45,38 @@ def snapshot_lots(h):
     return None
 
 
+def share_events(s):
+    """Events that change the issued share count (splits, capital reductions, stock dividends)."""
+    out = []
+    for e in s.get("adjustments") or []:
+        r = e.get("sharesRatio", e.get("ratio", 1.0))
+        if r:
+            out.append((e["date"], r))
+    for e in s.get("dividends") or []:
+        r = e.get("sharesRatio")
+        if r and r != 1:
+            out.append((e["date"], r))
+    return out
+
+
 def latest_lots(s):
     """
     The newest usable shares-outstanding figure (lots), on today's basis:
-    a snapshot from before a split or capital reduction is rescaled the way
-    web/js/backtest.js restore() rescales lots; one inside a split's TDCC lag
-    is skipped.
+    a snapshot from before a split, capital reduction or stock dividend is
+    rescaled to today's share count; one inside the TDCC lag window is skipped.
+    Cash dividends do not change the share count and are ignored here.
     """
-    events = s.get("adjustments") or []
+    events = share_events(s)
     for h in reversed(s.get("holders") or []):
         lots = snapshot_lots(h)
         if not lots:
             continue
         t = date.fromisoformat(h["date"])
-        if any(ADJ_WINDOW[0] <= (t - date.fromisoformat(e["date"])).days <= ADJ_WINDOW[1] for e in events):
+        if any(ADJ_WINDOW[0] <= (t - date.fromisoformat(d)).days <= ADJ_WINDOW[1] for d, _ in events):
             continue
-        for e in events:
-            if h["date"] < e["date"]:
-                lots *= e["ratio"]
+        for d, r in events:
+            if h["date"] < d:
+                lots *= r
         return lots
     return None
 

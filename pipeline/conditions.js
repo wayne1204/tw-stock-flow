@@ -29,16 +29,15 @@
  *         close, then close → close, each less the pool's same-day mean), so
  *         overlapping holdings are not counted twice; Newey-West, lag 5.
  *
- * Returns are price returns: splits and capital reductions are restored
- * (backtest.js restore), dividends are not.
+ * Returns are total returns: splits, capital reductions and ex-rights /
+ * ex-dividends are restored (backtest.js restore).
  */
 "use strict";
 
-const B = require("../web/js/backtest.js");
 // The event rules, shared with backtest.html's single-stock view
 const C = require("../web/js/conditions-core.js");
-const { HORIZONS, MIN_TURNOVER, MIN_PRICE, LOCK_UP, ADJ_WINDOW, DIMS, CELLS, DAILY_DIMS, NSIZE, WEEKLY_BASE,
-  isBaseCell, cellId, cellStates, isWeeklyCell, has, r4, prepare, eachEvent } = C;
+const { HORIZONS, MIN_TURNOVER, MIN_PRICE, LOCK_UP, LOCK_DOWN, ADJ_WINDOW, DIMS, CELLS, DAILY_DIMS, NSIZE, WEEKLY_BASE,
+  isBaseCell, cellId, cellStates, isWeeklyCell, has, r4, shareEvents, prepare, eachEvent } = C;
 const NW_LAG = 5, MIN_T_DAYS = 60;
 // Rank cut-offs of 大型 / 中型 / 小型; the rest are 微型. Same cut as
 // web/js/common.js TIERS.
@@ -62,20 +61,19 @@ function rangeStart(lastDate, years) {
 
 /**
  * Market cap on each market session the stock traded (calendar index → NT$),
- * on today's share basis: restored close × shares outstanding from the TDCC
- * snapshot on or before the day (the first one before TDCC history starts),
- * itself rescaled across later splits as restore() rescales lots. Snapshots
- * inside a split's TDCC lag are skipped.
+ * on today's share basis: unadjusted close ÷ cumulative share-count ratio ×
+ * TDCC shares outstanding rescaled across splits, capital reductions and free
+ * stock dividends (cash dividends do not change the share count). Snapshots
+ * inside a share-changing event's TDCC lag are skipped.
  */
 function capSeries(s, rows, calIx, N) {
-  const ev = s.adjustments || [];
-  const adj = ev.map(e => Date.parse(e.date));
+  const ev = shareEvents(s);
   const snaps = [];
   for (const h of s.holders || []) {
     let lots = h.lots || (has(h.holders) && has(h.avgLots) ? h.holders * h.avgLots : null);
     if (!lots) continue;
     const t = Date.parse(h.date);
-    if (adj.some(a => { const lag = (t - a) / 864e5; return lag >= ADJ_WINDOW[0] && lag <= ADJ_WINDOW[1]; })) continue;
+    if (ev.some(e => { const lag = (t - e.t) / 864e5; return lag >= ADJ_WINDOW[0] && lag <= ADJ_WINDOW[1]; })) continue;
     for (const e of ev) if (h.date < e.date) lots *= e.ratio;
     snaps.push({ date: h.date, lots });
   }
@@ -84,16 +82,19 @@ function capSeries(s, rows, calIx, N) {
   let j = 0;
   for (const r of rows) {
     const c = calIx.get(r.date);
-    if (c === undefined || !has(r.close) || !(r.close > 0)) continue;
+    const rawClose = (r.raw || r).close;
+    if (c === undefined || !has(rawClose) || !(rawClose > 0)) continue;
+    let f = 1;
+    for (const e of ev) if (r.date < e.date) f *= e.ratio;
     while (j + 1 < snaps.length && snaps[j + 1].date <= r.date) j++;
-    out[c] = r.close * snaps[j].lots * 1000;
+    out[c] = (rawClose / f) * snaps[j].lots * 1000;
   }
   return out;
 }
 
 /** Each stock's size tier (1 大型 … 4 微型, 0 = no rank) on every market session. */
 function sizeTiers(stocks, calIx, N) {
-  const caps = stocks.map(s => capSeries(s, B.restore(s, true), calIx, N));
+  const caps = stocks.map(s => capSeries(s, s.daily, calIx, N));
   const tiers = stocks.map(() => new Uint8Array(N));
   const ix = stocks.map((_, k) => k);
   for (let c = 0; c < N; c++) {
@@ -107,8 +108,8 @@ function sizeTiers(stocks, calIx, N) {
 }
 
 
-// Histogram quantiles: 0.05% bins over −50% … +100%, ends clamped
-const BIN = 0.0005, LO = -0.5, NBIN = 3000;
+// Histogram quantiles: 0.05% bins over −95% … +255%, ends clamped
+const BIN = 0.0005, LO = -0.95, NBIN = 7000;
 const binOf = v => Math.max(0, Math.min(NBIN - 1, Math.floor((v - LO) / BIN)));
 function quantileOf(hist, n, p) {
   const want = p * n;
@@ -231,8 +232,8 @@ function conditions(stocks, taiex, opts = {}) {
         const yr = s.years.get(y) || s.years.set(y, [0, 0, 0]).get(y);
         yr[0]++; if (v > 0) yr[1]++; yr[2] += ex;
       }
-      // calendar-time portfolio: this position's daily excess while held
-      const c0 = p.ci[p.entry[i]], c1 = c0 + HORIZONS[k] - 1;
+      // calendar-time portfolio: this position's daily excess while actually held
+      const c0 = p.ci[p.entry[i]], xIdx = p.exit[k][i], c1 = xIdx >= 0 ? Math.max(c0, p.ci[xIdx]) : -1;
       for (let c = c0; c <= c1; c++) {
         const e = dailyEx(c, c0, g);
         if (e === null) continue;
@@ -261,13 +262,14 @@ function conditions(stocks, taiex, opts = {}) {
     const dailyEx = (c, c0, g) => {
       const i = rowAt.get(c);
       if (c === c0) {
-        const r = rows[i];
-        return poolOC[g][c] === null || !has(r.open) || !(r.open > 0) || !has(r.close) ? null : r.close / r.open - 1 - poolOC[g][c];
+        const r = i !== undefined ? rows[i] : null;
+        return poolOC[g][c] === null || !r || !has(r.open) || !(r.open > 0) || !has(r.close)
+          ? null : r.close / r.open - 1 - poolOC[g][c];
       }
       if (poolCC[g][c] === null) return null;
-      if (i === undefined) return -poolCC[g][c];
-      const q = rows[i - 1], r = rows[i];
-      return q && has(q.close) && q.close > 0 && has(r.close) ? r.close / q.close - 1 - poolCC[g][c] : null;
+      if (i === undefined || !has(rows[i].close) || !(rows[i].close > 0)) return -poolCC[g][c];
+      const pc = p.prevClose[i];
+      return !Number.isNaN(pc) && pc > 0 ? rows[i].close / pc - 1 - poolCC[g][c] : null;
     };
     // id 0 (the daily baseline) on every pool day, the weekly baseline on every TDCC one
     eachEvent(p, (id, i) => file(id, p, i, dailyEx));
@@ -300,6 +302,7 @@ function conditions(stocks, taiex, opts = {}) {
     h: a.h.map(s => {
       const days = [];
       for (let c = 0; c < N; c++) if (s.tCnt[c]) days.push(s.tSum[c] / s.tCnt[c]);
+      const lag = Math.max(NW_LAG, Math.round(4 * Math.pow(days.length / 100, 2 / 9)));
       return {
         n: s.n,
         up: s.n ? r4(s.up / s.n) : null,
@@ -307,7 +310,7 @@ function conditions(stocks, taiex, opts = {}) {
         q: s.n ? [0.1, 0.25, 0.5, 0.75, 0.9].map(q => r4(quantileOf(s.hist, s.n, q))) : null,
         ex: s.n ? r4(s.ex / s.n) : null,
         exUp: s.n ? r4(s.exUp / s.n) : null,
-        t: !base && days.length >= MIN_T_DAYS ? (v => v === null ? null : Math.round(v * 100) / 100)(neweyWest(days, NW_LAG)) : null,
+        t: !base && days.length >= MIN_T_DAYS ? (v => v === null ? null : Math.round(v * 100) / 100)(neweyWest(days, lag)) : null,
         years: [...s.years].sort().map(([y, v]) => [y, v[0], r4(v[1] / v[0]), r4(v[2] / v[0])])
       };
     })
@@ -326,7 +329,7 @@ function conditions(stocks, taiex, opts = {}) {
   return {
     stocks: used, span: top.span, lastWeek,
     horizons: HORIZONS,
-    rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, lockUp: LOCK_UP, sizeTiers: SIZE_TIERS },
+    rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, lockUp: LOCK_UP, lockDown: LOCK_DOWN, sizeTiers: SIZE_TIERS },
     dims: DIMS,
     cells: top.cells,
     weeklyBase: top.weeklyBase,

@@ -194,5 +194,54 @@ module.exports = {
     const r3 = conditions(MKT, TAIEX.slice(0, -1));
     t.ok("a session past the calendar keeps the stock's last size tier",
       r3.today.length === 60 && r3.today.every(r => r.m[4] === 1 << now.get(r.code)[N - 2]));
+
+    // ── Dividends, stock-dividend share basis, halts, limit-downs & delistings ──
+    {
+      const PRICE_DN = [0, 0, 2, 0, 0, 0, 0];
+      // Cash dividend on session 50: close drops 100 -> 95 with ref 95 (NT$5 dividend).
+      // Total-return price is flat, so NO fake "近 5 日下跌 > 3%" event fires.
+      const D1 = set(flat("7001"), 50, N - 1, () => ({ open: 95, high: 95, low: 95, close: 95 }));
+      D1.dividends = [{ date: DATES[50], kind: "除息", before: 100, ref: 95, ratio: +(100 / 95).toFixed(6) }];
+      D1.holders = FRIDAYS.map((date, k) => ({ date, lots: 1000, holders: k === 12 ? 1050 : 1000, big400Pct: 50 }));
+      t.eq("a cash dividend price drop does not trigger a fake 近 5 日下跌 signal",
+        one(D1, cellId(PRICE_DN)), []);
+      t.eq("a cash dividend does not skip TDCC snapshots in ADJ_WINDOW",
+        one(D1, cellId(HOLDERS_UP)), [FRIDAYS[12]]);
+      t.eq("a cash dividend does not distort historical market cap",
+        capSeries(D1, BT.restore(D1, true), calIx, N)[10], 100 * 1000 * 1000);
+
+      // Locked limit-up on an ex-dividend day (ref 95 -> limit-up 104.5, < 100 * 1.095 unadjusted!)
+      const D2 = set(set(flat("7002"), 59, 59, () => ({ marginBalance: 1100 })),
+        60, N - 1, () => ({ open: 104.5, high: 104.5, low: 104.5, close: 104.5, marginBalance: 1100 }));
+      D2.dividends = [{ date: DATES[60], kind: "除息", before: 100, ref: 95, ratio: +(100 / 95).toFixed(6) }];
+      t.eq("an ex-dividend locked limit-up open on t+1 is caught and skipped",
+        one(D2, cellId(MARGIN_UP)), []);
+
+      // Stock dividend (20% free shares on session 40): pre-TDCC share count is deflated
+      const D3 = flat("7003");
+      D3.dividends = [{ date: DATES[40], kind: "除權", before: 120, ref: 100, ratio: 1.2, sharesRatio: 1.2 }];
+      D3.holders = [{ date: DATES[120], lots: 1200 }];
+      t.near("pre-TDCC market cap deflates future TDCC lots across a stock dividend",
+        capSeries(D3, BT.restore(D3, true), calIx, N)[10], 100 * 1000 * 1000, 1);
+
+      // Halt + locked limit-down on 5-day exit (session 65 halted, 66 locked limit-down at 90, 67 unlocks at 85)
+      const H1 = set(flat("7004"), 60, N - 1, () => ({ marginBalance: 1100 }));
+      Object.assign(H1.daily[65], { open: null, high: null, low: null, close: null, volume: 0 });
+      Object.assign(H1.daily[66], { open: 90, high: 90, low: 90, close: 90 });
+      Object.assign(H1.daily[67], { open: 86, high: 87, low: 84, close: 85 });
+      const pH1 = Core.prepare(H1, calIx, null);
+      t.near("exit halted on t+5 and locked limit-down on t+6 defers to t+7 close",
+        pH1.fwd[0][60], 85 / 100 - 1, 1e-6);
+
+      // Delisting while held: signal at 60, enters at 61, trades through 70 (collapsing to 30) and delists
+      const DL = set(flat("7005"), 60, N - 1, () => ({ marginBalance: 1100 }));
+      DL.daily = DL.daily.slice(0, 71);
+      Object.assign(DL.daily[70], { open: 32, high: 32, low: 30, close: 30 });
+      const pDL = Core.prepare(DL, calIx, null);
+      t.near("a stock that delists at t+10 settles its 20d and 60d returns at its final close (-70%)",
+        pDL.fwd[1][60], -0.7, 1e-6);
+      t.near("60d return also keeps the delisting loss instead of dropping out",
+        pDL.fwd[2][60], -0.7, 1e-6);
+    }
   }
 };

@@ -59,8 +59,13 @@ module.exports = {
     for (const [page, script] of [["stock.html", "js/stock.js"]]) {
       const lazy = [...read(path.join("web", script)).matchAll(/s\.src = [`'](data\/[^`'$]+)/g)].map(m => m[1]);
       t.ok(`${page} lazy data paths are known to the deploy`,
-        lazy.every(p => p.startsWith("data/stocks/") || listed.includes(p)), lazy.join(", "));
+        lazy.every(p => p.startsWith("data/stocks/") || p === "data/market-backtest-pool.js" || listed.includes(p)),
+        lazy.join(", "));
     }
+    const cronSh = read("scripts/daily_update.sh");
+    t.ok("daily_update.sh rebuilds market-backtest after --margin-only as well as full runs",
+      /fetch_stocks\.py --margin-only[\s\S]*?rebuild_backtest/.test(cronSh) &&
+      /rebuild_backtest\(\)[\s\S]*?build_market_backtest\.js/.test(cronSh));
     t.ok("run.sh deploys the screener rows once they are built",
       run.includes("files+=(data/screener.js)"));
     t.ok("run.sh deploys the margin-call tally once it is built",
