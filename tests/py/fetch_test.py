@@ -272,6 +272,12 @@ class TestIsStale(NetworkGuardedTestCase):
         payload = {"stat": "OK", "data": [["row"]]}
         self.assertFalse(fetch_data.is_stale(key, payload))
 
+    def test_empty_marker_on_detail_key_is_stale_while_ok_is_permanent(self):
+        # Per-event detail keys (e.g. TWT49U_DETAIL) retry transient _empty
+        # responses instead of freezing them permanently, while OK results stick.
+        self.assertTrue(fetch_data.is_stale("5706_20240705", {"stat": "系統忙碌中", "_empty": True}))
+        self.assertFalse(fetch_data.is_stale("5706_20240705", {"stat": "OK", "free": 0.0}))
+
 
 # --------------------------------------------------------------------------
 # fetch_index_month / fetch_turnover_month
