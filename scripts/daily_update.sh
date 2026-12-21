@@ -5,15 +5,12 @@
 #   scripts/daily_update.sh                  Incremental fetch, append to fetch.log
 #   scripts/daily_update.sh --start 2026-01  Narrow the fetch window (see pipeline/fetch_data.py)
 #   scripts/daily_update.sh --bundle         Also rebuild dist/taiex-atlas-standalone.html
-#   scripts/daily_update.sh --commit         git-commit the data files if they changed
 #   scripts/daily_update.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
 #   scripts/daily_update.sh --margin-only    Stocks: patch in the newest margin only (no rebuild,
 #                                           no backtest); for a run after margin is out (~20:45)
 #   scripts/daily_update.sh --export         Refresh MOPS filings (pipeline/fetch_announcements.py),
 #                                           then write the day's JSON summary into $DAILY_DATA_DIR
 #                                           (pipeline/export_daily.py), commit and push it
-#   scripts/daily_update.sh --mops-only      Skip the market and stock fetches; with --export, a
-#                                           morning run that only adds the newest filings
 #   scripts/daily_update.sh --quiet          Log only; do not echo progress to stdout
 #
 # Environment:
@@ -45,23 +42,19 @@ LOCK="$ROOT/.daily_update.lock"
 MAX_LOG_BYTES=$((5 * 1024 * 1024))
 
 DO_BUNDLE=0
-DO_COMMIT=0
 DO_DEPLOY=0
 DO_EXPORT=0
 MARGIN_ONLY=0
-MOPS_ONLY=0
 QUIET=0
 START_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle) DO_BUNDLE=1; shift ;;
-    --commit) DO_COMMIT=1; shift ;;
     --deploy) DO_DEPLOY=1; shift ;;
     --export) DO_EXPORT=1; shift ;;
     --quiet)  QUIET=1; shift ;;
     --margin-only) MARGIN_ONLY=1; shift ;;
-    --mops-only) MOPS_ONLY=1; shift ;;
     --start)  START_ARGS=(--start "$2"); shift 2 ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -117,17 +110,13 @@ fi
 
 say "[$(date '+%F %T')] update start (python: $PYTHON)"
 
-if (( MOPS_ONLY )); then
-  say "  --mops-only: market and stock fetches skipped"
-elif ! "$PYTHON" pipeline/fetch_data.py "${START_ARGS[@]}" >>"$LOG" 2>&1; then
+if ! "$PYTHON" pipeline/fetch_data.py "${START_ARGS[@]}" >>"$LOG" 2>&1; then
   fail "fetch_data.py exited non-zero"
 fi
 
 # The watchlist is optional; a failure here is reported but does not block the
 # market-level refresh and deploy below.
-if (( MOPS_ONLY )); then
-  :
-elif [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
+if [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
   # The rest of each stock file was built by the last full run; only margin
   # was missing, so skip the rebuild and the backtest (it reads no margin).
   if "$PYTHON" pipeline/fetch_stocks.py --margin-only >>"$LOG" 2>&1; then
@@ -154,7 +143,7 @@ elif [[ -s config/stocks.txt ]]; then
   fi
 fi
 
-if (( DO_BUNDLE && ! MOPS_ONLY )); then
+if (( DO_BUNDLE )); then
   if ! "$PYTHON" pipeline/bundle.py >>"$LOG" 2>&1; then
     fail "bundle.py exited non-zero"
   fi
@@ -169,7 +158,7 @@ say "[$(date '+%F %T')] latest trading day ${LATEST% *} (${LATEST#* } rows)"
 # A failed quote fetch is retried quietly on the next run, but until then that
 # exchange's stock pages stay a session behind (fetch_stocks.py builds from the
 # latest quotes). Say so, rather than leave it to one line deep in the log.
-if (( ! MOPS_ONLY )) && [[ -s config/stocks.txt ]]; then
+if [[ -s config/stocks.txt ]]; then
   if ! MISSING="$("$PYTHON" -c 'import sys; sys.path.insert(0, "pipeline"); import exchange_tables as t; print(*t.missing_quotes(sys.argv[1].replace("-", "")))' "${LATEST% *}" 2>>"$LOG")"; then
     say "  WARNING: could not check the quote cache for ${LATEST% *} (see $LOG)"
     MISSING=""
@@ -178,17 +167,6 @@ if (( ! MOPS_ONLY )) && [[ -s config/stocks.txt ]]; then
     say "  WARNING: $ex quotes for ${LATEST% *} not fetched; its stock pages stay at the previous session until a later full run gets them (see $LOG)"
     echo "daily_update.sh: $ex quotes for ${LATEST% *} missing" >&2
   done
-fi
-
-if (( DO_COMMIT )); then
-  if git diff --quiet -- web/data/taiex-daily.json web/data/taiex-daily.js; then
-    say "  data unchanged; nothing to commit"
-  else
-    git add web/data/taiex-daily.json web/data/taiex-daily.js
-    git commit -q -m "chore(data): refresh TAIEX daily dataset through ${LATEST% *}" \
-      >>"$LOG" 2>&1 || fail "git commit failed"
-    say "  committed refreshed data through ${LATEST% *}"
-  fi
 fi
 
 # The daily-briefing feed. Runs after the stock refresh so the watchlist and

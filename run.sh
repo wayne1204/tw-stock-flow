@@ -2,7 +2,7 @@
 # Run the TW Stock Flow dashboard locally, or publish it.
 #
 # Usage:
-#   ./run.sh              Fetch latest data, then serve at http://localhost:3001
+#   ./run.sh              Update data (scripts/daily_update.sh), then serve at http://localhost:3001
 #   ./run.sh --no-fetch   Skip fetching, serve existing web/data/taiex-daily.json as-is
 #   ./run.sh --port 9000  Serve on a custom port
 #   ./run.sh deploy                   Publish to Cloudflare Pages (production)
@@ -136,16 +136,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-PY=python3
-[[ -x .venv/bin/python ]] && PY=.venv/bin/python
-
+# The same update the scheduled runs do (market, stocks, backtest summary);
+# progress goes to fetch.log as well as the terminal.
 if [[ "$DO_FETCH" -eq 1 ]]; then
-  echo "Fetching TAIEX data (incremental; cached responses are reused)..."
-  "$PY" pipeline/fetch_data.py
-  if [[ -s config/stocks.txt ]]; then
-    echo "Fetching stock data (whole market + watchlist brokers)..."
-    "$PY" pipeline/fetch_stocks.py
-  fi
+  echo "Updating data (incremental; cached responses are reused)..."
+  scripts/daily_update.sh
 fi
 
 echo "Serving dashboard at http://localhost:${PORT}"

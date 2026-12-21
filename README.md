@@ -40,17 +40,16 @@ pip install -r requirements.txt   # requests；--export 另需 jsonschema
 
 ## 每日更新與雲端排程
 
-### 本機 cron
+### 更新腳本
 
-`scripts/daily_update.sh` 負責檔案鎖、日誌輪替（`fetch.log`）與失敗通知：
+`scripts/daily_update.sh` 依序抓大盤、個股並重建全市場回測，含檔案鎖、日誌輪替（`fetch.log`）與失敗通知。`./run.sh` 啟動前也跑它。排程由下方 GitHub Actions 執行，等同：
 
-```cron
-0 20 * * 1-5 /path/to/tw-stock-flow/scripts/daily_update.sh --bundle --deploy --quiet
-0 21 * * 1-5 /path/to/tw-stock-flow/scripts/daily_update.sh --margin-only --bundle --deploy --export --quiet
-10 8 * * 1-5 /path/to/tw-stock-flow/scripts/daily_update.sh --mops-only --export --quiet
+```sh
+scripts/daily_update.sh --bundle --deploy                          # 20:00 與週六 12:00（full）
+scripts/daily_update.sh --margin-only --bundle --deploy --export   # 21:00（margin）
 ```
 
-常用旗標：`--bundle`（重打包）、`--commit`（有變更才 commit）、`--deploy`（部署，可用 `CF_PAGES_PROJECT` 覆寫專案名）、`--export`（輸出每日摘要）、`--margin-only`（20:45 融資公布後補抓）、`--mops-only`（只更新重訊與月營收）、`--start YYYY-MM`。
+旗標：`--bundle`（重打包）、`--deploy`（部署，可用 `CF_PAGES_PROJECT` 覆寫專案名）、`--export`（抓重訊與月營收並輸出每日摘要）、`--margin-only`（20:45 融資公布後補抓）、`--start YYYY-MM`、`--quiet`。
 
 ### GitHub Actions + Cloudflare R2 + Worker Cron
 
