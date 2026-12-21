@@ -4,6 +4,9 @@
  * precomputed for every combination (MARKET_BACKTEST.conditions), over the
  * look-back window picked (conditions.ranges): the first is inline, the
  * others are loaded from data/market-backtest-<key>.js when first picked.
+ * 個股・篩選 narrows it to one stock: its own events, found in the page by
+ * web/js/conditions-core.js (the pipeline's rules) on data/stocks/<code>.js,
+ * against the pool's daily means (data/market-backtest-pool.js).
  *
  * Plain script, no module system, so the page still opens from file://.
  */
@@ -97,6 +100,10 @@
     const m = /(?:^|&)r=([\w-]+)/.exec(location.hash.slice(1));
     return m && RANGES.some(r => r.key === m[1]) ? m[1] : null;
   };
+  const stockFromHash = () => {
+    const m = /(?:^|&)s=([\w-]+)/.exec(location.hash.slice(1));
+    return m ? m[1].toUpperCase() : null;
+  };
   st = fromHash() || fromObj(PRESETS[0][1]);
 
   // ── look-back window ──────────────────────────────────
@@ -187,6 +194,161 @@
     : T.cells[idOf(DIMS.map((_, d) => d === SZ ? tierOf(s) : 0))];
   const baseName = s => tierOf(s) ? `基準（${tierName(s)}）` : '基準（所有股票）';
 
+  // ── 個股・篩選: one stock's own events ─────────────────
+  // The rules are the pipeline's (CondCore); the stock's file and the pool's
+  // daily means load on first use. No size tier in this view: a tier is a
+  // rank among all stocks, which the page does not have.
+  const Core = window.CondCore;
+  const stock = { code: null, name: '', p: null, err: null, loading: false, showAll: false };
+  const stockQ = document.getElementById('cond-stock-q');
+  const stockOut = document.getElementById('cond-stock');
+  const stockMsg = document.getElementById('cond-stock-msg');
+  const stockClear = document.getElementById('cond-stock-clear');
+  const EVENTS_SHOWN = 20;
+  const scriptCache = {};
+  const loadScript = src => scriptCache[src] || (scriptCache[src] = new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = resolve;
+    el.onerror = () => { delete scriptCache[src]; reject(new Error(src)); };
+    document.head.appendChild(el);
+  }));
+  // Stocks the backtest covers: ETFs (00xx) are left out of it
+  let LIST = null;
+  const loadList = () => LIST ? Promise.resolve(LIST)
+    : (window.STOCK_LIST ? Promise.resolve() : loadScript('data/stocks/index.js')).then(() => {
+        LIST = (window.STOCK_LIST || []).filter(r => !/^00/.test(r.code));
+        const dl = document.getElementById('cond-stock-list');
+        if(dl) dl.innerHTML = LIST.map(r => `<option value="${esc(r.code)} ${esc(r.name)}"></option>`).join('');
+        return LIST;
+      });
+  const loadPool = () => D.pool ? Promise.resolve(D.pool)
+    : !D.poolFile ? Promise.reject(new Error('no pool file'))
+    : loadScript(D.poolFile).then(() => window.MARKET_BACKTEST_POOL || Promise.reject(new Error(D.poolFile)));
+  const loadStockData = code => {
+    const have = () => (window.STOCK_DATA || {})[code];
+    return have() ? Promise.resolve(have())
+      : loadScript(`data/stocks/${encodeURIComponent(code)}.js`).then(() => have() || Promise.reject(new Error(code)));
+  };
+  // The code the box names: "2330", "2330 台積電" or a name
+  const codeOf = v => {
+    v = String(v || '').trim();
+    if(!v) return null;
+    const head = v.split(/\s+/)[0].toUpperCase();
+    if(!LIST) return head;
+    if(LIST.some(r => r.code === head)) return head;
+    const byName = LIST.find(r => r.name === v) || LIST.find(r => r.name.includes(v));
+    return byName ? byName.code : head;
+  };
+
+  let stockSeq = 0;
+  function setStock(code){
+    const seq = ++stockSeq;
+    Object.assign(stock, { code, name: '', p: null, err: null, loading: !!code, showAll: false });
+    if(!code){ stockQ.value = ''; apply(); return; }
+    apply();
+    if(/^00/.test(code)){ stock.loading = false; stock.err = 'ETF 不在回測範圍內（只含上市櫃普通股）。'; apply(); return; }
+    Promise.all([loadPool(), loadStockData(code), loadList().catch(() => null)]).then(([pool, s]) => {
+      if(seq !== stockSeq) return;
+      if(!Core) throw new Error('conditions-core.js');
+      const calIx = new Map(pool.dates.map((d, i) => [d, i]));
+      const p = Core.prepare(s, calIx, null);
+      stock.name = s.name || '';
+      stock.loading = false;
+      if(p.n < 120) stock.err = `${code} 的資料不足 120 個交易日，不列入回測。`;
+      else { stock.p = p; stock.pool = pool; }
+      if(document.activeElement !== stockQ) stockQ.value = `${code} ${stock.name}`.trim();
+      apply();
+    }).catch(() => {
+      if(seq !== stockSeq) return;
+      stock.loading = false;
+      stock.err = `找不到 ${code} 的資料（或回測資料尚未包含個股模式，請重新執行 build_market_backtest.js）。`;
+      apply();
+    });
+  }
+  if(stockQ){
+    stockQ.addEventListener('focus', () => { loadList().catch(() => {}); }, { once: true });
+    stockQ.addEventListener('change', () => {
+      const go = () => { const c = codeOf(stockQ.value); if(c !== stock.code) setStock(c); };
+      loadList().then(go, go);
+    });
+    stockClear.addEventListener('click', () => setStock(null));
+  }
+
+  // One stock's events in the cell of `states` (size 不限), within the window
+  function stockEvents(states){
+    const p = stock.p, pool = stock.pool;
+    const s0 = states.map((x, d) => d === SZ ? 0 : x);
+    const target = Core.cellId(s0), weekly = isWeekly(s0);
+    const baseId = weekly ? Core.WEEKLY_BASE : 0;
+    const since = (RANGES.find(r => r.key === range) || {}).since || '';
+    const pick = { ev: [], base: [] };
+    Core.eachEvent(p, (id, i) => {
+      if(p.rows[i].date < since) return;
+      if(id === target) pick.ev.push(i);
+      if(id === baseId) pick.base.push(i);
+    });
+    const one = i => ({ i, date: p.rows[i].date, r: HS.map((_, k) => {
+      const v = p.fwd[k][i], b = pool.fwd[k][p.ci[i]];
+      return { v, ex: has(v) && has(b) ? v - b : null };
+    }) });
+    const stat = list => HS.map((_, k) => {
+      const rs = list.map(e => e.r[k]).filter(x => has(x.v));
+      const xs = rs.filter(x => has(x.ex));
+      const n = rs.length;
+      return { n, up: n ? rs.filter(x => x.v > 0).length / n : null,
+        mean: n ? rs.reduce((a, x) => a + x.v, 0) / n : null,
+        ex: xs.length ? xs.reduce((a, x) => a + x.ex, 0) / xs.length : null };
+    });
+    const ev = pick.ev.map(one), base = pick.base.map(one);
+    return { ev, s: stat(ev), b: stat(base), cell: T.cells[idOf(s0)], weekly, none: s0.every(x => !x) };
+  }
+
+  function drawStock(){
+    if(!stockOut) return;
+    if(root) root.classList.toggle('cond-size-off', !!stock.code);
+    stockClear.hidden = !stock.code;
+    stockMsg.textContent = stock.code && SZ >= 0 && st[SZ] ? '個股模式不套用市值篩選' : '';
+    if(!stock.code){ stockOut.hidden = true; stockOut.innerHTML = ''; return; }
+    stockOut.hidden = false;
+    const title = `<div class="sub-head"><h3>${esc(stock.code)} ${esc(stock.name)} · 個股事件</h3>` +
+      `<a class="stock-link" href="stock.html#${encodeURIComponent(stock.code)}">個股籌碼 →</a></div>`;
+    if(stock.loading){ stockOut.innerHTML = title + '<p class="muted">載入中…</p>'; return; }
+    if(stock.err || !stock.p){ stockOut.innerHTML = title + `<p class="muted">${esc(stock.err || '沒有資料。')}</p>`; return; }
+    const x = stockEvents(st);
+    const n = x.ev.length;
+    const cellsRow = (name, h, tip) => `<tr><td${tip ? ` title="${esc(tip)}"` : ''}>${name}</td>` + h.map(s =>
+      `<td>${s && has(s.n) && s.n ? `${pct1(s.up)}<small>n=${nf(s.n)}</small>` : '—'}</td>` +
+      `<td class="${cls(s && s.mean)}">${s ? pct(s.mean) : '—'}</td><td class="${cls(s && s.ex)}">${s ? pct(s.ex) : '—'}</td>`).join('') + '</tr>';
+    const head = '<thead><tr><th></th>' + HS.map(h => `<th>${h} 日上漲機率</th><th>${h} 日平均</th><th>${h} 日超額</th>`).join('') + '</tr></thead>';
+    const rows = [];
+    if(!x.none) rows.push(cellsRow('此股符合條件', x.s));
+    rows.push(cellsRow(x.weekly ? '此股所有集保公布日' : '此股所有交易日', x.b, '此股在流動性門檻內的每一天：它自己的基準'));
+    if(!x.none && x.cell) rows.push(cellsRow('全市場符合條件', x.cell.h, '所有股票（不分市值規模）、同一回測期間'));
+    const hint = x.none
+      ? '設定條件後，這裡列出此股符合條件的每一次事件。'
+      : n ? `回測期間內符合 ${nf(n)} 次${n < MIN_N ? '，<b>樣本很少，只能看個別事件，平均數不具參考性</b>' : n < THIN_N ? '，樣本少，僅供參考' : ''}。` +
+            `超額 = 減去同一天全市場（所有規模）平均報酬。`
+        : '回測期間內此股沒有符合這組條件的事件（須在流動性門檻內）。';
+    let list = '';
+    if(!x.none && n){
+      const evs = x.ev.slice().reverse();
+      const shown = stock.showAll ? evs : evs.slice(0, EVENTS_SHOWN);
+      list = '<div class="tbl"><table class="num" id="t-stock-events"><thead><tr><th>訊號日</th>' +
+        HS.map(h => `<th>${h} 日報酬</th><th>超額</th>`).join('') + '</tr></thead><tbody>' +
+        shown.map(e => `<tr><td>${fd(e.date)}</td>` + e.r.map(r => has(r.v)
+          ? `<td class="${cls(r.v)}">${pct(r.v)}</td><td class="${cls(r.ex)}">${pct(r.ex)}</td>`
+          : '<td class="muted">未到期</td><td></td>').join('') + '</tr>').join('') +
+        '</tbody></table></div>' +
+        (evs.length > EVENTS_SHOWN ? `<div class="rank-more"><button class="btn" type="button" data-stock-more>${
+          stock.showAll ? `收合至最近 ${EVENTS_SHOWN} 次` : `顯示全部 ${nf(evs.length)} 次`}</button></div>` : '');
+    }
+    stockOut.innerHTML = title + `<p class="hint">${hint}</p>` +
+      `<div class="tbl"><table class="num" id="t-stock-sum">${head}<tbody>${rows.join('')}</tbody></table></div>` + list;
+  }
+  if(stockOut) stockOut.addEventListener('click', ev => {
+    if(ev.target.closest('[data-stock-more]')){ stock.showAll = !stock.showAll; drawStock(); }
+  });
+
   let chart;
   const chartOf = () => chart || (chart = echarts.init(document.getElementById('c-cond'), null, {renderer:'canvas'}));
 
@@ -198,7 +360,8 @@
     pre.querySelectorAll('button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed',
       String(fromObj(PRESETS[+b.dataset.i][1]).every((x, d) => x === st[d]))));
     drawRangeSeg(false);
-    try { history.replaceState(null, '', '#c=' + st.join('.') + (range !== RANGES[0].key ? '&r=' + range : '')); } catch(e) {}
+    try { history.replaceState(null, '', '#c=' + st.join('.') + (range !== RANGES[0].key ? '&r=' + range : '') +
+      (stock.code ? '&s=' + encodeURIComponent(stock.code) : '')); } catch(e) {}
     render();
   }
 
@@ -215,6 +378,7 @@
     document.getElementById('cond-body').hidden = !ok;
     document.getElementById('cond-empty').hidden = !!ok;
     if(ok){ drawTiles(cell, base); drawDist(cell, base); drawYears(cell); }
+    drawStock();
     drawToday();
     drawRank();
   }
@@ -481,8 +645,9 @@
   drawNote();
 
   window.addEventListener('hashchange', () => {
-    const s = fromHash(), r = rangeFromHash() || RANGES[0].key;
+    const s = fromHash(), r = rangeFromHash() || RANGES[0].key, code = stockFromHash();
     if(s) st = s;
+    if(code !== stock.code) setStock(code);
     if(r !== range) setRange(r);
     else if(s) apply();
   });
@@ -490,7 +655,8 @@
   initTheme(document.getElementById('btn-theme'), () => { if(!document.getElementById('cond-body').hidden) render(); });
   staleNote(D.span[1]);
 
-  const r0 = rangeFromHash();
+  const r0 = rangeFromHash(), s0 = stockFromHash();
+  if(s0) setStock(s0);
   if(r0 && r0 !== range) setRange(r0);
   else apply();
 })();

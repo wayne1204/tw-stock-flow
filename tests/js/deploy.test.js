@@ -50,7 +50,9 @@ module.exports = {
       run.includes("files+=(data/market-backtest.js)"));
     t.ok("run.sh deploys the backtest's other look-back windows, which backtest.html loads when picked",
       run.includes("files+=($(cd web && echo data/market-backtest-*.js))") &&
-      read("pipeline/build_market_backtest.js").includes("data/market-backtest-${r.key}.js"));
+      read("pipeline/build_market_backtest.js").includes("data/market-backtest-${r.key}.js") &&
+      // and the pool's daily means for its single-stock view, by the same glob
+      read("pipeline/build_market_backtest.js").includes('"data/market-backtest-pool.js"'));
     t.ok("run.sh deploys the per-day broker tables stock.js loads lazily",
       run.includes("files+=($(cd web && echo data/stocks/brokers/*.js))"));
     // Injected at runtime rather than by a <script src> tag, so checked by name.

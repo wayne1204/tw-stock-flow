@@ -258,6 +258,90 @@ module.exports = {
       errors.length = 0;
     }
 
+    // 個股・篩選: one stock's events, from its own file and the pool's means
+    {
+      const Core = require("../../web/js/conditions-core.js");
+      const { main, pool } = splitRanges(conditions(STOCKS, FLAT));
+      const S = STOCKS[3], code = S.code;
+      const files = {
+        "http://localhost/data/market-backtest-pool.js": `window.MARKET_BACKTEST_POOL=${JSON.stringify(pool)};`,
+        "http://localhost/data/stocks/index.js": `window.STOCK_LIST=${JSON.stringify(
+          [...STOCKS.map(x => ({ code: x.code, name: "股" + x.code }))])};`,
+        [`http://localhost/data/stocks/${code}.js`]:
+          `(window.STOCK_DATA=window.STOCK_DATA||{})[${JSON.stringify(code)}]=${JSON.stringify(S)};`
+      };
+      const { ResourceLoader } = require("jsdom");
+      class Loader extends ResourceLoader {
+        fetch(url, opts) {
+          if (files[url]) return Promise.resolve(Buffer.from(files[url]));
+          return url.startsWith("http://localhost/data/") ? Promise.reject(new Error("404 " + url)) : super.fetch(url, opts);
+        }
+      }
+      // what the page should find: the price-up cell's onsets in this stock
+      const calIx = new Map(pool.dates.map((d, i) => [d, i]));
+      const p = Core.prepare(S, calIx, null), PRICE_UP = Core.cellId([0, 0, 1, 0, 0, 0]);
+      const want = [];
+      Core.eachEvent(p, (id, i) => { if (id === PRICE_UP) want.push(i); });
+      const boot = hash => new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: main }),
+        { runScripts: "dangerously", resources: new Loader(), pretendToBeVisual: true, virtualConsole: vc,
+          url: "http://localhost/backtest.html" + hash });
+      dom = boot(`#c=0.0.1.0.0.2&s=${code}`);
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(400);
+        const box = doc.getElementById("cond-stock");
+        t.ok("an s= link opens the stock's view", !box.hidden && box.textContent.includes(code) &&
+          doc.getElementById("cond-stock-q").value === `${code} ${S.name}`, box.textContent.slice(0, 120));
+        t.ok("it finds the stock's own events, as the shared rules do",
+          want.length > 3 && box.textContent.includes(`符合 ${want.length} 次`), `${want.length} · ${box.textContent.slice(0, 200)}`);
+        const rows = [...doc.querySelectorAll("#t-stock-events tbody tr")];
+        t.eq("its event list runs newest first", rows[0].cells[0].textContent,
+          p.rows[want[want.length - 1]].date.replace(/-/g, "/"));
+        const i0 = want[want.length - 1], ex0 = p.fwd[0][i0] - pool.fwd[0][p.ci[i0]];
+        t.eq("an event's excess is against the pool's same-day mean",
+          rows[0].cells[2].textContent, `${ex0 > 0 ? "+" : ex0 < 0 ? "-" : ""}${Math.abs(ex0 * 100).toFixed(2)}%`.replace(/^-/, "−"));
+        const sum = [...doc.querySelectorAll("#t-stock-sum tbody tr")].map(r => r.cells[0].textContent);
+        t.eq("summary: the stock's events, its own baseline, the market's", sum, ["此股符合條件", "此股所有交易日", "全市場符合條件"]);
+        t.ok("the size filter is off in the stock's view", doc.getElementById("cond").classList.contains("cond-size-off") &&
+          /不套用市值篩選/.test(doc.getElementById("cond-stock-msg").textContent));
+        doc.getElementById("cond-stock-clear").click();
+        await sleep(50);
+        t.ok("clearing the stock: view hidden, s= dropped", box.hidden && !/s=/.test(window.location.hash) &&
+          !doc.getElementById("cond").classList.contains("cond-size-off"), window.location.hash);
+        const q = doc.getElementById("cond-stock-q");
+        q.dispatchEvent(new window.Event("focus"));
+        await sleep(200);
+        t.eq("the stock list (no ETFs) fills the box's suggestions",
+          doc.querySelectorAll("#cond-stock-list option").length, STOCKS.filter(x => !/^00/.test(x.code)).length);
+        q.value = "股" + code;
+        q.dispatchEvent(new window.Event("change"));
+        await sleep(300);
+        t.ok("a name picks the stock", !box.hidden && new RegExp(`s=${code}$`).test(window.location.hash), window.location.hash);
+        t.ok("no errors in the stock's view", errors.length === 0 && doc.getElementById("error").hidden,
+          errors.slice(0, 3).join(" || ") || "clean");
+      } finally {
+        window.close();
+      }
+      dom = boot("#c=0.0.1.0.0.0&s=0050");
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(300);
+        t.ok("an ETF says it is not covered", /ETF 不在回測範圍/.test(doc.getElementById("cond-stock").textContent));
+      } finally {
+        window.close();
+      }
+      dom = boot("#c=0.0.1.0.0.0&s=1007");
+      ({ window } = dom); doc = window.document;
+      try {
+        await sleep(300);
+        t.ok("a stock without a file says so, the page still works",
+          /找不到 1007/.test(doc.getElementById("cond-stock").textContent) && doc.getElementById("error").hidden);
+      } finally {
+        window.close();
+      }
+      errors.length = 0;
+    }
+
     // Data built before 條件回測 existed: shows the build notice
     dom = new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res }),
       { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/backtest.html" });

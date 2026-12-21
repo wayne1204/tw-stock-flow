@@ -93,6 +93,19 @@
   .rank-bar .seg{background:var(--bg)}
   .rank-more{display:flex;justify-content:center;padding:4px 0 8px}
 
+  /* 個股 */
+  .stock-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:0 10px 12px}
+  .stock-pick input{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:7px;
+    padding:5px 10px;font:inherit;font-size:13px;width:20em;max-width:100%}
+  .stock-pick input:focus{outline:none;border-color:var(--ink-3)}
+  .cond-size-off .cond-dim.size .seg{opacity:.45;pointer-events:none}
+  .cond-stock{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0 8px;background:var(--surface)}
+  .cond-stock .sub-head{margin-top:0}
+  .cond-stock .tbl{margin:0 0 8px}
+  .cond-stock td small{color:var(--ink-3);font-size:11px;margin-left:4px}
+  .stock-link{color:var(--ink-2);font-size:12.5px;text-decoration:none}
+  .stock-link:hover{color:var(--ink);text-decoration:underline}
+
   @media (max-width: 900px){ .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
     header{margin-bottom:12px}
@@ -137,6 +150,14 @@
         <h2 id="cond-h">條件回測</h2>
         <span class="hint">選幾個籌碼條件，看過去符合之後 5 / 20 / 60 日的上漲機率與報酬</span>
       </div>
+      <div class="stock-pick">
+        <label class="ctrl-label" for="cond-stock-q">個股・篩選</label>
+        <input id="cond-stock-q" type="search" list="cond-stock-list" autocomplete="off" spellcheck="false"
+          placeholder="輸入代號或名稱，只看這檔股票的事件">
+        <datalist id="cond-stock-list"></datalist>
+        <button type="button" class="btn" id="cond-stock-clear" hidden>清除</button>
+        <span class="hint" id="cond-stock-msg" role="status" aria-live="polite"></span>
+      </div>
       <div class="cond-ctl" id="cond-ctl"></div>
       <div class="presets" id="cond-presets"></div>
 
@@ -145,6 +166,7 @@
           <h3 id="cond-title"></h3>
           <div class="cond-meta" id="cond-meta"></div>
         </div>
+        <div class="cond-stock" id="cond-stock" hidden></div>
         <p class="muted" id="cond-empty" hidden>這個組合的事件太少（少於 20 次），換個條件試試。</p>
         <div id="cond-body">
           <div class="tiles" id="cond-tiles"></div>
@@ -182,6 +204,8 @@
 
 <script src="data/market-backtest.js"></script>
 <script src="js/common.js"></script>
+<script src="js/backtest.js"></script>
+<script src="js/conditions-core.js"></script>
 <script src="js/conditions-page.js"></script>
 </body>
 </html>
