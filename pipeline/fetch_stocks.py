@@ -220,7 +220,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
 
     return {
         "code": code, "name": name or prev.get("name") or code, "tracked": tracked,
-        "exchange": exchange,
+        "exchange": exchange, "delisted": delisted,
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "start": days[0], "end": days[-1],
         "daily": daily, "holders": holders, "brokers": brokers,

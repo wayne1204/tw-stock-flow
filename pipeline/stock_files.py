@@ -56,6 +56,10 @@ def share_events(s):
         r = e.get("sharesRatio")
         if r and r != 1:
             out.append((e["date"], r))
+        elif "權" in str(e.get("kind") or ""):
+            # Ex-rights without a fetched sharesRatio still changes the share
+            # base in TDCC snapshots (triggers ADJ_WINDOW skip without scaling).
+            out.append((e["date"], 1.0))
     return out
 
 
@@ -207,6 +211,7 @@ def write_index(watchlist, tracked=None):
     built = built_codes()
     order = [c for c in watchlist if c in built] + [c for c in built if c not in watchlist]
     entries = []
+    explicit_delisted = {}
     for code in order:
         s = load_previous(code)
         if s:
@@ -214,16 +219,23 @@ def write_index(watchlist, tracked=None):
                             "tracked": code in tracked,
                             "exchange": s.get("exchange", "TWSE"),
                             "cap": market_cap(s)})
-    # A code that left the listing is no longer rebuilt (the universe is the
-    # latest session's quote table) but its file stays, history intact. Flag
-    # it so the page can say the series has stopped rather than pass it off as
-    # current. The margin of days covers a halt of a session or two.
+            if isinstance(s.get("delisted"), bool):
+                explicit_delisted[code] = s["delisted"]
+    # fetch_stocks.py builds the `ever_listed` universe so delisted stocks stay
+    # in backtests (avoiding survivorship bias). Flag any series that stopped
+    # more than DELISTED_AFTER_DAYS calendar days before the latest session so
+    # the UI marks it as stopped and the backtest settles open positions at its
+    # final close. Prefer the explicit `delisted` flag written by build_stock,
+    # falling back to the date cutoff for legacy files.
     ends = [e["end"] for e in entries if e["end"]]
-    if ends:
-        cutoff = (date.fromisoformat(max(ends)) - timedelta(days=DELISTED_AFTER_DAYS)).isoformat()
-        for e in entries:
-            if e["end"] and e["end"] < cutoff:
-                e["delisted"] = True
+    cutoff = ((date.fromisoformat(max(ends)) - timedelta(days=DELISTED_AFTER_DAYS)).isoformat()
+              if ends else None)
+    for e in entries:
+        is_del = explicit_delisted.get(e["code"])
+        if is_del is None:
+            is_del = bool(cutoff and e["end"] and e["end"] < cutoff)
+        if is_del:
+            e["delisted"] = True
     fd.write_atomic(os.path.join(OUT_DIR, "index.js"),
                     "window.STOCK_LIST=" + json.dumps(entries, ensure_ascii=False,
                                                       separators=(",", ":")) + ";\n")

@@ -50,9 +50,13 @@
    * the close, so the first price anyone could trade on it is day t+1's open
    * (skipped when halted or locked limit-up); the position exits at day t+N's
    * close (deferred to the first resumed / unlocked session if halted or locked
-   * limit-down). `market` may be TAIEX rows or a pool `{ dates, fwd }`.
+   * limit-down). `market` may be TAIEX rows or a pool `{ dates, fwd }` (where
+   * `fwd` is the signal day's equal-weighted pool mean, matching conditions.js).
+   * Optional `calendar` (date strings or `{ date }` rows) aligns raw mode to
+   * the same market session calendar so sample counts stay consistent across
+   * benchmarks even for halted stocks.
    */
-  function forwardReturns(rows, N, market) {
+  function forwardReturns(rows, N, market, calendar) {
     const n = rows.length;
     const prevClose = new Float64Array(n).fill(NaN);
     let lastClose = NaN;
@@ -72,7 +76,10 @@
     };
 
     const isPool = market && !Array.isArray(market) && Array.isArray(market.dates);
-    const calDates = Array.isArray(market) ? market.map(r => r.date) : isPool ? market.dates : null;
+    const calDates = Array.isArray(market) ? market.map(r => r.date)
+      : isPool ? market.dates
+      : Array.isArray(calendar) ? calendar.map(r => typeof r === "string" ? r : r.date)
+      : null;
     const calIx = calDates ? new Map(calDates.map((d, i) => [d, i])) : null;
     const byDate = Array.isArray(market) ? new Map(market.map(r => [r.date, r])) : null;
     const poolIdx = isPool ? [5, 20, 60].indexOf(N) : -1;
@@ -301,7 +308,7 @@
    */
   function run(rows, holders, opts) {
     if (rows.length < MIN_DAYS) return { status: "short", days: rows.length, factors: [] };
-    const fwd = forwardReturns(rows, opts.horizon, opts.market);
+    const fwd = forwardReturns(rows, opts.horizon, opts.market, opts.calendar);
     const wf = opts.walkForward !== false;
     const factors = [];
     for (const f of factorSeries(rows, holders, opts)) {

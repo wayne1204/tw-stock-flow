@@ -272,11 +272,31 @@ class TestAdjustments(Base):
                     ["113年07月01日", "1101", "台泥", "34.20", "33.20", "1.00", "息", "36.5", "29.9", "33.2", "33.20"],
                     ["113年06月19日", "3518", "柏騰", "32.00", "31.12", "0.87", "權", "35.2", "28.05", "32.0", "32.00"],  # pure SPO: skipped
                     ["113年07月10日", "2884", "玉山金", "28.60", "26.00", "2.60", "權", "28.6", "23.4", "26.0", "26.00"],
+                    ["113年07月05日", "5706", "鳳凰", "78.10", "69.18", "8.92", "權息", "76.0", "62.3", "69.2", "69.18"],
                 ]}
         self.assertEqual(tables.slim_twse_dividends(p_tw)["rows"], [
             ["1101", "2024-07-01", "除息", 34.2, 33.2],
             ["2884", "2024-07-10", "除權", 28.6, 26.0, 1.1],
+            ["5706", "2024-07-05", "除權息", 78.1, 69.18],
         ])
+        det_payload = {
+            "stat": "ok",
+            "fields": ["股票代號", "股票名稱", "(每股配發現金股利)除息", "(增資配股) 除權",
+                       "A. 按普通股股東持股比例每千股無償配股"],
+            "data": [["5706  ", "鳳凰", "2 元／股", "", "100 股"]],
+        }
+        self.assertEqual(tables.slim_twse_div_detail(det_payload), {"stat": "OK", "free": 100.0})
+        def fake_fetch(endpoint, path, params, key, rebuild_only=False, slim=None, **kw):
+            if endpoint == "TWT49U_EX":
+                return slim(p_tw)
+            if endpoint == "TWT49U_DETAIL":
+                return slim(det_payload)
+            return None
+        with patch.object(fetch_data, "fetch", side_effect=fake_fetch):
+            divs = tables.fetch_dividends(["202407"])
+        self.assertEqual(divs["5706"][0]["kind"], "除權息")
+        self.assertAlmostEqual(divs["5706"][0]["sharesRatio"], 1.1, places=6)
+        self.assertNotIn("sharesRatio", divs["1101"][0])
         p_tp = {"stat": "ok", "tables": [{
             "fields": ["除權息日期", "代號", "名稱", "除權息前收盤價", "除權息參考價", "權值", "息值",
                        "權值+息值", "權/息", "減除股利參考價", "現金股利", "每仟股無償配股"],
@@ -547,11 +567,13 @@ class TestOutputs(Base):
         with patch.object(files, "OUT_DIR", out):
             files.write_stock(self.stock("2330", "2026-11-16"))
             files.write_stock(self.stock("1111", "2026-11-13"))     # a short halt
-            files.write_stock(self.stock("9999", "2026-10-30"))     # gone
+            files.write_stock(self.stock("9999", "2026-10-30"))     # gone (legacy cutoff)
+            files.write_stock(self.stock("8888", "2026-10-30", delisted=False))  # explicit flag wins
             by = {e["code"]: e for e in files.write_index([])}
         self.assertNotIn("delisted", by["2330"])
         self.assertNotIn("delisted", by["1111"])
         self.assertTrue(by["9999"]["delisted"])
+        self.assertNotIn("delisted", by["8888"])
 
 
 class TestCorruptCache(Base):
@@ -623,6 +645,11 @@ class TestScreener(Base):
         s_stk = self.stock(dividends=[{"date": "2026-10-20", "kind": "除權", "ratio": 1.1, "sharesRatio": 1.1}],
                            holders=[{"date": "2026-10-01", "lots": 1000}])
         self.assertAlmostEqual(files.latest_lots(s_stk), 1100)
+        # 除權息 without sharesRatio still skips snapshots inside ADJ_WINDOW without distorting lots
+        s_qx = self.stock(dividends=[{"date": "2026-10-20", "kind": "除權息", "ratio": 1.12}],
+                          holders=[{"date": "2026-10-01", "lots": 1000},
+                                   {"date": "2026-10-25", "lots": 1050}])
+        self.assertEqual(files.latest_lots(s_qx), 1000)
 
     def test_dividend_inside_screener_window_restores_returns_not_lots(self):
         plain = screener.summarize(self.stock())
@@ -650,8 +677,10 @@ class TestScreener(Base):
             return None
         with patch.object(pages, "fetch_page", side_effect=fake_page), \
              patch.object(files, "load_previous", return_value={}):
-            fs.build_stock("9988", "下市股", days, market, tracked=False)
-            fs.build_stock("2330", "台積電", days, market, tracked=False)
+            s_del = fs.build_stock("9988", "下市股", days, market, tracked=False)
+            s_act = fs.build_stock("2330", "台積電", days, market, tracked=False)
+        self.assertTrue(s_del["delisted"])
+        self.assertFalse(s_act["delisted"])
         self.assertEqual(calls[0][:2], ("9988", True))
         self.assertIsNone(calls[0][2])
         self.assertEqual(calls[1][:2], ("2330", False))

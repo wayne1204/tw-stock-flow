@@ -181,6 +181,17 @@ module.exports = {
       t.near("pool relative return subtracts pool.fwd[hIdx][signalCalIdx]",
         forwardReturns(pRows, 5, pool)[0], (110 / 100 - 1) - 0.03, 1e-12);
 
+      // Raw mode with an explicit market calendar skips a missing entry session just like relative mode
+      const cal = ["2024-05-01", "2024-05-02", "2024-05-03", "2024-05-06"];
+      const halted = [
+        { date: "2024-05-01", open: 100, high: 100, low: 100, close: 100, volume: 500 },
+        // 2024-05-02 missing (halted)
+        { date: "2024-05-03", open: 105, high: 105, low: 105, close: 105, volume: 500 },
+        { date: "2024-05-06", open: 105, high: 110, low: 105, close: 110, volume: 500 }
+      ];
+      t.eq("raw mode with market calendar skips signal whose t+1 market session was halted",
+        forwardReturns(halted, 2, null, cal)[0], null);
+
       // Walk-forward quintiles: immune to a regime shift in later factor values
       const wfX = [...Array.from({ length: 50 }, (_, i) => i % 5), ...Array.from({ length: 50 }, (_, i) => 1000 + (i % 5))];
       const wfY = wfX.map(x => (x % 5) * 0.01);
