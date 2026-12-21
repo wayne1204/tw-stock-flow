@@ -325,7 +325,7 @@ def fetch_dividends(months, rebuild_only=False):
     for ym in months:
         y, m = int(ym[:4]), int(ym[4:])
         last = calendar_mod.monthrange(y, m)[1]
-        p_tw = fd.fetch("TWT49U", "exRight/TWT49U",
+        p_tw = fd.fetch("TWT49U_EX", "exRight/TWT49U",
                         {"startDate": f"{y:04d}{m:02d}01",
                          "endDate": f"{y:04d}{m:02d}{last:02d}", "response": "json"},
                         f"{y:04d}{m:02d}", rebuild_only, slim=slim_twse_dividends)
