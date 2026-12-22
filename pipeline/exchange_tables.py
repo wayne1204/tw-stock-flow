@@ -699,9 +699,10 @@ def fetch_valuations(calendar, rebuild_only=False):
 
 TAG_RE = re.compile(r"<[^>]+>")
 INTERVAL_RE = re.compile(
-    r"(?:每隔|每|約)\s*([0-9０-９]{1,2}|四十五|二十|十五|六十|十|五)\s*分鐘"
+    r"(?:每隔|每|約)\s*([0-9０-９]{1,2}|[一二兩三四五六七八九]?十[一二三四五六七八九]?|[一二兩三四五六七八九])\s*分鐘"
 )
-CN_MINS = {"五": 5, "十": 10, "十五": 15, "二十": 20, "四十五": 45, "六十": 60}
+CN_DIGITS = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5,
+             "六": 6, "七": 7, "八": 8, "九": 9}
 FW_TRANS = str.maketrans("０１２３４５６７８９", "0123456789")
 
 
@@ -711,14 +712,25 @@ def _strip_tags(raw):
     return re.sub(r"\s+", " ", html.unescape(TAG_RE.sub(" ", str(raw)))).strip()
 
 
+def _parse_cn_int(tok):
+    """Parse Chinese numerals 1..99 (e.g. 二, 五, 十, 十五, 二十五, 四十五, 九十)."""
+    if tok in CN_DIGITS:
+        return CN_DIGITS[tok]
+    if "十" in tok:
+        tens, ones = tok.split("十", 1)
+        return (CN_DIGITS[tens] if tens else 1) * 10 + (CN_DIGITS[ones] if ones else 0)
+    return None
+
+
 def _parse_punish_interval(text):
-    """Extract the primary matching interval in minutes (e.g. 5, 20, 45), or None."""
+    """Extract the primary matching interval in minutes (e.g. 2, 5, 20, 25, 45), or None."""
     m = INTERVAL_RE.search(str(text or ""))
     if not m:
         return None
     tok = m.group(1)
-    if tok in CN_MINS:
-        return CN_MINS[tok]
+    cn = _parse_cn_int(tok)
+    if cn is not None:
+        return cn if cn > 0 else None
     v = int(tok.translate(FW_TRANS))
     return v if v > 0 else None
 
