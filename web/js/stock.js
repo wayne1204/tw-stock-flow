@@ -28,6 +28,12 @@
       '執行 <code>python3 pipeline/fetch_stocks.py</code> 產生 <code>data/stocks/</code> 後重新整理本頁。');
     return;
   }
+  const MARKET_END = LIST.reduce((a, s) => (s.end && s.end > a) ? s.end : a, '');
+  function daysBefore(iso, days){
+    const d = new Date(iso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - days);
+    return d.toISOString().slice(0, 10);
+  }
 
   // ── State ─────────────────────────────────────────────────
   let S = null;                 // the stock in view
@@ -80,14 +86,17 @@
   const chips = document.getElementById('chips');
   chips.addEventListener('click', e=>{
     const hd = e.target.closest('.grp-hd');
-    if(hd) return toggleGroup(+hd.dataset.gi);
+    if(hd){
+      if(hd === dropped.el && performance.now() - dropped.at < 400) return;  // the drop, not a fold
+      return toggleGroup(+hd.dataset.gi);
+    }
     const b = e.target.closest('button[data-code]'); if(!b) return;
     const gi = +b.dataset.gi;
     if(e.target.closest('.rm')){
       acct.active = gi;
       return saveCurCodes(curCodes().filter(c=>c!==b.dataset.code));
     }
-    if(b === dropped.b && performance.now() - dropped.at < 400) return;   // the drop, not a pick
+    if(b === dropped.el && performance.now() - dropped.at < 400) return;   // the drop, not a pick
     if(acct.active !== gi){ acct.active = gi; saveActiveGroupName(); closeGroupForms(); }
     pickStock(b.dataset.code);
     renderChips(); syncFav();
@@ -197,6 +206,24 @@
       const s = document.createElement('script');
       s.src = `data/stocks/brokers/${encodeURIComponent(code)}.js`;
       s.onload = done; s.onerror = done;
+      document.head.appendChild(s);
+    });
+  }
+
+  // Per-stock MOPS filings (last 2 months of monthly revenue & material news),
+  // loaded on demand; absent for ETFs or before fetch_announcements.py runs.
+  function loadMops(stock){
+    if(stock.mops !== undefined) return Promise.resolve();
+    const code = stock.code;
+    if(window.STOCK_MOPS && window.STOCK_MOPS[code]){
+      stock.mops = window.STOCK_MOPS[code];
+      return Promise.resolve();
+    }
+    return new Promise(resolve=>{
+      const s = document.createElement('script');
+      s.src = `data/stocks/mops/${encodeURIComponent(code)}.js`;
+      s.onload = () => { stock.mops = (window.STOCK_MOPS || {})[code] || null; resolve(); };
+      s.onerror = () => { s.remove(); resolve(); };
       document.head.appendChild(s);
     });
   }
@@ -711,6 +738,57 @@
     renderBrokers();
   });
 
+  // ── 月營收與重大訊息 ────────────────────────────────────────
+  const mopsPanel = document.getElementById('mops'), mopsBody = document.getElementById('mops-body');
+  const mopsHint = document.getElementById('mops-hint');
+  function renderMops(){
+    const m = S && S.stock.mops;
+    const refEnd = MARKET_END || (S && S.stock.end) || '';
+    const stale = !!(m && m.at && refEnd && m.at < daysBefore(refEnd, 65));
+    const rev = (!stale && m && Array.isArray(m.rev)) ? m.rev.slice(0, 2) : [];
+    const cutoff = refEnd ? daysBefore(refEnd, 60) : '';
+    const news = (!stale && m && Array.isArray(m.news))
+      ? m.news.filter(n => !cutoff || n.d >= cutoff) : [];
+    if(!rev.length && !news.length){
+      mopsPanel.hidden = true;
+      mopsBody.innerHTML = '';
+      return;
+    }
+    if(mopsHint){
+      mopsHint.textContent = (m && m.ns)
+        ? `近 2 個月營收 · 重訊自 ${m.ns.replace(/-/g, '/')} 起 · 公開資訊觀測站`
+        : '近 2 個月營收與近期重訊 · 公開資訊觀測站';
+    }
+    mopsPanel.hidden = false;
+    const parts = [];
+    if(rev.length){
+      const pctCell = v => has(v) ? `<td class="${cls(v)}">${sgn(v, 2)}%</td>` : '<td class="muted">—</td>';
+      const rows = rev.map(r => `<tr>` +
+        `<td>${esc(r.p.replace('-', '/'))}</td>` +
+        `<td>${has(r.v) ? nf(r.v / 1e8, 2) : '—'}</td>` +
+        pctCell(r.mom) + pctCell(r.yoy) + pctCell(r.ytd) + `</tr>`).join('');
+      parts.push(`<div class="mops-rev"><div class="tbl"><table class="num">` +
+        `<thead><tr><th>月份</th><th>當月營收（億）</th><th>月增</th><th>年增</th><th>累計年增</th></tr></thead>` +
+        `<tbody>${rows}</tbody></table></div></div>`);
+    }
+    if(news.length){
+      const items = news.map(n => {
+        const dt = `${n.d.slice(5).replace('-', '/')}${n.t ? ' ' + n.t : ''}`;
+        const meta = [n.ed ? `事實發生日 ${n.ed.replace(/-/g, '/')}` : '', n.c || ''].filter(Boolean).join(' · ');
+        return `<details class="mops-item"><summary><span class="dt num">${esc(dt)}</span>` +
+          `<span class="subj">${esc(n.s)}</span></summary>` +
+          `<div class="detail">${meta ? `<div class="meta">${esc(meta)}</div>` : ''}` +
+          `${esc(n.b || '無詳細說明')}</div></details>`;
+      }).join('');
+      parts.push(`<div class="mops-news">${items}</div>`);
+    } else {
+      parts.push((m && m.ns)
+        ? `<p class="mops-empty">自 ${esc(m.ns.replace(/-/g, '/'))} 起收錄之重訊中無資料</p>`
+        : '<p class="mops-empty">目前收錄資料中無重大訊息</p>');
+    }
+    mopsBody.innerHTML = parts.join('');
+  }
+
   // ── Wiring ────────────────────────────────────────────────
   function show(code){
     return loadStock(code).then(stock=>{
@@ -732,9 +810,11 @@
       sel = S.rows.length - 1;
       trackedBroker = null;
       syncDate();
-      renderKpis(); renderChart(); renderBrokers(); renderBacktest();
+      renderKpis(); renderChart(); renderBrokers(); renderMops(); renderBacktest();
       if(stock.hasBrokerDaily && !stock.brokerDaily)
         loadBrokers(stock).then(()=>{ if(S && S.stock === stock) renderBrokers(); });
+      if(stock.mops === undefined)
+        loadMops(stock).then(()=>{ if(S && S.stock === stock) renderMops(); });
     }).catch(()=>{
       // A bad pick while a stock is on screen is a message, not a dead page.
       if(S){
@@ -1030,6 +1110,7 @@
   // don't exist (./run.sh, file://) the account UI just stays hidden.
   const DEFAULT_GROUP = '預設';
   const MAX_GROUPS = 20;
+  const GROUP_COLORS = ['red', 'amber', 'green', 'teal', 'blue', 'purple', 'pink'];
   const GRP_KEY = 'atlas-fav-group';
   const FOLD_KEY = 'atlas-fav-folded';            // names of the collapsed groups
   const acct = {enabled:false, user:null, groups:[{name:DEFAULT_GROUP, codes:[]}], active:0};
@@ -1037,25 +1118,31 @@
   const favActs = document.getElementById('fav-acts');
   const favEdit = document.getElementById('fav-edit');
   const favEditInput = document.getElementById('fav-edit-input');
+  const favColors = document.getElementById('fav-colors');
   const favConfirm = document.getElementById('fav-confirm');
   const favConfirmMsg = document.getElementById('fav-confirm-msg');
   const btnGrpAdd = document.getElementById('btn-grp-add');
   const btnGrpRen = document.getElementById('btn-grp-ren');
   const btnGrpDel = document.getElementById('btn-grp-del');
-  let editMode = null;
+  let editMode = null, editColor = '', formTarget = null;
   const api = (path, opts={}) => fetch('api/' + path, {credentials:'same-origin', ...opts,
     headers:{'Content-Type':'application/json', ...(opts.headers||{})}});
 
   const curGroup = () => acct.groups[acct.active] || acct.groups[0];
   const curCodes = () => curGroup().codes;
+  const makeGroup = (name, codes, color) => {
+    const g = {name: String(name), codes: [...(codes || [])]};
+    if(color && GROUP_COLORS.includes(color)) g.color = color;
+    return g;
+  };
   function normalizeGroups(data){
     if(data && Array.isArray(data.groups) && data.groups.length){
-      return data.groups.map(g => ({name: String(g.name), codes: [...(g.codes || [])]}));
+      return data.groups.map(g => makeGroup(g.name, g.codes, g.color));
     }
     if(data && Array.isArray(data.favourites)){
-      return [{name: DEFAULT_GROUP, codes: [...data.favourites]}];
+      return [makeGroup(DEFAULT_GROUP, data.favourites)];
     }
-    return [{name: DEFAULT_GROUP, codes: []}];
+    return [makeGroup(DEFAULT_GROUP, [])];
   }
   function saveActiveGroupName(){
     try { localStorage.setItem(GRP_KEY, curGroup().name); } catch {}
@@ -1079,11 +1166,13 @@
   }
   function closeGroupForms(){
     editMode = null;
+    formTarget = null;
     favEdit.hidden = true;
     favConfirm.hidden = true;
   }
 
   function renderChips(){
+    if(drag && drag.on) endDrag(false, true);
     const on = !!acct.user;
     chips.hidden = !on;
     favActs.hidden = !on;
@@ -1107,9 +1196,11 @@
     };
     chips.innerHTML = acct.groups.map((g, i) => {
       const open = !folded.has(g.name);
-      return `<section class="fav-grp${i === acct.active ? ' on' : ''}" data-gi="${i}">` +
+      const colAttr = g.color ? ` data-color="${esc(g.color)}"` : '';
+      const dot = g.color ? '<span class="gdot" aria-hidden="true"></span>' : '';
+      return `<section class="fav-grp${i === acct.active ? ' on' : ''}" data-gi="${i}"${colAttr}>` +
         `<button type="button" class="grp-hd" data-gi="${i}" aria-expanded="${open}" aria-controls="fav-grp-${i}" title="${esc(g.name)}">` +
-        `<span class="caret" aria-hidden="true">▸</span><span class="gname">${esc(g.name)}</span>` +
+        `<span class="caret" aria-hidden="true">▸</span>${dot}<span class="gname">${esc(g.name)}</span>` +
         `<span class="gnum">${g.codes.length || ''}</span></button>` +
         `<div class="grp-list" id="fav-grp-${i}" data-gi="${i}"${open ? '' : ' hidden'}>` +
         (g.codes.length ? g.codes.map(c => row(c, i)).join('')
@@ -1183,7 +1274,7 @@
     syncFav();
   }
   async function saveGroups(nextGroups, nextActive = acct.active){
-    const before = acct.groups.map(g => ({name: g.name, codes: g.codes.slice()}));
+    const before = acct.groups.map(g => makeGroup(g.name, g.codes, g.color));
     const beforeActive = acct.active;
     acct.groups = nextGroups;
     acct.active = Math.max(0, Math.min(nextActive, nextGroups.length - 1));
@@ -1204,13 +1295,24 @@
     renderChips(); syncFav();
   }
   function saveCurCodes(nextCodes){
-    saveGroups(acct.groups.map((g, i) => i === acct.active ? {name: g.name, codes: nextCodes} : g));
+    saveGroups(acct.groups.map((g, i) => i === acct.active ? makeGroup(g.name, nextCodes, g.color) : g));
   }
+  function setEditColor(c){
+    editColor = GROUP_COLORS.includes(c) ? c : '';
+    for(const b of favColors.querySelectorAll('button[data-color]')){
+      b.setAttribute('aria-pressed', b.dataset.color === editColor ? 'true' : 'false');
+    }
+  }
+  favColors.addEventListener('click', e=>{
+    const b = e.target.closest('button[data-color]');
+    if(b) setEditColor(b.dataset.color);
+  });
   btnGrpAdd.addEventListener('click', ()=>{
     if(!acct.user || acct.groups.length >= MAX_GROUPS) return;
     closeGroupForms();
     editMode = 'add';
     favEditInput.value = '';
+    setEditColor('');
     favEdit.hidden = false;
     favEditInput.focus();
   });
@@ -1218,7 +1320,9 @@
     if(!acct.user) return;
     closeGroupForms();
     editMode = 'rename';
-    favEditInput.value = curGroup().name;
+    formTarget = curGroup().name;
+    favEditInput.value = formTarget;
+    setEditColor(curGroup().color || '');
     favEdit.hidden = false;
     favEditInput.focus();
     favEditInput.select();
@@ -1232,17 +1336,19 @@
     if(!acct.user || !editMode) return;
     const name = favEditInput.value.trim();
     if(!name){ acctMsg.textContent = '請輸入群組名稱'; return; }
-    if(acct.groups.some((g, i) => g.name === name && (editMode === 'add' || i !== acct.active))){
+    const mode = editMode, color = editColor, target = formTarget;
+    const ti = mode === 'rename' ? acct.groups.findIndex(g => g.name === target) : -1;
+    if(mode === 'rename' && ti < 0){ closeGroupForms(); return; }
+    if(acct.groups.some((g, i) => g.name === name && (mode === 'add' || i !== ti))){
       acctMsg.textContent = '已有相同名稱的群組'; return;
     }
-    const mode = editMode;
     closeGroupForms();
     if(mode === 'add'){
       folded.delete(name); saveFolded();
-      saveGroups([...acct.groups, {name, codes:[]}], acct.groups.length);
-    } else if(name !== curGroup().name){
-      if(folded.delete(curGroup().name)){ folded.add(name); saveFolded(); }
-      saveGroups(acct.groups.map((g, i) => i === acct.active ? {name, codes: g.codes.slice()} : g));
+      saveGroups([...acct.groups, makeGroup(name, [], color)], acct.groups.length);
+    } else if(name !== target || color !== (acct.groups[ti].color || '')){
+      if(name !== target && folded.delete(target)){ folded.add(name); saveFolded(); }
+      saveGroups(acct.groups.map((g, i) => i === ti ? makeGroup(name, g.codes, color) : g), ti);
     }
   });
   btnGrpDel.addEventListener('click', ()=>{
@@ -1253,13 +1359,17 @@
       saveGroups(acct.groups.filter((_, i) => i !== acct.active), Math.max(0, acct.active - 1));
       return;
     }
+    formTarget = g.name;
     favConfirmMsg.textContent = `刪除「${g.name}」（${g.codes.length} 檔）？`;
     favConfirm.hidden = false;
   });
   document.getElementById('fav-confirm-ok').addEventListener('click', ()=>{
     if(!acct.user || acct.groups.length <= 1) return;
+    const target = formTarget;
     closeGroupForms();
-    saveGroups(acct.groups.filter((_, i) => i !== acct.active), Math.max(0, acct.active - 1));
+    const ti = acct.groups.findIndex(g => g.name === target);
+    if(ti < 0 || acct.groups.length <= 1) return;
+    saveGroups(acct.groups.filter((_, i) => i !== ti), Math.max(0, ti - 1));
   });
   document.getElementById('fav-confirm-no').addEventListener('click', ()=>closeGroupForms());
   document.getElementById('btn-fav').addEventListener('click', ()=>{
@@ -1270,10 +1380,10 @@
     saveCurCodes(codes.includes(code) ? codes.filter(c=>c!==code) : [...codes, code]);
   });
 
-  // Drag a chip to reorder within its group or move it to another group. A
-  // mouse drags once it moves a few px; a finger has to hold still for a
-  // moment first, so a swipe still scrolls the chip row on a phone.
-  let drag = null, dropped = {b:null, at:0};
+  // Drag a chip to reorder within its group or move it to another group, or
+  // drag a group header to reorder groups. A mouse drags once it moves a few
+  // px; a finger holds still for a moment first so a swipe still scrolls.
+  let drag = null, dropped = {el:null, at:0};
   const clearDropOver = () => {
     if(drag && drag.overGrp){
       drag.overGrp.classList.remove('drop-over');
@@ -1289,50 +1399,80 @@
     }
   };
   const startDrag = () => {
+    closeGroupForms();
     drag.on = true;
-    drag.b.classList.add('dragging'); chips.classList.add('sorting');
-    acct.active = drag.from;
-    try { drag.b.setPointerCapture(drag.id); } catch {}
+    chips.classList.add('sorting');
+    if(drag.kind === 'group') drag.el.classList.add('grp-dragging');
+    else drag.b.classList.add('dragging');
+    try { chips.setPointerCapture(drag.id); } catch {}
   };
-  const endDrag = save => {
-    if(!drag) return;
-    clearTimeout(drag.t);
-    clearDropOver();
-    if(drag.on){
-      drag.b.classList.remove('dragging'); chips.classList.remove('sorting');
-      dropped = {b:drag.b, at:performance.now()};
-      const from = drag.from;
-      const code = drag.b.dataset.code;
-      const to = drag.foldedTo != null ? drag.foldedTo : +drag.b.parentNode.dataset.gi;
-      if(save && to === from){
-        const next = [...drag.b.parentNode.querySelectorAll('button[data-code]')].map(b=>b.dataset.code);
-        if(next.join() !== acct.groups[from].codes.join()) saveCurCodes(next);
-        else renderChips();
-      } else if(save && to !== from){
-        const nextGroups = acct.groups.map((g, i) => {
-          if(i === from) return {name: g.name, codes: g.codes.filter(c => c !== code)};
-          if(i === to){
-            if(drag.foldedTo != null){
-              return {name: g.name, codes: g.codes.includes(code) ? g.codes.slice() : [...g.codes, code]};
-            }
-            const codes = [...drag.b.parentNode.querySelectorAll('button[data-code]')]
-              .filter(b => b === drag.b || b.dataset.code !== code)
-              .map(b => b.dataset.code);
-            return {name: g.name, codes};
-          }
-          return g;
-        });
-        saveGroups(nextGroups, to);
+  const endDrag = (save, skipRender = false) => {
+    const d = drag;
+    if(!d) return;
+    drag = null;
+    clearTimeout(d.t);
+    if(d.overGrp){ d.overGrp.classList.remove('drop-over'); d.overGrp = null; }
+    try { chips.releasePointerCapture(d.id); } catch {}
+    if(d.on){
+      chips.classList.remove('sorting');
+      if(d.kind === 'group'){
+        d.el.classList.remove('grp-dragging');
+        dropped = {el:d.hd, at:performance.now()};
+        const order = [...chips.querySelectorAll('.fav-grp')].map(s => +s.dataset.gi);
+        const valid = order.length === acct.groups.length &&
+          new Set(order).size === order.length &&
+          order.every(gi => gi >= 0 && gi < acct.groups.length);
+        if(save && valid && order.some((gi, i) => gi !== i)){
+          saveGroups(order.map(gi => acct.groups[gi]), order.indexOf(d.from));
+        } else if(!skipRender){
+          renderChips();
+        }
       } else {
-        renderChips();
+        d.b.classList.remove('dragging');
+        dropped = {el:d.b, at:performance.now()};
+        const from = d.from;
+        const code = d.b.dataset.code;
+        const to = d.foldedTo != null ? d.foldedTo : +d.b.parentNode.dataset.gi;
+        if(save && to === from){
+          const next = [...d.b.parentNode.querySelectorAll('button[data-code]')].map(b=>b.dataset.code);
+          if(next.join() !== acct.groups[from].codes.join()){
+            saveGroups(acct.groups.map((g, i) => i === from ? makeGroup(g.name, next, g.color) : g), from);
+          } else if(!skipRender){
+            renderChips();
+          }
+        } else if(save && to !== from){
+          const nextGroups = acct.groups.map((g, i) => {
+            if(i === from) return makeGroup(g.name, g.codes.filter(c => c !== code), g.color);
+            if(i === to){
+              if(d.foldedTo != null){
+                return makeGroup(g.name, g.codes.includes(code) ? g.codes : [...g.codes, code], g.color);
+              }
+              const codes = [...d.b.parentNode.querySelectorAll('button[data-code]')]
+                .filter(b => b === d.b || b.dataset.code !== code)
+                .map(b => b.dataset.code);
+              return makeGroup(g.name, codes, g.color);
+            }
+            return g;
+          });
+          saveGroups(nextGroups, to);
+        } else if(!skipRender){
+          renderChips();
+        }
       }
     }
-    drag = null;
   };
   chips.addEventListener('pointerdown', e=>{
+    if(!acct.user || e.button) return;
+    const hd = e.target.closest('.grp-hd');
+    if(hd && acct.groups.length > 1){
+      const el = hd.closest('.fav-grp');
+      drag = {kind:'group', hd, el, from:+hd.dataset.gi, id:e.pointerId, x:e.clientX, y:e.clientY,
+        on:false, t: e.pointerType === 'mouse' ? 0 : setTimeout(()=>{ if(drag) startDrag(); }, 300)};
+      return;
+    }
     const b = e.target.closest('button[data-code]');
-    if(!b || !acct.user || e.button || e.target.closest('.rm')) return;
-    drag = {b, from:+b.dataset.gi, id:e.pointerId, x:e.clientX, y:e.clientY,
+    if(!b || e.target.closest('.rm')) return;
+    drag = {kind:'stock', b, from:+b.dataset.gi, id:e.pointerId, x:e.clientX, y:e.clientY,
       on:false, overGrp:null, foldedTo:null,
       t: e.pointerType === 'mouse' ? 0 : setTimeout(()=>{ if(drag) startDrag(); }, 300)};
   });
@@ -1346,6 +1486,14 @@
     }
     const over = document.elementFromPoint(e.clientX, e.clientY);
     const grp = over && over.closest('#chips .fav-grp');
+    if(drag.kind === 'group'){
+      if(!grp || grp === drag.el) return;
+      const r = grp.getBoundingClientRect();
+      const after = e.clientY > r.top + r.height/2;
+      const ref = after ? grp.nextSibling : grp;
+      if(ref !== drag.el && drag.el.nextSibling !== ref) chips.insertBefore(drag.el, ref);
+      return;
+    }
     if(!grp){ drag.foldedTo = null; clearDropOver(); return; }
     const list = grp.querySelector('.grp-list');
     // Folded group: highlight it and move the stock there on release.
@@ -1361,7 +1509,10 @@
       const r = t.getBoundingClientRect();
       const row = getComputedStyle(list).flexDirection === 'row';
       const after = row ? e.clientX > r.left + r.width/2 : e.clientY > r.top + r.height/2;
-      list.insertBefore(drag.b, after ? t.nextSibling : t);
+      const ref = after ? t.nextSibling : t;
+      if(drag.b.parentNode !== list || (ref !== drag.b && drag.b.nextSibling !== ref)){
+        list.insertBefore(drag.b, ref);
+      }
     } else if(drag.b.parentNode !== list){
       const hd = over.closest('#chips .grp-hd');
       list.insertBefore(drag.b, hd ? list.firstChild : null);

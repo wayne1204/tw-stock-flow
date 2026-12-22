@@ -47,9 +47,12 @@ SOURCES = {
 MOPS_DIR = os.path.join(fd.RAW_DIR, "mops")
 NEWS_STORE = os.path.join(MOPS_DIR, "news.json")
 REVENUE_STORE = os.path.join(MOPS_DIR, "revenue.json")
+STOCK_MOPS_DIR = os.path.join(fd.DATA_DIR, "stocks", "mops")
 
 KEEP_NEWS_DAYS = 60
 KEEP_REVENUE_MONTHS = 3
+STOCK_REVENUE_MONTHS = 2
+STOCK_NEWS_DAYS = 60
 DETAIL_CHARS = 300      # 說明 can run to pages; the brief needs the gist
 
 # Column names. TWSE spells them in Chinese (主旨 with a trailing space, which
@@ -235,6 +238,81 @@ def save_store(path, store):
     fd.write_atomic(path, json.dumps(store, ensure_ascii=False, indent=1))
 
 
+def write_stock_mops(stores, out_dir=STOCK_MOPS_DIR, today=None):
+    """
+    Emit one small lazy-loaded JS file per stock under web/data/stocks/mops/
+    with the last STOCK_REVENUE_MONTHS months of revenue and STOCK_NEWS_DAYS
+    days of material news. Removes stale files for stocks with no entries left.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    cutoff = (today - timedelta(days=STOCK_NEWS_DAYS)).isoformat() if today else None
+    news_items = []
+    for n in stores.get("news", {}).get("items", []):
+        sym = n.get("symbol", "")
+        if not re.fullmatch(r"[0-9A-Za-z]+", sym):
+            continue
+        if cutoff and n["date"] < cutoff:
+            continue
+        news_items.append(n)
+    news_since = min((n["date"] for n in news_items), default=None)
+
+    by_sym = {}
+    for r in stores.get("revenue", {}).get("items", []):
+        sym = r.get("symbol", "")
+        if not re.fullmatch(r"[0-9A-Za-z]+", sym):
+            continue
+        by_sym.setdefault(sym, {"rev": [], "news": []})["rev"].append({
+            "p": r["period"], "v": r.get("revenue"),
+            "mom": r.get("mom_pct"), "yoy": r.get("yoy_pct"), "ytd": r.get("ytd_yoy_pct"),
+        })
+    for n in news_items:
+        sym = n["symbol"]
+        entry = {"d": n["date"], "s": n["subject"]}
+        if n.get("time"):
+            entry["t"] = n["time"][:5]
+        if n.get("event_date"):
+            entry["ed"] = n["event_date"]
+        if n.get("clause"):
+            entry["c"] = n["clause"]
+        if n.get("detail"):
+            entry["b"] = n["detail"]
+        by_sym.setdefault(sym, {"rev": [], "news": []})["news"].append(entry)
+
+    # Never wipe existing per-stock files when both stores are empty (e.g. read error + outage).
+    if not by_sym:
+        return 0
+
+    built_at = today.isoformat() if today else None
+    written = set()
+    for sym, data in by_sym.items():
+        data["rev"].sort(key=lambda r: r["p"], reverse=True)
+        data["rev"] = data["rev"][:STOCK_REVENUE_MONTHS]
+        data["news"].sort(key=lambda n: (n["d"], n.get("t") or ""), reverse=True)
+        if news_since is not None:
+            data["ns"] = news_since
+        if built_at is not None:
+            data["at"] = built_at
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        js = f"window.STOCK_MOPS=window.STOCK_MOPS||{{}};window.STOCK_MOPS[{json.dumps(sym)}]={payload};\n"
+        path = os.path.join(out_dir, f"{sym}.js")
+        written.add(f"{sym}.js")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                if f.read() == js:
+                    continue
+        except OSError:
+            pass
+        fd.write_atomic(path, js)
+
+    for name in os.listdir(out_dir):
+        if name.endswith(".js") and name not in written:
+            try:
+                os.remove(os.path.join(out_dir, name))
+            except OSError:
+                pass
+    return len(written)
+
+
 # --------------------------------------------------------------------------
 # Fetching
 # --------------------------------------------------------------------------
@@ -263,13 +341,14 @@ def get_rows(url, get=None):
     raise RuntimeError(f"{url}: failed after {fd.MAX_RETRIES} attempts: {last}")
 
 
-def run(today=None, get=None, news_path=NEWS_STORE, revenue_path=REVENUE_STORE, pause=1.0):
+def run(today=None, get=None, news_path=NEWS_STORE, revenue_path=REVENUE_STORE, pause=1.0, mops_dir=None):
     """Fetch all four sources and merge them. Returns a list of failure messages."""
     today = today or date.today()
     stores = {"news": load_store(news_path), "revenue": load_store(revenue_path)}
     parse = {"news": parse_news, "revenue": parse_revenue}
     merge = {"news": merge_news, "revenue": merge_revenue}
     failures = []
+    succeeded = 0
     for i, ((kind, board), url) in enumerate(SOURCES.items()):
         if i and pause:
             time.sleep(pause)
@@ -285,10 +364,17 @@ def run(today=None, get=None, news_path=NEWS_STORE, revenue_path=REVENUE_STORE, 
             continue
         added = merge[kind](stores[kind], items, today)
         stores[kind]["fetched"][f"{kind}-{board}"] = today.isoformat()
+        succeeded += 1
         print(f"  mops {kind} {board}: {len(items)} rows, {added} new"
               + (f", {skipped} skipped" if skipped else ""))
-    save_store(news_path, stores["news"])
-    save_store(revenue_path, stores["revenue"])
+    if succeeded > 0:
+        save_store(news_path, stores["news"])
+        save_store(revenue_path, stores["revenue"])
+        if mops_dir is None and news_path == NEWS_STORE and revenue_path == REVENUE_STORE:
+            mops_dir = STOCK_MOPS_DIR
+        if mops_dir:
+            n = write_stock_mops(stores, out_dir=mops_dir, today=today)
+            print(f"  mops per-stock files: {n}")
     return failures
 
 

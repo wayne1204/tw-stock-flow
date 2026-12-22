@@ -62,7 +62,7 @@ function fixture(sessions = 80) {
                                 { code: "8888", name: "另一檔", end: stock.end, tracked: false }] };
 }
 
-function buildHtml({ stock, other, list }, apiStub = "") {
+function buildHtml({ stock, other, list }, apiStub = "", mopsOverride) {
   let html = read("stock.html");
   const STUB = `<script>
     HTMLCanvasElement.prototype.getContext = function(){
@@ -80,8 +80,21 @@ function buildHtml({ stock, other, list }, apiStub = "") {
       return {width:s.w,height:s.h,top:0,left:0,right:s.w,bottom:s.h,x:0,y:0}; };
   </script>`;
   html = html.replace("<title>", STUB + apiStub + "<title>");
+  const mopsStub = mopsOverride !== undefined ? mopsOverride : {
+    [stock.code]: {
+      rev: [
+        { p: "2026-10", v: 276058000000, mom: -12.2, yoy: 34.0, ytd: 31.8 },
+        { p: "2026-09", v: 314240000000, mom: 24.8, yoy: 29.2, ytd: 31.5 },
+        { p: "2026-08", v: 251800000000, mom: 1.0, yoy: 10.0, ytd: 20.0 }
+      ],
+      news: [
+        { d: "2026-10-19", t: "14:30", s: "公告本公司董事會決議", ed: "2026-10-19", c: "第11款", b: "說明內容" }
+      ]
+    }
+  };
   return inlinePage(html, { "data/stocks/index.js":
     `window.STOCK_LIST=${JSON.stringify(list)};` +
+    `window.STOCK_MOPS=${JSON.stringify(mopsStub)};` +
     `window.STOCK_DATA={"${stock.code}":${JSON.stringify(stock)},"${other.code}":${JSON.stringify(other)}};` });
 }
 
@@ -139,6 +152,12 @@ module.exports = {
       t.eq("default range is 6M (or all when shorter)", [dz.start, dz.end], [0, 100]);
 
       t.eq("15 buy rows for 1 day", doc.querySelectorAll("#brokers .tbl:first-child tbody tr").length, 15);
+      t.ok("MOPS panel shows last 2 months of revenue and announcements",
+        !doc.getElementById("mops").hidden &&
+        doc.querySelectorAll("#mops .mops-rev tbody tr").length === 2 &&
+        doc.querySelector("#mops .mops-rev tbody tr td").textContent === "2026/10" &&
+        doc.querySelectorAll("#mops .mops-item").length === 1 &&
+        /公告本公司董事會決議/.test(doc.querySelector("#mops .mops-item .subj").textContent));
       t.ok("broker summary shows concentration %", /主力集中度/.test(doc.getElementById("br-sum").textContent));
       doc.querySelector("#brokers .tbl:first-child tbody tr").click();
       const brTrack = doc.getElementById("br-track");
@@ -320,6 +339,7 @@ module.exports = {
         doc.getElementById("meta").textContent);
       t.ok("stock without broker data says so",
         /沒有主力進出/.test(doc.getElementById("br-sum").textContent));
+      t.ok("stock without MOPS data hides the MOPS panel", doc.getElementById("mops").hidden);
       search("不存在的股票");
       t.ok("no match says so and keeps the stock", /找不到/.test(doc.getElementById("q-msg").textContent) &&
         doc.getElementById("title").textContent === "8888 另一檔");
@@ -333,6 +353,7 @@ module.exports = {
     await accountFlow(t, fx);
     await backtestFlow(t);
     await untrustedAndStopped(t);
+    await mopsFlow(t, fx);
   }
 };
 
@@ -630,6 +651,74 @@ async function accountFlow(t, fx) {
     t.eq("[account] moving a stock that is already in the target group does not duplicate it",
       [window.__api.groups, chipCodes()],
       [[{ name: "預設", codes: ["8888"] }, { name: "AI 股", codes: ["9999"] }], ["9999"]]);
+    // Group colors: assign a color via the edit form, then clear it
+    doc.getElementById("btn-grp-ren").click();
+    doc.querySelector('#fav-colors button[data-color="blue"]').click();
+    doc.getElementById("fav-edit").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await sleep(50);
+    t.eq("[account] editing a group can set its color",
+      [window.__api.groups,
+       doc.querySelector('#chips .fav-grp[data-gi="1"]').dataset.color,
+       !!doc.querySelector('#chips .fav-grp[data-gi="1"] .gdot')],
+      [[{ name: "預設", codes: ["8888"] }, { name: "AI 股", codes: ["9999"], color: "blue" }], "blue", true]);
+    // Drag group header to reorder groups (AI 股 above 預設); color travels with it and drop does not fold it
+    const aiHd = header("AI 股");
+    doc.elementFromPoint = () => doc.querySelector('#chips .fav-grp[data-gi="0"]');
+    ptr("pointerdown", aiHd, 40); ptr("pointermove", aiHd, -10); ptr("pointerup", aiHd, -10);
+    aiHd.click();
+    await sleep(50);
+    t.eq("[account] dragging a group header reorders groups and keeps its color",
+      [groupNames(), window.__api.groups, header("AI 股").getAttribute("aria-expanded")],
+      [["AI 股", "預設"],
+       [{ name: "AI 股", codes: ["9999"], color: "blue" }, { name: "預設", codes: ["8888"] }],
+       "true"]);
+    // Clear AI 股 color and drag 預設 back to top so subsequent steps see [預設, AI 股]
+    doc.getElementById("btn-grp-ren").click();
+    doc.querySelector('#fav-colors button[data-color=""]').click();
+    doc.getElementById("fav-edit").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await sleep(50);
+    t.eq("[account] clearing a group color removes it",
+      [window.__api.groups[0], doc.querySelector('#chips .fav-grp[data-gi="0"]').dataset.color],
+      [{ name: "AI 股", codes: ["9999"] }, undefined]);
+    const defHd = header("預設");
+    doc.elementFromPoint = () => doc.querySelector('#chips .fav-grp[data-gi="0"]');
+    ptr("pointerdown", defHd, 40); ptr("pointermove", defHd, -10); ptr("pointerup", defHd, -10);
+    await sleep(50);
+    // H1: dragging another group closes an open delete confirm or edit form
+    doc.getElementById("btn-grp-del").click();
+    t.ok("[account] delete confirm opens for 預設", !doc.getElementById("fav-confirm").hidden);
+    const aiHd2 = header("AI 股");
+    doc.elementFromPoint = () => doc.querySelector('#chips .fav-grp[data-gi="0"]');
+    ptr("pointerdown", aiHd2, 40); ptr("pointermove", aiHd2, -10);
+    t.ok("[account] dragging a group closes an open delete confirm", doc.getElementById("fav-confirm").hidden);
+    ptr("pointercancel", aiHd2, -10);
+    doc.getElementById("btn-grp-ren").click();
+    t.ok("[account] edit form opens for 預設", !doc.getElementById("fav-edit").hidden);
+    const aiHd3 = header("AI 股");
+    doc.elementFromPoint = () => doc.querySelector('#chips .fav-grp[data-gi="0"]');
+    ptr("pointerdown", aiHd3, 40); ptr("pointermove", aiHd3, -10);
+    t.ok("[account] dragging a group closes an open edit form", doc.getElementById("fav-edit").hidden);
+    // L4: cancelling a group drag preserves prior active group and ☆ label
+    const favBefore = fav.title;
+    ptr("pointercancel", aiHd3, -10);
+    t.eq("[account] cancelling a group drag keeps the active group and ☆ title",
+      [groupNames(), fav.title], [["預設", "AI 股"], favBefore]);
+    // M2: a re-render mid-drag cancels the drag without duplicating groups
+    const aiHd4 = header("AI 股");
+    doc.elementFromPoint = () => doc.querySelector('#chips .fav-grp[data-gi="0"]');
+    ptr("pointerdown", aiHd4, 40); ptr("pointermove", aiHd4, -10);
+    t.ok("[account] sorting class set during group drag", doc.getElementById("chips").classList.contains("sorting"));
+    fav.click();                                   // triggers renderChips() mid-drag
+    await sleep(50);
+    ptr("pointermove", aiHd4, -20); ptr("pointerup", aiHd4, -20);
+    await sleep(50);
+    t.eq("[account] re-render mid-drag cancels drag without duplicating groups",
+      [groupNames(), doc.getElementById("chips").classList.contains("sorting")],
+      [["預設", "AI 股"], false]);
+    fav.click();                                   // undo ☆ on 預設
+    await sleep(50);
+    doc.querySelector('#chips .grp-list[data-gi="1"] button[data-code="9999"]').click();
+    await sleep(50);
     // Deleting a non-empty group asks for inline confirmation first
     doc.getElementById("btn-grp-del").click();
     t.ok("[account] deleting a non-empty group shows inline confirmation", !doc.getElementById("fav-confirm").hidden);
@@ -655,6 +744,96 @@ async function accountFlow(t, fx) {
     fav.click();
     t.ok("[account] ☆ while signed out asks to sign in first",
       /請先登入/.test(doc.getElementById("acct-msg").textContent));
+  } finally {
+    window.close();
+  }
+}
+
+async function mopsFlow(t, fx) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  const evilSubj = '<img src=x onerror="window.MOPS_PWN=1">公告';
+  const evilBody = '<script>window.MOPS_PWN=2</script>內文';
+  const mopsData = {
+    [fx.stock.code]: {
+      rev: [{ p: "2026-10", v: 12345600000, mom: null, yoy: 5.5, ytd: null }],
+      news: [],
+      ns: "2026-10-01",
+      at: "2026-10-20"
+    }
+  };
+  const dom = new JSDOM(buildHtml(fx, "", mopsData), { runScripts: "dangerously", pretendToBeVisual: true,
+    virtualConsole: vc, url: "http://localhost/stock.html" });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(1200);
+    // Coverage notice `ns` shown when revenue exists with no news; null percentages render `—`
+    t.ok("[mops] coverage notice shown when no news and null % render as —",
+      !doc.getElementById("mops").hidden &&
+      /自 2026\/10\/01 起/.test(doc.getElementById("mops-hint").textContent) &&
+      /自 2026\/10\/01 起收錄之重訊中無資料/.test(doc.getElementById("mops-body").textContent) &&
+      [...doc.querySelectorAll("#mops .mops-rev tbody td")].map(td => td.textContent).join("|") === "2026/10|123.46|—|+5.50%|—");
+
+    // loadMops() script injection: onerror removes script without caching null; reopening retries and onload renders
+    const search = v => {
+      const q = doc.getElementById("q");
+      q.value = v; q.dispatchEvent(new window.Event("change"));
+    };
+    search("8888");
+    await sleep(50);
+    const s1 = doc.querySelector('script[src="data/stocks/mops/8888.js"]');
+    t.ok("[mops] injects per-stock MOPS script on demand", !!s1);
+    if (s1) s1.dispatchEvent(new window.Event("error"));
+    await sleep(30);
+    t.ok("[mops] failed script is removed and panel stays hidden",
+      !doc.querySelector('script[src="data/stocks/mops/8888.js"]') && doc.getElementById("mops").hidden);
+
+    // Reopen 8888 -> retries script injection; populate window.STOCK_MOPS["8888"] with HTML + stale news
+    search("9999");
+    await sleep(30);
+    search("8888");
+    await sleep(50);
+    const s2 = doc.querySelector('script[src="data/stocks/mops/8888.js"]');
+    t.ok("[mops] retries script load on revisit after transient error", !!s2);
+    window.STOCK_MOPS["8888"] = {
+      rev: [],
+      news: [
+        { d: "2026-10-19", t: "09:00", s: evilSubj, b: evilBody },
+        { d: "2026-07-01", t: "09:00", s: "過期重訊", b: "舊" }
+      ],
+      at: "2026-10-20"
+    };
+    if (s2) s2.dispatchEvent(new window.Event("load"));
+    await sleep(30);
+    t.ok("[mops] escapes HTML in subject/detail and filters news older than 60 days",
+      !doc.getElementById("mops").hidden &&
+      doc.querySelectorAll("#mops .mops-item").length === 1 &&
+      doc.querySelector("#mops .mops-item .subj").textContent === evilSubj &&
+      doc.querySelector("#mops .mops-item .detail").textContent === evilBody &&
+      !doc.querySelector("#mops img") && !doc.querySelector("#mops script") && !window.MOPS_PWN);
+
+    // Stale `at` payload hides #mops completely
+    window.STOCK_MOPS["8888"] = {
+      rev: [{ p: "2026-01", v: 100000000, mom: 1, yoy: 1, ytd: 1 }],
+      news: [{ d: "2026-01-10", s: "非常舊的重訊" }],
+      at: "2026-01-15"
+    };
+    const dom2 = new JSDOM(buildHtml(fx, "", {
+      [fx.stock.code]: {
+        rev: [{ p: "2026-01", v: 100000000, mom: 1, yoy: 1, ytd: 1 }],
+        news: [{ d: "2026-01-10", s: "非常舊的重訊" }],
+        at: "2026-01-15"
+      }
+    }), { runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/stock.html" });
+    try {
+      await sleep(1200);
+      t.ok("[mops] stale payload (at > 65 days old) hides panel", dom2.window.document.getElementById("mops").hidden);
+    } finally {
+      dom2.window.close();
+    }
+    t.ok("[mops] no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
   } finally {
     window.close();
   }

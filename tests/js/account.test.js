@@ -148,6 +148,17 @@ module.exports = {
     t.eq("groups persist", (await body(r)).groups,
       [{ name: "核心", codes: ["2330", "2317"] }, { name: "半導體", codes: ["2330", "6488"] }]);
 
+    r = await call("favourites", req("PUT", "favourites", {
+      body: { groups: [{ name: "核心", codes: ["2330"], color: " BLUE " }, { name: "半導體", codes: ["6488"], color: "" }] },
+      cookie
+    }));
+    t.eq("group colors saved and normalised; empty color omitted", (await body(r)).groups,
+      [{ name: "核心", codes: ["2330"], color: "blue" }, { name: "半導體", codes: ["6488"] }]);
+    r = await call("favourites", req("PUT", "favourites", {
+      body: { groups: [{ name: "核心", codes: [], color: "neon" }] }, cookie
+    }));
+    t.eq("invalid group color rejected", r.status, 400);
+
     // Legacy flat array already in DB reads back as the default group
     await env.DB.prepare("UPDATE users SET favourites = ? WHERE id = ?").bind(JSON.stringify(["2330", "6488", "0050"]), "g-123").run();
     const legacy = await body(await call("me", req("GET", "me", { cookie })));

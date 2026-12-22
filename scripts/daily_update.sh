@@ -8,9 +8,9 @@
 #   scripts/daily_update.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
 #   scripts/daily_update.sh --margin-only    Stocks: patch in the newest margin and rebuild
 #                                           the market backtest; for a run after margin is out (~20:45)
-#   scripts/daily_update.sh --export         Refresh MOPS filings (pipeline/fetch_announcements.py),
-#                                           then write the day's JSON summary into $DAILY_DATA_DIR
+#   scripts/daily_update.sh --export         Write the day's JSON summary into $DAILY_DATA_DIR
 #                                           (pipeline/export_daily.py), commit and push it
+#                                           (MOPS filings are refreshed on every run)
 #   scripts/daily_update.sh --quiet          Log only; do not echo progress to stdout
 #
 # Environment:
@@ -150,6 +150,14 @@ elif [[ -s config/stocks.txt ]]; then
   fi
 fi
 
+# MOPS filings (monthly revenue & material news) for stock.html and --export.
+# Four requests; a source that is down is a warning and the run still continues.
+if "$PYTHON" pipeline/fetch_announcements.py >>"$LOG" 2>&1; then
+  say "  MOPS filings refreshed"
+else
+  say "  WARNING: fetch_announcements.py reported a failed source (see $LOG)"
+fi
+
 if (( DO_BUNDLE )); then
   if ! "$PYTHON" pipeline/bundle.py >>"$LOG" 2>&1; then
     fail "bundle.py exited non-zero"
@@ -188,13 +196,6 @@ export_daily() {
     dir="${dir%\"}"; dir="${dir#\"}"; dir="${dir/#\~/$HOME}"
   fi
   [[ -n "$dir" && -d "$dir/.git" ]] || { say "  WARNING: --export needs DAILY_DATA_DIR set to a git clone"; return 1; }
-  # The filings the summary lists. Four requests; a source that is down is a
-  # warning and the export still runs on what the store already holds.
-  if "$PYTHON" pipeline/fetch_announcements.py >>"$LOG" 2>&1; then
-    say "  MOPS filings refreshed"
-  else
-    say "  WARNING: fetch_announcements.py reported a failed source (see $LOG)"
-  fi
   # Never sit at a credential prompt under cron.
   export GIT_TERMINAL_PROMPT=0
   # Pull before writing, so the rebase never meets uncommitted files.

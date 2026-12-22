@@ -93,10 +93,18 @@
     font:inherit;font-size:12px;cursor:pointer;padding:0}
   .icon-btn:hover:not(:disabled){color:var(--ink);background:var(--surface-2)}
   .icon-btn:disabled{opacity:.3;cursor:default}
-  .fav-edit,.fav-confirm{display:flex;align-items:center;gap:4px;margin:0 4px 8px;font-size:12px;color:var(--ink-2)}
+  .fav-edit{display:flex;flex-direction:column;gap:6px;margin:0 4px 8px;font-size:12px;color:var(--ink-2)}
+  .fav-edit[hidden]{display:none}
+  .fav-edit-row,.fav-confirm{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--ink-2)}
+  .fav-confirm{margin:0 4px 8px}
   .fav-edit input{flex:1;min-width:0;background:var(--bg);color:var(--ink);border:1px solid var(--line);
     border-radius:6px;padding:3px 7px;font:inherit;font-size:12px}
   .fav-edit input:focus{outline:none;border-color:var(--ink-3)}
+  .fav-colors{display:flex;align-items:center;gap:6px;padding:1px 2px}
+  .fav-colors button{appearance:none;width:16px;height:16px;border-radius:50%;padding:0;cursor:pointer;
+    border:1.5px solid var(--line);background:var(--sw,transparent);position:relative;flex:0 0 auto}
+  .fav-colors button[data-color=""]{background:linear-gradient(135deg,transparent 44%,var(--ink-3) 44%,var(--ink-3) 56%,transparent 56%)}
+  .fav-colors button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--surface),0 0 0 3.5px var(--ink)}
   .fav-confirm span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .btn-xs{padding:2px 7px;font-size:11.5px;border-radius:5px}
   .side .muted{font-size:12px;margin:0 4px;line-height:1.6}
@@ -108,15 +116,27 @@
      browser paints it an opaque white box. Matching the scheme keeps it transparent. */
   #gsi{color-scheme:light;padding:0 4px}
   .acct-msg:empty{display:none}
+  :root{--gc-red:#e66767;--gc-amber:#e5a93c;--gc-green:#38b87c;--gc-teal:#38b2ac;--gc-blue:#5b9cf5;--gc-purple:#a78bfa;--gc-pink:#ec7fb2}
+  :root[data-theme="light"]{--gc-red:#d13c3c;--gc-amber:#c27b0e;--gc-green:#0e8a5c;--gc-teal:#0f8680;--gc-blue:#2c6cd6;--gc-purple:#7c4ddb;--gc-pink:#c84b84}
+  .fav-grp[data-color="red"]{--gc:var(--gc-red)}
+  .fav-grp[data-color="amber"]{--gc:var(--gc-amber)}
+  .fav-grp[data-color="green"]{--gc:var(--gc-green)}
+  .fav-grp[data-color="teal"]{--gc:var(--gc-teal)}
+  .fav-grp[data-color="blue"]{--gc:var(--gc-blue)}
+  .fav-grp[data-color="purple"]{--gc:var(--gc-purple)}
+  .fav-grp[data-color="pink"]{--gc:var(--gc-pink)}
   .favs{display:flex;flex-direction:column;gap:6px}
   .fav-grp + .fav-grp{border-top:1px solid var(--line);padding-top:6px}
   .favs .grp-hd{appearance:none;border:0;background:transparent;color:var(--ink-3);width:100%;
     display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;
-    font:inherit;font-size:12px;letter-spacing:.04em;text-align:left;cursor:pointer}
+    font:inherit;font-size:12px;letter-spacing:.04em;text-align:left;cursor:pointer;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .favs .grp-hd:hover{color:var(--ink);background:var(--surface-2)}
   .fav-grp.on .grp-hd{color:var(--ink)}
   .grp-hd .caret{font-size:10px;transition:transform .15s;flex:0 0 auto}
   .grp-hd[aria-expanded="true"] .caret{transform:rotate(90deg)}
+  .grp-hd .gdot{width:7px;height:7px;border-radius:50%;background:var(--gc);flex:0 0 auto}
+  .fav-grp[data-color] .grp-hd .gname{color:var(--gc)}
   .grp-hd .gname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .grp-hd .gnum{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
   .grp-list{display:flex;flex-direction:column;gap:2px;margin-top:2px}
@@ -126,7 +146,7 @@
     display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:6px;
     font:inherit;font-size:13px;text-align:left;cursor:pointer}
   .favs button[data-code]:hover{color:var(--ink);background:var(--surface-2)}
-  .favs button[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);box-shadow:inset 2px 0 0 var(--c-up)}
+  .favs button[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);box-shadow:inset 2px 0 0 var(--gc, var(--c-up))}
   /* × to drop a stock from the list: on hover, or on the open stock's chip
      where there is no hover (phones). */
   .favs .rm{margin-left:auto;visibility:hidden;width:16px;height:16px;border-radius:4px;
@@ -138,6 +158,7 @@
   @media (hover:none){ .favs button[aria-pressed="true"] .rm{visibility:visible} }
   .favs button[data-code]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .favs button.dragging{opacity:.55;outline:1px dashed var(--ink-3);outline-offset:-1px}
+  .fav-grp.grp-dragging{opacity:.55;border-radius:7px;outline:1px dashed var(--ink-3);outline-offset:2px}
   .favs.sorting,.favs.sorting button{cursor:grabbing}
   .grp-list:has(button[data-code]) .muted{display:none}
   .fav-grp.drop-over{border-radius:7px;outline:1px dashed var(--ink-3);outline-offset:2px}
@@ -205,6 +226,21 @@
   details.panel > summary h2::before{content:"";display:inline-block;margin:0 9px 1px 2px;vertical-align:middle;
     border-style:solid;border-width:5px 0 5px 7px;border-color:transparent transparent transparent var(--ink-3);transition:transform .12s}
   details.panel[open] > summary h2::before{transform:rotate(90deg)}
+  #mops-body{padding:0 10px 10px}
+  .mops-rev{margin-bottom:10px}
+  .mops-rev .tbl{overflow-x:auto}
+  .mops-news{display:flex;flex-direction:column;gap:4px}
+  .mops-item{background:var(--bg);border:1px solid var(--line);border-radius:7px}
+  .mops-item > summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;
+    padding:7px 10px;font-size:13px;color:var(--ink)}
+  .mops-item > summary::-webkit-details-marker{display:none}
+  .mops-item > summary:hover{background:var(--surface-2);border-radius:6px}
+  .mops-item .dt{color:var(--ink-3);font-size:12px;white-space:nowrap;flex:0 0 auto}
+  .mops-item .subj{flex:1;min-width:0}
+  .mops-item .detail{padding:7px 10px 9px;font-size:12.5px;color:var(--ink-2);line-height:1.6;
+    border-top:1px solid var(--line-2)}
+  .mops-item .meta{color:var(--ink-3);font-size:11.5px;margin-bottom:4px}
+  .mops-empty{color:var(--ink-3);font-size:12.5px;margin:2px 2px 0}
   .bt-ctrls{display:flex;flex-wrap:wrap;gap:10px 18px;padding:0 10px 12px}
   .bt-ctrls .seg{background:var(--bg)}
   #bt-body{padding:0 10px 4px}
@@ -323,14 +359,26 @@
       <h2>自選 <span class="num" id="fav-count"></span></h2>
       <div class="fav-acts" id="fav-acts" hidden>
         <button class="icon-btn" id="btn-grp-add" type="button" title="新增群組" aria-label="新增群組">＋</button>
-        <button class="icon-btn" id="btn-grp-ren" type="button" title="重新命名群組" aria-label="重新命名群組">✎</button>
+        <button class="icon-btn" id="btn-grp-ren" type="button" title="編輯群組" aria-label="編輯群組">✎</button>
         <button class="icon-btn" id="btn-grp-del" type="button" title="刪除群組" aria-label="刪除群組">✕</button>
       </div>
     </div>
     <form class="fav-edit" id="fav-edit" hidden>
-      <input id="fav-edit-input" type="text" maxlength="20" placeholder="群組名稱" aria-label="群組名稱">
-      <button class="btn btn-xs" type="submit">確定</button>
-      <button class="btn btn-xs" type="button" id="fav-edit-cancel">取消</button>
+      <div class="fav-edit-row">
+        <input id="fav-edit-input" type="text" maxlength="20" placeholder="群組名稱" aria-label="群組名稱">
+        <button class="btn btn-xs" type="submit">確定</button>
+        <button class="btn btn-xs" type="button" id="fav-edit-cancel">取消</button>
+      </div>
+      <div class="fav-colors" id="fav-colors" role="group" aria-label="群組顏色">
+        <button type="button" data-color="" aria-pressed="true" title="無顏色" aria-label="無顏色"></button>
+        <button type="button" data-color="red" style="--sw:var(--gc-red)" aria-pressed="false" title="紅" aria-label="紅"></button>
+        <button type="button" data-color="amber" style="--sw:var(--gc-amber)" aria-pressed="false" title="橘黃" aria-label="橘黃"></button>
+        <button type="button" data-color="green" style="--sw:var(--gc-green)" aria-pressed="false" title="綠" aria-label="綠"></button>
+        <button type="button" data-color="teal" style="--sw:var(--gc-teal)" aria-pressed="false" title="青" aria-label="青"></button>
+        <button type="button" data-color="blue" style="--sw:var(--gc-blue)" aria-pressed="false" title="藍" aria-label="藍"></button>
+        <button type="button" data-color="purple" style="--sw:var(--gc-purple)" aria-pressed="false" title="紫" aria-label="紫"></button>
+        <button type="button" data-color="pink" style="--sw:var(--gc-pink)" aria-pressed="false" title="粉" aria-label="粉"></button>
+      </div>
     </form>
     <div class="fav-confirm" id="fav-confirm" hidden>
       <span id="fav-confirm-msg"></span>
@@ -475,6 +523,14 @@
       <div class="brokers num" id="brokers"></div>
     </details>
 
+    <details class="panel" id="mops" open hidden>
+      <summary class="panel-head">
+        <h2>月營收與重大訊息</h2>
+        <span class="hint" id="mops-hint">近 2 個月營收與近期重訊 · 公開資訊觀測站</span>
+      </summary>
+      <div id="mops-body"></div>
+    </details>
+
     <details class="panel" id="bt">
       <summary class="panel-head">
         <h2>回測 · 籌碼因子與後續報酬</h2>
@@ -514,7 +570,7 @@
         <p><strong>融資維持率（估）</strong> = 融資餘額市值 ÷ 估計融資金額。交易所只公布張數，融資金額由每日餘額變化推估：
         增加的張數以當日收盤價 × 融資成數（上市 6 成、上櫃 5 成）計入，減少的張數按比例償還。
         資料起點已有的餘額成本未知，前 60 個交易日不顯示；低於 130% 會被追繳（虛線）。</p>
-        <p>資料來源：臺灣證券交易所與證券櫃檯買賣中心（每日收盤行情、三大法人買賣超、融資融券餘額）、
+        <p>資料來源：臺灣證券交易所與證券櫃檯買賣中心（每日收盤行情、三大法人買賣超、融資融券餘額、公開資訊觀測站月營收與重大訊息）、
         神秘金字塔 norway.twsthr.info（集保股權分散）、富邦 e-Broker（主力進出）。
         缺漏以斷點呈現，不以 0 補值。本頁僅描述已發生的籌碼變化，不構成投資建議。</p>
       </details>

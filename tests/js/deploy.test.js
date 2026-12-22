@@ -55,6 +55,8 @@ module.exports = {
       read("pipeline/build_market_backtest.js").includes('"data/market-backtest-pool.js"'));
     t.ok("run.sh deploys the per-day broker tables stock.js loads lazily",
       run.includes("files+=($(cd web && echo data/stocks/brokers/*.js))"));
+    t.ok("run.sh deploys the per-stock MOPS files stock.js loads lazily",
+      run.includes("files+=($(cd web && echo data/stocks/mops/*.js))"));
     // Injected at runtime rather than by a <script src> tag, so checked by name
     // or against the globs run.sh ships.
     const hasBacktestGlob = run.includes("files+=($(cd web && echo data/market-backtest-*.js))");
@@ -70,6 +72,11 @@ module.exports = {
     t.ok("daily_update.sh rebuilds market-backtest after --margin-only as well as full runs",
       /fetch_stocks\.py --margin-only[\s\S]*?rebuild_backtest/.test(cronSh) &&
       /rebuild_backtest\(\)[\s\S]*?build_market_backtest\.js/.test(cronSh));
+    const mopsIdx = cronSh.indexOf("pipeline/fetch_announcements.py");
+    const exportIdx = cronSh.indexOf("if (( DO_EXPORT ))");
+    const deployIdx = cronSh.indexOf("if (( DO_DEPLOY ))");
+    t.ok("daily_update.sh refreshes MOPS filings before export and deploy",
+      mopsIdx > 0 && mopsIdx < exportIdx && exportIdx < deployIdx);
     t.ok("run.sh deploys the screener rows once they are built",
       run.includes("files+=(data/screener.js)"));
     t.ok("run.sh deploys the margin-call tally once it is built",

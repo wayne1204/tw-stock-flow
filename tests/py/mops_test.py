@@ -164,6 +164,77 @@ class TestRun(Base):
         self.assertIn("columns", failures[0])
         self.assertNotIn("news-L", news["fetched"])
 
+    def test_write_stock_mops_caps_revenue_to_two_months_and_prunes_stale(self):
+        with tempfile.TemporaryDirectory() as d:
+            stale = os.path.join(d, "0000.js")
+            with open(stale, "w", encoding="utf-8") as f:
+                f.write("stale")
+            evil_subj = '公告 "</script><img src=x onerror=1>'
+            stores = {
+                "revenue": {"items": [
+                    {"symbol": "2330", "period": "2026-09", "revenue": 100_000_000, "mom_pct": 1.0, "yoy_pct": 2.0, "ytd_yoy_pct": 3.0},
+                    {"symbol": "2330", "period": "2026-10", "revenue": 200_000_000, "mom_pct": 4.0, "yoy_pct": 5.0, "ytd_yoy_pct": 6.0},
+                    {"symbol": "2330", "period": "2026-11", "revenue": 300_000_000, "mom_pct": 7.0, "yoy_pct": 8.0, "ytd_yoy_pct": 9.0},
+                    {"symbol": "../evil", "period": "2026-11", "revenue": 1},
+                ]},
+                "news": {"items": [
+                    {"symbol": "2330", "date": "2026-12-07", "time": "08:30:10", "subject": evil_subj, "clause": "第11款", "event_date": "2026-12-07", "detail": '內文 "q" </script>'},
+                    {"symbol": "2330", "date": "2026-09-01", "time": "09:00:00", "subject": "舊重訊"},
+                    {"symbol": "../evil", "date": "2026-12-07", "time": "09:00:00", "subject": "bad"},
+                ]},
+            }
+            n = mops.write_stock_mops(stores, out_dir=d, today=TODAY)
+            self.assertEqual(n, 1)
+            self.assertFalse(os.path.exists(stale))
+            self.assertFalse(os.path.exists(os.path.join(d, "evil.js")))
+            with open(os.path.join(d, "2330.js"), "r", encoding="utf-8") as f:
+                raw = f.read()
+            payload = json.loads(raw.split('window.STOCK_MOPS["2330"]=', 1)[1].rstrip(";\n"))
+            self.assertEqual([r["p"] for r in payload["rev"]], ["2026-11", "2026-10"])
+            self.assertEqual([x["s"] for x in payload["news"]], [evil_subj])
+            self.assertEqual(payload["news"][0]["b"], '內文 "q" </script>')
+            self.assertEqual(payload["news"][0]["t"], "08:30")
+            self.assertEqual(payload["ns"], "2026-12-07")
+            self.assertEqual(payload["at"], "2026-12-08")
+
+    def test_empty_stores_do_not_prune_and_all_source_outage_preserves_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            mops_dir = os.path.join(d, "stock_mops")
+            os.makedirs(mops_dir)
+            keep = os.path.join(mops_dir, "2330.js")
+            with open(keep, "w", encoding="utf-8") as f:
+                f.write("keep")
+            self.assertEqual(mops.write_stock_mops({"revenue": {"items": []}, "news": {"items": []}},
+                                                   out_dir=mops_dir, today=TODAY), 0)
+            self.assertTrue(os.path.exists(keep))
+
+            news, rev = os.path.join(d, "mops", "news.json"), os.path.join(d, "mops", "revenue.json")
+            os.makedirs(os.path.dirname(news))
+            with open(news, "w", encoding="utf-8") as f:
+                f.write('{"fetched": {"news-L": "2026-12-07"}, "items": [{"symbol": "2330", "date": "2026-12-07", "subject": "ok"}]}')
+            with open(rev, "w", encoding="utf-8") as f:
+                f.write('{"fetched": {}, "items": []}')
+            down = RuntimeError("down")
+            failures = mops.run(today=TODAY, get=fake_get({
+                "t187ap04_L": down, "mopsfin_t187ap04_O": down,
+                "t187ap05_L": down, "mopsfin_t187ap05_O": down}),
+                news_path=news, revenue_path=rev, pause=0, mops_dir=mops_dir)
+            self.assertEqual(len(failures), 4)
+            self.assertTrue(os.path.exists(keep))
+            self.assertEqual(mops.load_store(news)["fetched"], {"news-L": "2026-12-07"})
+
+    def test_run_writes_stock_mops_dir_on_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            news, rev = os.path.join(d, "mops", "news.json"), os.path.join(d, "mops", "revenue.json")
+            mops_dir = os.path.join(d, "stock_mops")
+            failures = mops.run(today=TODAY, get=fake_get({
+                "t187ap04_L": NEWS_ROWS, "mopsfin_t187ap04_O": [],
+                "t187ap05_L": REVENUE_ROWS, "mopsfin_t187ap05_O": []}),
+                news_path=news, revenue_path=rev, pause=0, mops_dir=mops_dir)
+            self.assertEqual(failures, [])
+            self.assertTrue(os.path.exists(os.path.join(mops_dir, "1101.js")))
+            self.assertTrue(os.path.exists(os.path.join(mops_dir, "1909.js")))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

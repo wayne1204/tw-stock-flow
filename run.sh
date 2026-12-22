@@ -18,8 +18,8 @@
 #                     Read from ./.env (gitignored) when present; not needed
 #                     where `wrangler login` has been run.
 #
-# Deploy uploads only the files in web/ the pages load (plus data/stocks/*.js and
-# data/stocks/brokers/*.js once pipeline/fetch_stocks.py has run, with
+# Deploy uploads only the files in web/ the pages load (plus data/stocks/*.js,
+# data/stocks/brokers/*.js and data/stocks/mops/*.js once built, with
 # data/margin-call.js and data/screener.js, and data/market-backtest.js once
 # pipeline/build_market_backtest.js has), staged into a temp dir.
 # wrangler also compiles ./functions (the account API, see README) from the
@@ -68,6 +68,10 @@ deploy() {
     # Per-day broker tables of the tracked stocks, loaded on demand by stock.html
     if compgen -G "web/data/stocks/brokers/*.js" >/dev/null; then
       files+=($(cd web && echo data/stocks/brokers/*.js))
+    fi
+    # Per-stock MOPS filings (last 2 months of monthly revenue & news), loaded on demand
+    if compgen -G "web/data/stocks/mops/*.js" >/dev/null; then
+      files+=($(cd web && echo data/stocks/mops/*.js))
     fi
     # index.html's 維持率 < 130% tile shows — without it
     if [[ -s web/data/margin-call.js ]]; then files+=(data/margin-call.js); fi

@@ -5,10 +5,10 @@
 追蹤台股資金流向與籌碼結構的靜態儀表板，共五頁：
 
 - **大盤今日**（`index.html`）：加權指數、成交金額、三大法人、融資餘額與維持率、外資台指期淨未平倉（期交所），及近半年 K 線籌碼圖。
-- **修正波段**（`drawdown.html`）：2017 年以來加權指數的修正波段（峰谷法），疊加成交金額、三大法人、融資與維持率。
-- **個股籌碼**（`stock.html`）：全上市櫃股票與 ETF 的日 K、三大法人、融資、集保大戶；觀察清單與成交值前 200 名另含主力與券商分點。
-- **籌碼排行**（`screener.html`）：全市場最新交易日籌碼排行（連買連賣、5/20 日買賣超、主力、融資、大戶、量比），支援篩選與排序。
-- **全市場回測**（`backtest.html`）：條件回測（任選法人、融資、股價、股東人數、大戶持股條件，看之後 5 / 20 / 60 日的上漲機率與報酬、逐年表現與顯著性排行；可切換 10 / 5 / 3 年回測期間）。
+- **修正波段**（`drawdown.html`）：2017 年以來加權指數的修正波段（峰谷法），疊加成交金額、三大法人、融資與維持率（由大盤今日「距收盤歷史高點」進入）。
+- **個股籌碼**（`stock.html`）：全上市櫃股票與 ETF 的日 / 週 K、三大法人、融資、集保大戶、市值分級、近 2 個月月營收與重大訊息，以及個股籌碼回測（可切換張 / 億 / 佔均量 %）；觀察清單與成交值前 200 名另含主力、主力集中度與券商分點 60 日流向追蹤。
+- **籌碼排行**（`screener.html`）：全市場最新交易日籌碼排行（連買連賣、5/20 日買賣超、買賣超金額、主力、融資、大戶、量比），支援市值分級、多條件篩選、排序與 CSV 匯出。
+- **全市場回測**（`backtest.html`）：條件回測（任選法人、融資、股價、成交量、股東人數、大戶持股條件與市值分級，看之後 5 / 20 / 60 日的上漲機率與報酬、逐年表現與顯著性排行；可切換 10 / 5 / 3 年回測期間與單一個股篩選）。
 
 資料全取自證交所、櫃買中心、期交所等公開來源；**不使用模擬資料**，缺漏一律 `null` 留白，抓不到即報錯。本專案僅呈現歷史籌碼變化，不構成投資建議。
 
@@ -18,8 +18,8 @@
 pipeline/fetch_data.py            → web/data/taiex-daily.{json,js} → web/index.html, web/drawdown.html
 pipeline/fetch_stocks.py          → web/data/stocks/*.js           → web/stock.html
 pipeline/screener.py              → web/data/screener.js           → web/screener.html
-pipeline/build_market_backtest.js → web/data/market-backtest.js    → web/backtest.html
-pipeline/fetch_announcements.py   → web/data/raw/mops/*.json       → export_daily.py
+pipeline/build_market_backtest.js → web/data/market-backtest*.js   → web/backtest.html
+pipeline/fetch_announcements.py   → web/data/raw/mops/*.json, web/data/stocks/mops/*.js → web/stock.html, export_daily.py
 pipeline/export_daily.py          → $DAILY_DATA_DIR/market/*.json  → 每日簡報 app（私有 repo）
 ```
 
@@ -42,14 +42,14 @@ pip install -r requirements.txt   # requests；--export 另需 jsonschema
 
 ### 更新腳本
 
-`scripts/daily_update.sh` 依序抓大盤、個股並重建全市場回測，含檔案鎖、日誌輪替（`fetch.log`）與失敗通知。`./run.sh` 啟動前也跑它。排程由下方 GitHub Actions 執行，等同：
+`scripts/daily_update.sh` 依序抓大盤、個股、MOPS 公告（月營收與重大訊息）並重建全市場回測，含檔案鎖、日誌輪替（`fetch.log`）與失敗通知。`./run.sh` 啟動前也跑它。排程由下方 GitHub Actions 執行，等同：
 
 ```sh
 scripts/daily_update.sh --bundle --deploy                          # 20:00 與週六 12:00（full）
 scripts/daily_update.sh --margin-only --bundle --deploy --export   # 21:00（margin）
 ```
 
-旗標：`--bundle`（重打包）、`--deploy`（部署，可用 `CF_PAGES_PROJECT` 覆寫專案名）、`--export`（抓重訊與月營收並輸出每日摘要）、`--margin-only`（20:45 融資公布後補抓）、`--start YYYY-MM`、`--quiet`。
+旗標：`--bundle`（重打包）、`--deploy`（部署，可用 `CF_PAGES_PROJECT` 覆寫專案名）、`--export`（輸出每日摘要至私有 `daily-data` repo）、`--margin-only`（20:45 融資公布後補抓並重建全市場回測）、`--start YYYY-MM`、`--quiet`。
 
 ### GitHub Actions + Cloudflare R2 + Worker Cron
 
@@ -87,18 +87,19 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 | 大盤指數、成交、法人、融資 | TWSE（`MI_5MINS_HIST`、`FMTQIK`、`BFI82U`、`MI_MARGN`） | 月 / 日 |
 | 外資台指期淨未平倉 | 期交所（TAIFEX） | 日（近 3 年） |
 | 個股行情、法人、融資 | TWSE（`MI_INDEX`、`T86`、`MI_MARGN`）、TPEx（`otc`、`dailyTrade`、`margin/balance`） | 日（全市場） |
+| 除權息、分割與減資 | TWSE（`TWT49U`、`TWT49UDetail`、分割 / 減資）、TPEx（`exDailyQ`、`revivt`） | 日（全市場） |
 | 集保股東與大戶（>400 / >1000 張） | [神秘金字塔](https://norway.twsthr.info/) | 週（全市場） |
 | 主力與券商分點前 15 名 | [富邦 e-Broker](https://fubon-ebrokerdj.fbs.com.tw/) | 日（觀察清單 + 前 200 名，近 12 個月） |
 | 重大訊息、月營收 | 證交所 / 櫃買中心 OpenAPI（`t187ap04`、`t187ap05`） | 每日併入 |
 
 - **修正波段**（`web/js/detect.js`）：預設 7% 門檻、收盤價、嚴格收復前高才算一波結束（頁面可即時調整）。提供大盤融資維持率（130% 追繳線）與排除 ETF 視角。
-- **個股與排行**（`fetch_stocks.py` / `screener.py`）：單位一律為張；自動依證交所事件還原分割與減資 K 線。支援 `--start`、`--refresh-top`（重排 `config/top200.txt`）、`--watchlist-only`、`--stocks 2454` 等選項。
+- **個股與排行**（`fetch_stocks.py` / `screener.py`）：單位一律為張；自動依上市櫃事件還原分割與減資 K 線，回測與排行報酬另還原除權息。支援 `--start`、`--refresh-top`（重排 `config/top200.txt`）、`--watchlist-only`、`--stocks 2454` 等選項。
 - **個股籌碼回測**（`web/js/backtest.js`，於 `stock.html`）：事件研究而非交易策略。次一交易日開盤進場（排除一字漲停）、第 5 / 20 / 60 日收盤出場（停牌或一字跌停順延），計算 Spearman IC 與滾動歷史五分位報酬；已還原分割、減資與除權息，可切換相對同日全市場等權或加權指數。
 - **全市場條件回測**（`pipeline/conditions.js` → `market-backtest.js`）：預先計算 1,215 組條件組合（法人、融資、股價、成交量、股東人數、大戶持股），各再分 5 種市值規模；涵蓋 2017 年以來所有曾掛牌之上市櫃普通股（含已下市股，消除存活者偏差），報酬已還原分割、減資與除權息。事件為條件開始成立日；只納入 20 日均成交值 ≥ 2,000 萬、股價 ≥ 10 元的股票；超額報酬扣除同日全體平均，t 值以日曆時間組合（Newey-West）計算。10 / 5 / 3 年回測期間各自計算；10 年留在 `market-backtest.js`，其餘寫成 `market-backtest-5y.js`、`-3y.js`，切換時才載入。個股・篩選在瀏覽器裡用同一套規則（`web/js/conditions-core.js`）算出單一股票的事件，比較對象是 `market-backtest-pool.js` 的每日全市場平均報酬。
 
 ## 帳號與自選（Google 登入）
 
-`stock.html` 支援 Google 登入以跨裝置同步個人自選（不影響站方追蹤清單與分點抓取）。後端為 Cloudflare Pages Functions（`functions/api/[route].js` → `server/account.mjs`）+ D1，未設定時頁面自動隱藏登入功能。
+`stock.html` 支援 Google 登入以跨裝置同步個人自選（支援多群組折疊、群組顏色、拖曳排序群組與個股、跨群組拖曳移動；不影響站方追蹤清單與分點抓取）。後端為 Cloudflare Pages Functions（`functions/api/[route].js` → `server/account.mjs`）+ D1，未設定時頁面自動隱藏登入功能。
 
 1. 在 Google Cloud Console 建立 Web OAuth 用戶端 ID，設定「已授權的 JavaScript 來源」（如 `https://tw-stock-flow.pages.dev`）並發布同意畫面。
 2. 建立 D1：`npx wrangler d1 create tw-stock-atlas`（資料表於首次請求自動建立）。
@@ -109,10 +110,11 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 
 ```bash
 npm install   # jsdom + echarts（未安裝時 DOM 渲染測試會 SKIP）
+mkdir -p web/data/raw && cp -r tests/fixtures/raw/. web/data/raw/  # 新 clone 跑 Python 測試前先複製快取範例
 npm test      # 執行全部 JS / Python 測試；node tests/js/run.js <keyword> 可篩選套件
 ```
 
-涵蓋波段偵測（`detect`）、回測與全市場彙總（`backtest`、`market`、`conditions`）、部署清單（`deploy`）、離線打包（`bundle`）、帳號 API（`account`）、五個頁面的 jsdom 渲染測試，以及 Python 抓取 / MOPS / 每日匯出測試（`tests/py/`）與真實資料驗證（`scripts/verify.js`）。
+涵蓋波段偵測（`detect`）、回測與全市場彙總（`backtest`、`market`、`conditions`）、部署與排程（`deploy`、`cron`）、離線打包（`bundle`）、帳號 API（`account`）、五個頁面的 jsdom 渲染測試，以及 Python 抓取 / MOPS / 每日匯出測試（`tests/py/`）與真實資料驗證（`scripts/verify.js`）。
 
 ## 目錄結構
 

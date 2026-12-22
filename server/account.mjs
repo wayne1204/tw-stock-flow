@@ -24,6 +24,7 @@ const SESSION_DAYS = 30;
 const MAX_FAVOURITES = 100;
 const MAX_GROUPS = 20;
 const MAX_GROUP_NAME = 20;
+const GROUP_COLORS = new Set(["red", "amber", "green", "teal", "blue", "purple", "pink"]);
 const DEFAULT_GROUP = "預設";
 const CODE_RE = /^[0-9A-Z]{4,6}$/;
 const CLOCK_SKEW = 60;   // seconds of leeway on exp / iat
@@ -167,7 +168,13 @@ export function cleanGroups(groups) {
     const codes = cleanFavourites(g.codes ?? []);
     total += codes.length;
     if (total > MAX_FAVOURITES * 2) throw new Error(`at most ${MAX_FAVOURITES * 2} total entries`);
-    out.push({ name, codes });
+    const entry = { name, codes };
+    if (g.color != null && g.color !== "") {
+      const color = String(g.color).trim().toLowerCase();
+      if (!GROUP_COLORS.has(color)) throw new Error(`invalid group color: ${color.slice(0, 12)}`);
+      entry.color = color;
+    }
+    out.push(entry);
   }
   return out;
 }
