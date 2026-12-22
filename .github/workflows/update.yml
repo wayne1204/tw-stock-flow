@@ -14,13 +14,13 @@ name: Update data
 run-name: Update data (${{ inputs.run || 'full' }})
 
 # Triggered via workflow_dispatch by the Cloudflare Worker in worker/
-# (20:00 and 21:00 Taipei Mon-Fri, full at 12:00 Saturday) or manually from
+# (19:00 and 21:00 Taipei Mon-Fri, full at 12:00 Saturday) or manually from
 # the Actions tab.
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: 'full = the 20:00 run; margin = the 21:00 run (--margin-only --export)'
+        description: 'full = the 19:00 run; margin = the 21:00 run (--margin-only --export)'
         type: choice
         options: [full, margin]
         default: full

@@ -16,7 +16,7 @@ Builds a daily series for EVERY listed (TWSE) and OTC (TPEx) stock and ETF
   Tracked stocks only (one request per stock per session - too many for all)
   5. Main-force net + brokers  fubon-ebrokerdj (DJ)     (daily tables, 5/20-day windows)
 
-Tracked = config/stocks.txt (the watchlist) + config/top200.txt (the top 200 stocks by
+Tracked = config/stocks.txt (the watchlist) + config/top450.txt (the top 450 stocks by
 trading value, written by --refresh-top) + --stocks. Day tables are fetched for
 the last --broker-months (default 12); older days are served from the cache only.
 
@@ -38,7 +38,7 @@ Usage:
   python3 pipeline/fetch_stocks.py --watchlist-only    # just config/stocks.txt (fast)
   python3 pipeline/fetch_stocks.py --stocks 2327,2330  # just these, with broker data
   python3 pipeline/fetch_stocks.py --start 2024-01     # narrower history (default 2017-01)
-  python3 pipeline/fetch_stocks.py --refresh-top       # re-rank config/top200.txt, then fetch
+  python3 pipeline/fetch_stocks.py --refresh-top       # re-rank config/top450.txt, then fetch
   python3 pipeline/fetch_stocks.py --rebuild           # no requests; cache only
   python3 pipeline/fetch_stocks.py --margin-only       # newest session's margin only (~1 min)
 
@@ -65,12 +65,12 @@ import stock_pages as pages
 
 ROOT = fd.ROOT
 WATCHLIST = os.path.join(ROOT, "config", "stocks.txt")
-TOPLIST = os.path.join(ROOT, "config", "top200.txt")
+TOPLIST = os.path.join(ROOT, "config", "top450.txt")
 # Fixed anchor, not a rolling window: the history grows rather than dropping
 # the 2018, 2020 and 2022 drawdowns, which the backtests lean on.
 DEFAULT_START = "2017-01"
 DEFAULT_BROKER_MONTHS = 12
-TOP_N, TOP_SESSIONS = 200, 60
+TOP_N, TOP_SESSIONS = 450, 60
 LOCK = os.path.join(fd.DATA_DIR, ".fetch_stocks.lock")
 
 # Ordinary stocks (4 digits) and ETFs (00xx, 00xxx, 00xxxR ...). Excludes
@@ -426,6 +426,10 @@ def main():
         raise SystemExit("ERROR: no stocks to build. Add codes to stocks.txt.")
     print(f"  building {len(codes)} stock(s), {len(tracked & set(codes))} with broker data "
           f"(day tables fetched from {broker_from})")
+
+    if not args.rebuild and tracked:
+        pages.prefetch_brokers([c for c in codes if c in tracked],
+                               calendar, market, broker_from)
 
     # TPEx reference prices are not wired in; its splits stay estimates.
     def reference(d, code):

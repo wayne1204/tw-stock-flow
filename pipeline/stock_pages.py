@@ -16,18 +16,38 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
+
+import requests
 
 import fetch_data as fd
 
-# DJ broker pages are paced on their own: 0.8 s between requests, doubled (up
-# to DJ_SLEEP_MAX) whenever a request fails, so a site that starts pushing back
-# is met with a slower crawl rather than a burst of retries. Every DJ_RECOVER
-# clean requests in a row halve it again, so a passing hiccup does not slow
-# the rest of a long backfill.
+# DJ broker pages are paced on their own: 0.8 s between requests per worker,
+# doubled (up to DJ_SLEEP_MAX) whenever a request fails, so a site that starts
+# pushing back is met with a slower crawl rather than a burst of retries. Every
+# DJ_RECOVER clean requests in a row halve it again, so a passing hiccup does
+# not slow the rest of a long backfill. DJ_WORKERS concurrent workers fetch
+# missing/stale DJ pages ahead of build_stock(); a short backoff cooldown keeps
+# simultaneous timeouts from one server hiccup from compounding the penalty.
+DJ_WORKERS = 3
 DJ_SLEEP, DJ_SLEEP_MAX, DJ_RECOVER = 0.8, 3.2, 200
-_dj = {"sleep": DJ_SLEEP, "ok": 0}
+DJ_BACKOFF_COOLDOWN = 5.0
+_dj = {"sleep": DJ_SLEEP, "ok": 0, "backed_off_at": 0.0}
+_dj_lock = threading.Lock()
+_dj_tls = threading.local()
+
+
+def _worker_session():
+    """One requests.Session per worker thread (requests.Session is not thread-safe)."""
+    s = getattr(_dj_tls, "session", None)
+    if s is None:
+        s = requests.Session()
+        s.headers.update(fd.HEADERS)
+        _dj_tls.session = s
+    return s
 
 HOLDERS_URL = "https://norway.twsthr.info/StockHolders.aspx?stock={code}"
 DJ_BASE = "https://fubon-ebrokerdj.fbs.com.tw"
@@ -59,37 +79,48 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
     if cached is not None:
         if (rebuild_only or permanent
                 or (cached.get("_fetchedOn") or "") >= (fresh_since or date.today().isoformat())):
-            fd._stats["cache_hits"] += 1
+            with _dj_lock:
+                fd._stats["cache_hits"] += 1
             return cached.get("body")
     if rebuild_only:
         return None
 
+    sess = getattr(_dj_tls, "session", None) or fd.SESSION
     delay, last_err = 2.0, None
     for attempt in range(fd.MAX_RETRIES):
         try:
-            fd._stats["requests"] += 1
-            r = fd.SESSION.get(url, timeout=30, headers={"Referer": url})
+            with _dj_lock:
+                fd._stats["requests"] += 1
+            r = sess.get(url, timeout=30, headers={"Referer": url})
             r.raise_for_status()
             body = r.content.decode(encoding, errors="replace")
             fd.write_atomic(cp, json.dumps({"_fetchedOn": date.today().isoformat(), "url": url,
                                             "body": body}, ensure_ascii=False))
             if source.startswith("DJ_"):
-                _dj["ok"] += 1
-                if _dj["ok"] >= DJ_RECOVER and _dj["sleep"] > DJ_SLEEP:
-                    _dj["sleep"], _dj["ok"] = max(_dj["sleep"] / 2, DJ_SLEEP), 0
-                    print(f"  .. DJ pacing back to {_dj['sleep']:.1f}s",
-                          file=sys.stderr, flush=True)
-            time.sleep(_dj["sleep"] if source.startswith("DJ_") else fd.SLEEP_BASE)
+                with _dj_lock:
+                    _dj["ok"] += 1
+                    if _dj["ok"] >= DJ_RECOVER and _dj["sleep"] > DJ_SLEEP:
+                        _dj["sleep"], _dj["ok"] = max(_dj["sleep"] / 2, DJ_SLEEP), 0
+                        print(f"  .. DJ pacing back to {_dj['sleep']:.1f}s",
+                              file=sys.stderr, flush=True)
+                    pause = _dj["sleep"]
+            else:
+                pause = fd.SLEEP_BASE
+            time.sleep(pause)
             return body
         except Exception as e:  # noqa: BLE001 - same retry policy as fetch()
             last_err = e
-            fd._stats["retries"] += 1
-            if source.startswith("DJ_"):
-                _dj["ok"] = 0
-            if source.startswith("DJ_") and _dj["sleep"] < DJ_SLEEP_MAX:
-                _dj["sleep"] = min(_dj["sleep"] * 2, DJ_SLEEP_MAX)
-                print(f"  .. {source} {key}: {e}; DJ pacing now {_dj['sleep']:.1f}s",
-                      file=sys.stderr, flush=True)
+            with _dj_lock:
+                fd._stats["retries"] += 1
+                if source.startswith("DJ_"):
+                    _dj["ok"] = 0
+                    now = time.monotonic()
+                    if (_dj["sleep"] < DJ_SLEEP_MAX
+                            and now - _dj.get("backed_off_at", 0.0) >= DJ_BACKOFF_COOLDOWN):
+                        _dj["sleep"] = min(_dj["sleep"] * 2, DJ_SLEEP_MAX)
+                        _dj["backed_off_at"] = now
+                        print(f"  .. {source} {key}: {e}; DJ pacing now {_dj['sleep']:.1f}s",
+                              file=sys.stderr, flush=True)
             if attempt < fd.MAX_RETRIES - 1:
                 time.sleep(delay)
                 delay *= 2
@@ -209,6 +240,72 @@ def fetch_broker_day(code, d, rebuild_only=False):
             os.remove(cp)
         return None
     return b
+
+
+def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_WORKERS):
+    """
+    Concurrently warm the DJ_ZCO_DAY and DJ_ZCO caches for `tracked_codes`
+    ahead of build_stock(), using `workers` threads with shared adaptive pacing.
+    Only uncached day tables (on or after `broker_from`) and stale 5/20-day
+    windows are requested. Returns the number of pages queued.
+    """
+    if not tracked_codes or not days:
+        return 0
+    day_dir = os.path.join(fd.RAW_DIR, "DJ_ZCO_DAY")
+    existing_day = set(os.listdir(day_dir)) if os.path.isdir(day_dir) else set()
+    today_iso = date.today().isoformat()
+    recent_days = [d for d in reversed(days) if broker_from is None or d >= broker_from]
+
+    tasks = []
+    seen = set()
+    for code in tracked_codes:
+        for d in recent_days:
+            if code in market[d][0]:
+                ymd = d.replace("-", "")
+                if f"{code}_{ymd}.json" not in existing_day:
+                    t = ("day", code, d)
+                    if t not in seen:
+                        seen.add(t)
+                        tasks.append(t)
+        for _label, suffix in DJ_BROKER_PERIODS.items():
+            key = f"{code}{suffix or '_1'}"
+            cached = fd.read_cache(fd._cache_path("DJ_ZCO", key))
+            if not (cached and (cached.get("_fetchedOn") or "") >= today_iso):
+                t = ("period", code, suffix)
+                if t not in seen:
+                    seen.add(t)
+                    tasks.append(t)
+
+    total = len(tasks)
+    if not total:
+        return 0
+    print(f"  prefetching {total} DJ broker page(s) with {workers} worker(s)", flush=True)
+    t0 = time.monotonic()
+
+    def _run(task):
+        kind, code, arg = task
+        _worker_session()
+        if kind == "day":
+            fetch_broker_day(code, arg)
+        else:
+            key = f"{code}{arg or '_1'}"
+            fetch_page("DJ_ZCO", key, DJ_BROKER_URL.format(code=code, suffix=arg), "cp950")
+
+    done = 0
+    batch_size = 600
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for start in range(0, total, batch_size):
+            futs = [ex.submit(_run, t) for t in tasks[start:start + batch_size]]
+            for f in as_completed(futs):
+                try:
+                    f.result()
+                except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
+                    print(f"  !! DJ prefetch failed: {e}", file=sys.stderr, flush=True)
+                done += 1
+                if done % 500 == 0 or done == total:
+                    print(f"    DJ prefetch {done}/{total} ({(time.monotonic() - t0) / 60:.1f} min)",
+                          flush=True)
+    return total
 
 
 def compact_brokers(b):

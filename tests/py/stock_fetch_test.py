@@ -415,6 +415,66 @@ class TestDjPacing(Base):
                 pages.fetch_page("DJ_ZCO_DAY", f"k{i}", "u", "big5")
             self.assertEqual(pages._dj["sleep"], pages.DJ_SLEEP)
 
+    def test_backoff_cooldown_avoids_compounding_simultaneous_errors(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        ok = MagicMock(content=b"x")
+        replies = [OSError("t1"), OSError("t2"), ok]
+
+        def fake_get(*_a, **_k):
+            r = replies.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data.SESSION, "get", side_effect=fake_get), \
+             patch.object(fetch_data, "_cache_path",
+                          side_effect=lambda s, k: os.path.join(tmp, f"{s}_{k}.json")), \
+             patch.object(pages, "_dj", {"sleep": pages.DJ_SLEEP, "ok": 0, "backed_off_at": 0.0}), \
+             patch.object(pages.time, "sleep"), patch("sys.stderr"):
+            pages.fetch_page("DJ_ZCO_DAY", "k0", "u", "big5")
+            # Two errors within the same cooldown window double DJ_SLEEP once, not twice.
+            self.assertEqual(pages._dj["sleep"], pages.DJ_SLEEP * 2)
+
+
+class TestPrefetchBrokers(Base):
+    """prefetch_brokers fetches only uncached/stale DJ pages concurrently."""
+
+    def test_skips_cached_and_pre_window_pages(self):
+        import tempfile
+        from datetime import date as dt_date
+        days = ["2025-10-20", "2026-10-15", "2026-10-16"]
+        market = {d: ({"2330": [1, 2, 1, 2, 1000]}, {}, {}) for d in days}
+        seen_day, seen_period = [], []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            day_dir = os.path.join(tmp, "DJ_ZCO_DAY")
+            zco_dir = os.path.join(tmp, "DJ_ZCO")
+            os.makedirs(day_dir)
+            os.makedirs(zco_dir)
+            # 2026-10-15 is already cached; 2025-10-20 is before broker_from.
+            with open(os.path.join(day_dir, "2330_20261015.json"), "w") as f:
+                json.dump({"_fetchedOn": "2026-10-15", "body": ""}, f)
+            # _2 (5-day) is fresh today; _4 (20-day) is stale from yesterday.
+            today_iso = dt_date.today().isoformat()
+            with open(os.path.join(zco_dir, "2330_2.json"), "w") as f:
+                json.dump({"_fetchedOn": today_iso, "body": ""}, f)
+            with open(os.path.join(zco_dir, "2330_4.json"), "w") as f:
+                json.dump({"_fetchedOn": "2020-01-01", "body": ""}, f)
+
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(pages, "fetch_broker_day",
+                              side_effect=lambda c, d: seen_day.append((c, d))), \
+                 patch.object(pages, "fetch_page",
+                              side_effect=lambda s, k, u, enc: seen_period.append((s, k))):
+                n = pages.prefetch_brokers(["2330"], days, market, broker_from="2026-01-01")
+
+        self.assertEqual(pages.DJ_WORKERS, 3)
+        self.assertEqual(n, 2)
+        self.assertEqual(seen_day, [("2330", "2026-10-16")])
+        self.assertEqual(seen_period, [("DJ_ZCO", "2330_4")])
+
 
 class TestTopList(Base):
     def test_ranks_by_trading_value_and_skips_funds(self):
