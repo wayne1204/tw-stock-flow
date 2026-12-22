@@ -36,8 +36,22 @@ DJ_WORKERS = 3
 DJ_SLEEP, DJ_SLEEP_MAX, DJ_RECOVER = 0.8, 3.2, 200
 DJ_BACKOFF_COOLDOWN = 5.0
 _dj = {"sleep": DJ_SLEEP, "ok": 0, "backed_off_at": 0.0}
+
+# Weekly TDCC shareholder pages (norway.twsthr.info) refresh ~2,400 stocks
+# every Saturday; prefetch_holders() warms stale pages with HOLDERS_WORKERS
+# concurrent workers and adaptive backoff matching DJ pacing.
+HOLDERS_WORKERS = 3
+HOLDERS_SLEEP, HOLDERS_SLEEP_MAX, HOLDERS_RECOVER = 1.0, 4.0, 200
+_holders = {"sleep": HOLDERS_SLEEP, "ok": 0, "backed_off_at": 0.0}
+
 _dj_lock = threading.Lock()
 _dj_tls = threading.local()
+
+# Compact per-stock broker day-table cache: raw/DJ_ZCO_DAYS/<code>.json maps
+# ISO date -> compact_brokers(b), replacing ~118k per-day raw HTML files.
+DJ_DAYS_DIR = "DJ_ZCO_DAYS"
+_broker_stores = {}
+_broker_locks = {}
 
 
 def _worker_session():
@@ -48,6 +62,49 @@ def _worker_session():
         s.headers.update(fd.HEADERS)
         _dj_tls.session = s
     return s
+
+
+def _broker_store_path(code):
+    return os.path.join(fd.RAW_DIR, DJ_DAYS_DIR, f"{code}.json")
+
+
+def _broker_store_lock(path):
+    with _dj_lock:
+        lock = _broker_locks.get(path)
+        if lock is None:
+            lock = threading.Lock()
+            _broker_locks[path] = lock
+        return lock
+
+
+def _load_broker_store(code):
+    """Per-stock {iso_date: compact_brokers} dict from DJ_ZCO_DAYS/<code>.json."""
+    path = _broker_store_path(code)
+    lock = _broker_store_lock(path)
+    with lock:
+        cached = _broker_stores.get(path)
+        if cached is not None:
+            return cached
+        data = fd.read_cache(path)
+        if not isinstance(data, dict):
+            data = {}
+        _broker_stores[path] = data
+        return data
+
+
+def _save_broker_day(code, d, compact):
+    """Persist one session's compact broker table into DJ_ZCO_DAYS/<code>.json."""
+    path = _broker_store_path(code)
+    lock = _broker_store_lock(path)
+    with lock:
+        store = _broker_stores.get(path)
+        if store is None:
+            loaded = fd.read_cache(path)
+            store = loaded if isinstance(loaded, dict) else {}
+            _broker_stores[path] = store
+        store[d] = compact
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd.write_atomic(path, json.dumps(store, ensure_ascii=False, separators=(",", ":")))
 
 HOLDERS_URL = "https://norway.twsthr.info/StockHolders.aspx?stock={code}"
 DJ_BASE = "https://fubon-ebrokerdj.fbs.com.tw"
@@ -94,8 +151,9 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             r = sess.get(url, timeout=30, headers={"Referer": url})
             r.raise_for_status()
             body = r.content.decode(encoding, errors="replace")
-            fd.write_atomic(cp, json.dumps({"_fetchedOn": date.today().isoformat(), "url": url,
-                                            "body": body}, ensure_ascii=False))
+            if not getattr(_dj_tls, "skip_raw_write", False):
+                fd.write_atomic(cp, json.dumps({"_fetchedOn": date.today().isoformat(), "url": url,
+                                                "body": body}, ensure_ascii=False))
             if source.startswith("DJ_"):
                 with _dj_lock:
                     _dj["ok"] += 1
@@ -104,6 +162,15 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
                         print(f"  .. DJ pacing back to {_dj['sleep']:.1f}s",
                               file=sys.stderr, flush=True)
                     pause = _dj["sleep"]
+            elif source == "TWSTHR":
+                with _dj_lock:
+                    _holders["ok"] += 1
+                    if _holders["ok"] >= HOLDERS_RECOVER and _holders["sleep"] > HOLDERS_SLEEP:
+                        _holders["sleep"], _holders["ok"] = (
+                            max(_holders["sleep"] / 2, HOLDERS_SLEEP), 0)
+                        print(f"  .. TWSTHR pacing back to {_holders['sleep']:.1f}s",
+                              file=sys.stderr, flush=True)
+                    pause = _holders["sleep"]
             else:
                 pause = fd.SLEEP_BASE
             time.sleep(pause)
@@ -112,14 +179,22 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             last_err = e
             with _dj_lock:
                 fd._stats["retries"] += 1
+                now = time.monotonic()
                 if source.startswith("DJ_"):
                     _dj["ok"] = 0
-                    now = time.monotonic()
                     if (_dj["sleep"] < DJ_SLEEP_MAX
                             and now - _dj.get("backed_off_at", 0.0) >= DJ_BACKOFF_COOLDOWN):
                         _dj["sleep"] = min(_dj["sleep"] * 2, DJ_SLEEP_MAX)
                         _dj["backed_off_at"] = now
                         print(f"  .. {source} {key}: {e}; DJ pacing now {_dj['sleep']:.1f}s",
+                              file=sys.stderr, flush=True)
+                elif source == "TWSTHR":
+                    _holders["ok"] = 0
+                    if (_holders["sleep"] < HOLDERS_SLEEP_MAX
+                            and now - _holders.get("backed_off_at", 0.0) >= DJ_BACKOFF_COOLDOWN):
+                        _holders["sleep"] = min(_holders["sleep"] * 2, HOLDERS_SLEEP_MAX)
+                        _holders["backed_off_at"] = now
+                        print(f"  .. {source} {key}: {e}; TWSTHR pacing now {_holders['sleep']:.1f}s",
                               file=sys.stderr, flush=True)
             if attempt < fd.MAX_RETRIES - 1:
                 time.sleep(delay)
@@ -225,26 +300,111 @@ def parse_brokers(body):
 
 def fetch_broker_day(code, d, rebuild_only=False):
     """
-    One session's broker table, or None. DJ answers a day it has not published
-    yet with an empty table or another day's; neither is kept, so the next run
-    asks again.
+    One session's broker table, or None. Reads from the compact per-stock store
+    (raw/DJ_ZCO_DAYS/<code>.json) first; misses fall through to fetch_page()
+    (which reads any unmigrated legacy DJ_ZCO_DAY file or fetches from DJ
+    without writing a new legacy HTML file) and save the compact entry.
+    DJ answers an unpublished day with an empty table or another day's; neither
+    is kept, so the next run asks again.
     """
+    store = _load_broker_store(code)
+    entry = store.get(d)
+    if entry is not None:
+        with _dj_lock:
+            fd._stats["cache_hits"] += 1
+        return expand_brokers(d, entry)
+
     y, m, dd = (int(x) for x in d.split("-"))
     key = f"{code}_{d.replace('-', '')}"
-    b = parse_brokers(fetch_page("DJ_ZCO_DAY", key,
-                                 DJ_BROKER_DAY_URL.format(code=code, d=f"{y}-{m}-{dd}"),
-                                 "cp950", rebuild_only, permanent=True))
+    prev_skip = getattr(_dj_tls, "skip_raw_write", False)
+    _dj_tls.skip_raw_write = True
+    try:
+        body = fetch_page("DJ_ZCO_DAY", key,
+                          DJ_BROKER_DAY_URL.format(code=code, d=f"{y}-{m}-{dd}"),
+                          "cp950", rebuild_only, permanent=True)
+    finally:
+        _dj_tls.skip_raw_write = prev_skip
+    b = parse_brokers(body)
     if b is None or b["updated"] != d:
-        cp = fd._cache_path("DJ_ZCO_DAY", key)
+        cp = os.path.join(fd.RAW_DIR, "DJ_ZCO_DAY", f"{key}.json")
         if os.path.exists(cp):
             os.remove(cp)
         return None
+    _save_broker_day(code, d, compact_brokers(b))
     return b
+
+
+def compact_legacy_broker_days(prune=False):
+    """
+    Migrate legacy raw/DJ_ZCO_DAY/<code>_<ymd>.json HTML caches into per-stock
+    compact raw/DJ_ZCO_DAYS/<code>.json stores. Safe to re-run; preserves any
+    existing entries in DJ_ZCO_DAYS. When `prune` is True, removes migrated
+    legacy files (and the directory once empty).
+    Returns (stocks_written, days_compacted, skipped).
+    """
+    legacy_dir = os.path.join(fd.RAW_DIR, "DJ_ZCO_DAY")
+    if not os.path.isdir(legacy_dir):
+        return (0, 0, 0)
+    by_code = {}
+    for name in os.listdir(legacy_dir):
+        if not name.endswith(".json"):
+            continue
+        stem = name[:-5]
+        if "_" not in stem:
+            continue
+        code, ymd = stem.rsplit("_", 1)
+        if not re.fullmatch(r"\d{8}", ymd):
+            continue
+        by_code.setdefault(code, []).append((f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}",
+                                             os.path.join(legacy_dir, name)))
+
+    stocks_written = days_compacted = skipped = 0
+    for code, items in sorted(by_code.items()):
+        path = _broker_store_path(code)
+        lock = _broker_store_lock(path)
+        migrated_paths = []
+        with lock:
+            loaded = fd.read_cache(path)
+            store = loaded if isinstance(loaded, dict) else {}
+            changed = False
+            for d, lp in sorted(items):
+                if d in store:
+                    migrated_paths.append(lp)
+                    continue
+                cached = fd.read_cache(lp)
+                b = parse_brokers((cached or {}).get("body"))
+                if b is None or b["updated"] != d:
+                    skipped += 1
+                    if prune:
+                        migrated_paths.append(lp)
+                    continue
+                store[d] = compact_brokers(b)
+                days_compacted += 1
+                changed = True
+                migrated_paths.append(lp)
+            if changed:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                fd.write_atomic(path, json.dumps(store, ensure_ascii=False,
+                                                 separators=(",", ":")))
+                _broker_stores[path] = store
+                stocks_written += 1
+        if prune:
+            for lp in migrated_paths:
+                try:
+                    os.remove(lp)
+                except OSError:
+                    pass
+    if prune:
+        try:
+            os.rmdir(legacy_dir)
+        except OSError:
+            pass
+    return (stocks_written, days_compacted, skipped)
 
 
 def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_WORKERS):
     """
-    Concurrently warm the DJ_ZCO_DAY and DJ_ZCO caches for `tracked_codes`
+    Concurrently warm the DJ_ZCO_DAYS and DJ_ZCO caches for `tracked_codes`
     ahead of build_stock(), using `workers` threads with shared adaptive pacing.
     Only uncached day tables (on or after `broker_from`) and stale 5/20-day
     windows are requested. Returns the number of pages queued.
@@ -252,17 +412,18 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
     if not tracked_codes or not days:
         return 0
     day_dir = os.path.join(fd.RAW_DIR, "DJ_ZCO_DAY")
-    existing_day = set(os.listdir(day_dir)) if os.path.isdir(day_dir) else set()
+    existing_legacy = set(os.listdir(day_dir)) if os.path.isdir(day_dir) else set()
     today_iso = date.today().isoformat()
     recent_days = [d for d in reversed(days) if broker_from is None or d >= broker_from]
 
     tasks = []
     seen = set()
     for code in tracked_codes:
+        store = _load_broker_store(code)
         for d in recent_days:
             if code in market[d][0]:
                 ymd = d.replace("-", "")
-                if f"{code}_{ymd}.json" not in existing_day:
+                if d not in store and f"{code}_{ymd}.json" not in existing_legacy:
                     t = ("day", code, d)
                     if t not in seen:
                         seen.add(t)
@@ -308,11 +469,68 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
     return total
 
 
+def prefetch_holders(codes, workers=HOLDERS_WORKERS, fresh_since=None):
+    """
+    Concurrently refresh stale or missing weekly TDCC shareholder pages
+    (raw/TWSTHR/<code>.json) ahead of build_stock(). On weekdays all pages
+    fetched since Saturday are already fresh so this returns 0 immediately;
+    on Saturday it cuts the ~2,400-stock crawl from ~75 min to ~20 min.
+    """
+    if not codes:
+        return 0
+    cutoff = fresh_since or holders_fresh_since()
+    stale = []
+    seen = set()
+    for code in codes:
+        if code in seen:
+            continue
+        seen.add(code)
+        cp = os.path.join(fd.RAW_DIR, "TWSTHR", f"{code}.json")
+        cached = fd.read_cache(cp) if os.path.exists(cp) else None
+        if not (cached and (cached.get("_fetchedOn") or "") >= cutoff):
+            stale.append(code)
+
+    total = len(stale)
+    if not total:
+        return 0
+    print(f"  prefetching {total} TWSTHR shareholder page(s) with {workers} worker(s)", flush=True)
+    t0 = time.monotonic()
+
+    def _run(code):
+        _worker_session()
+        fetch_page("TWSTHR", code, HOLDERS_URL.format(code=code), "utf-8", fresh_since=cutoff)
+
+    done = 0
+    batch_size = 600
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for start in range(0, total, batch_size):
+            futs = [ex.submit(_run, c) for c in stale[start:start + batch_size]]
+            for f in as_completed(futs):
+                try:
+                    f.result()
+                except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
+                    print(f"  !! TWSTHR prefetch failed: {e}", file=sys.stderr, flush=True)
+                done += 1
+                if done % 300 == 0 or done == total:
+                    print(f"    TWSTHR prefetch {done}/{total} ({(time.monotonic() - t0) / 60:.1f} min)",
+                          flush=True)
+    return total
+
+
 def compact_brokers(b):
     """Per-day tables ride along for every session: rows as arrays, not objects."""
     row = lambda x: [x["name"], x["buy"], x["sell"], x["net"], x["pct"]]  # noqa: E731
     return {"buy": [row(x) for x in b["buy"]], "sell": [row(x) for x in b["sell"]],
             "totalBuy": b.get("totalBuy"), "totalSell": b.get("totalSell")}
+
+
+def expand_brokers(d, c):
+    """Inverse of compact_brokers() for callers expecting parse_brokers() shape."""
+    row = lambda r: {"name": r[0], "buy": r[1], "sell": r[2], "net": r[3], "pct": r[4]}  # noqa: E731
+    return {"updated": d,
+            "buy": [row(r) for r in c.get("buy") or []],
+            "sell": [row(r) for r in c.get("sell") or []],
+            "totalBuy": c.get("totalBuy"), "totalSell": c.get("totalSell")}
 
 
 def holders_fresh_since(today=None):

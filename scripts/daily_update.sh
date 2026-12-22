@@ -11,6 +11,8 @@
 #   scripts/daily_update.sh --export         Write the day's JSON summary into $DAILY_DATA_DIR
 #                                           (pipeline/export_daily.py), commit and push it
 #                                           (MOPS filings are refreshed on every run)
+#   scripts/daily_update.sh --no-backtest    Skip build_market_backtest.js (used by weekday 19:00
+#                                           full runs; 21:00 margin run rebuilds it with margin)
 #   scripts/daily_update.sh --quiet          Log only; do not echo progress to stdout
 #
 # Environment:
@@ -45,6 +47,7 @@ DO_BUNDLE=0
 DO_DEPLOY=0
 DO_EXPORT=0
 MARGIN_ONLY=0
+NO_BACKTEST=0
 QUIET=0
 START_ARGS=()
 
@@ -55,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --export) DO_EXPORT=1; shift ;;
     --quiet)  QUIET=1; shift ;;
     --margin-only) MARGIN_ONLY=1; shift ;;
+    --no-backtest) NO_BACKTEST=1; shift ;;
     --start)  START_ARGS=(--start "$2"); shift 2 ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -143,7 +147,9 @@ if [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
 elif [[ -s config/stocks.txt ]]; then
   if "$PYTHON" pipeline/fetch_stocks.py >>"$LOG" 2>&1; then
     say "  watchlist stocks refreshed"
-    rebuild_backtest
+    if (( ! NO_BACKTEST )); then
+      rebuild_backtest
+    fi
   else
     say "  WARNING: fetch_stocks.py exited non-zero (see $LOG)"
     echo "daily_update.sh: fetch_stocks.py failed; market data still updated" >&2

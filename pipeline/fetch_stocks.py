@@ -333,6 +333,10 @@ def parse_args(argv=None):
                     help=f"re-rank {os.path.basename(TOPLIST)} from the market data first")
     ap.add_argument("--margin-only", action="store_true",
                     help="only patch the newest session's margin into the built files")
+    ap.add_argument("--compact-dj", action="store_true",
+                    help="migrate legacy raw/DJ_ZCO_DAY files into compact raw/DJ_ZCO_DAYS stores")
+    ap.add_argument("--prune-legacy", action="store_true",
+                    help="with --compact-dj, delete migrated raw/DJ_ZCO_DAY files")
     return ap.parse_args(argv)
 
 
@@ -348,6 +352,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print("another fetch_stocks.py run holds the lock; skipping")
+        return
+    if args.compact_dj:
+        t0 = time.time()
+        stocks_n, days_n, skipped = pages.compact_legacy_broker_days(prune=args.prune_legacy)
+        print(f"[COMPACT] {stocks_n} stock store(s) updated, {days_n} day(s) compacted, "
+              f"{skipped} skipped · {time.time() - t0:.1f} s")
         return
     if args.margin_only:
         margin_only()
@@ -430,6 +440,8 @@ def main():
     if not args.rebuild and tracked:
         pages.prefetch_brokers([c for c in codes if c in tracked],
                                calendar, market, broker_from)
+    if not args.rebuild:
+        pages.prefetch_holders(codes)
 
     # TPEx reference prices are not wired in; its splits stay estimates.
     def reference(d, code):

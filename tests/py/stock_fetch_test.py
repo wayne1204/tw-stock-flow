@@ -361,7 +361,10 @@ class TestTrackedPages(Base):
                 return self.page(days[-1], 1, 1)
             return None
 
-        with patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
              patch.object(files, "load_previous", return_value={}):
             s = fs.build_stock("2327", "國巨", days, market, tracked=True)
 
@@ -381,7 +384,10 @@ class TestTrackedPages(Base):
             calls.append((source, key, rebuild_only))
             return None
 
-        with patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
              patch.object(files, "load_previous", return_value={}):
             fs.build_stock("2327", "國巨", days, market, tracked=True, broker_from="2025-10-22")
         day_calls = {k: ro for src, k, ro in calls if src == "DJ_ZCO_DAY"}
@@ -474,6 +480,94 @@ class TestPrefetchBrokers(Base):
         self.assertEqual(n, 2)
         self.assertEqual(seen_day, [("2330", "2026-10-16")])
         self.assertEqual(seen_period, [("DJ_ZCO", "2330_4")])
+
+    def test_skips_days_in_compact_store(self):
+        import tempfile
+        from datetime import date as dt_date
+        days = ["2026-10-15", "2026-10-16"]
+        market = {d: ({"2330": [1, 2, 1, 2, 1000]}, {}, {}) for d in days}
+        seen_day = []
+        with tempfile.TemporaryDirectory() as tmp:
+            days_dir = os.path.join(tmp, pages.DJ_DAYS_DIR)
+            zco_dir = os.path.join(tmp, "DJ_ZCO")
+            os.makedirs(days_dir)
+            os.makedirs(zco_dir)
+            with open(os.path.join(days_dir, "2330.json"), "w") as f:
+                json.dump({"2026-10-15": {"buy": [], "sell": [], "totalBuy": 1, "totalSell": 0}}, f)
+            today_iso = dt_date.today().isoformat()
+            for suf in ("_2", "_4"):
+                with open(os.path.join(zco_dir, f"2330{suf}.json"), "w") as f:
+                    json.dump({"_fetchedOn": today_iso, "body": ""}, f)
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(pages, "fetch_broker_day",
+                              side_effect=lambda c, d: seen_day.append((c, d))):
+                n = pages.prefetch_brokers(["2330"], days, market, broker_from="2026-01-01")
+        self.assertEqual(n, 1)
+        self.assertEqual(seen_day, [("2330", "2026-10-16")])
+
+
+class TestCompactBrokerStore(Base):
+    """Broker day tables persist in per-stock compact JSON without writing raw HTML."""
+
+    def test_saves_compact_without_legacy_raw_and_hits_cache(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        html_body = TestTrackedPages.page("2026-10-16", 300, 100).encode("cp950")
+        resp = MagicMock(content=html_body)
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data.SESSION, "get", return_value=resp) as get_mock, \
+             patch.object(pages.time, "sleep"):
+            b1 = pages.fetch_broker_day("2330", "2026-10-16")
+            b2 = pages.fetch_broker_day("2330", "2026-10-16")
+            self.assertEqual(get_mock.call_count, 1)
+            self.assertEqual(b1, b2)
+            self.assertEqual(b1["totalBuy"], 300)
+            self.assertTrue(os.path.exists(os.path.join(tmp, pages.DJ_DAYS_DIR, "2330.json")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "DJ_ZCO_DAY", "2330_20261016.json")))
+
+    def test_compact_legacy_migration_and_prune(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_dir = os.path.join(tmp, "DJ_ZCO_DAY")
+            os.makedirs(legacy_dir)
+            with open(os.path.join(legacy_dir, "2330_20261015.json"), "w") as f:
+                json.dump({"_fetchedOn": "2026-10-15",
+                           "body": TestTrackedPages.page("2026-10-15", 200, 50)}, f)
+            with open(os.path.join(legacy_dir, "2330_20261016.json"), "w") as f:
+                json.dump({"_fetchedOn": "2026-10-16",
+                           "body": TestTrackedPages.page("2026-10-16", 100, 80)}, f)
+            with open(os.path.join(legacy_dir, "2330_20261017.json"), "w") as f:
+                json.dump({"_fetchedOn": "2026-10-17", "body": "<div>empty</div>"}, f)
+            with patch.object(fetch_data, "RAW_DIR", tmp):
+                stocks_n, days_n, skipped = pages.compact_legacy_broker_days(prune=True)
+                self.assertEqual((stocks_n, days_n, skipped), (1, 2, 1))
+                self.assertFalse(os.path.exists(legacy_dir))
+                b = pages.fetch_broker_day("2330", "2026-10-15", rebuild_only=True)
+                self.assertEqual((b["totalBuy"], b["totalSell"]), (200, 50))
+
+
+class TestPrefetchHolders(Base):
+    """prefetch_holders fetches only stale/missing TWSTHR pages concurrently."""
+
+    def test_skips_fresh_and_fetches_stale_only(self):
+        import tempfile
+        seen = []
+        with tempfile.TemporaryDirectory() as tmp:
+            tw_dir = os.path.join(tmp, "TWSTHR")
+            os.makedirs(tw_dir)
+            with open(os.path.join(tw_dir, "2330.json"), "w") as f:
+                json.dump({"_fetchedOn": "2026-12-19", "body": ""}, f)
+            with open(os.path.join(tw_dir, "2317.json"), "w") as f:
+                json.dump({"_fetchedOn": "2026-12-12", "body": ""}, f)
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(pages, "fetch_page",
+                              side_effect=lambda s, k, u, enc, fresh_since=None: seen.append((s, k, fresh_since))):
+                n = pages.prefetch_holders(["2330", "2317", "2454"], fresh_since="2026-12-19")
+        self.assertEqual(pages.HOLDERS_WORKERS, 3)
+        self.assertEqual(n, 2)
+        self.assertEqual(sorted(seen), [("TWSTHR", "2317", "2026-12-19"),
+                                        ("TWSTHR", "2454", "2026-12-19")])
 
 
 class TestTopList(Base):

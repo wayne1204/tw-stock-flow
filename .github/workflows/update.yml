@@ -52,13 +52,29 @@ jobs:
           INPUT_RUN: ${{ inputs.run }}
         run: |
           run="${INPUT_RUN:-full}"
+          dow="$(date +%u)"
           case "$run" in
-            full)   flags='--bundle --deploy';                         export=0 ;;
-            margin) flags='--margin-only --bundle --deploy --export'; export=1 ;;
+            full)
+              # Weekday 19:00 skips the backtest; 21:00 margin rebuilds it once
+              # margin is published. Saturday's full run has no margin run after
+              # it and refreshes weekly holders, so it rebuilds the backtest.
+              if [ "$dow" -lt 6 ]; then
+                flags='--no-backtest --bundle --deploy'
+              else
+                flags='--bundle --deploy'
+              fi
+              export=0
+              push_flags=''
+              ;;
+            margin)
+              flags='--margin-only --bundle --deploy --export'
+              export=1
+              push_flags='--margin'
+              ;;
             *) echo "unknown run type: $run" >&2; exit 1 ;;
           esac
-          echo "run=$run flags=$flags"
-          { echo "flags=$flags"; echo "export=$export"; } >> "$GITHUB_OUTPUT"
+          echo "run=$run flags=$flags push_flags=$push_flags"
+          { echo "flags=$flags"; echo "export=$export"; echo "push_flags=$push_flags"; } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@v7
         with:
@@ -131,7 +147,8 @@ jobs:
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: scripts/r2_sync.sh push
+          PUSH_FLAGS: ${{ steps.mode.outputs.push_flags }}
+        run: scripts/r2_sync.sh push $PUSH_FLAGS
 
       # Only once R2 holds the same files, so the cache never runs ahead of it.
       - name: Save web/data cache

@@ -5,9 +5,12 @@
 # (.github/workflows/update.yml).
 #
 # Usage:
-#   scripts/r2_sync.sh pull    R2 -> web/data/ (before scripts/daily_update.sh)
-#   scripts/r2_sync.sh push    web/data/ -> R2 (after it; unchanged files are skipped)
-#   scripts/r2_sync.sh check   Compare the two by size and checksum; changes nothing
+#   scripts/r2_sync.sh pull               R2 -> web/data/ (before scripts/daily_update.sh)
+#   scripts/r2_sync.sh push [--margin] [--remote-size]
+#                                         web/data/ -> R2 (after it; unchanged files are skipped)
+#                                         --margin skips broker/holder raw caches untouched by margin runs
+#                                         --remote-size queries R2 size instead of local du -sb
+#   scripts/r2_sync.sh check              Compare the two by size and checksum; changes nothing
 #
 # Both directions use `rclone copy`, never `sync`: nothing is ever deleted on
 # either side, so a run that lost files cannot wipe the remote cache.
@@ -27,10 +30,25 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-case "${1:-}" in
-  pull|push|check) ;;
+ACTION="${1:-}"
+case "$ACTION" in
+  pull|push|check) shift ;;
   *) echo "usage: scripts/r2_sync.sh pull|push|check" >&2; exit 2 ;;
 esac
+
+REMOTE_SIZE=0
+EXTRA_FILTERS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --margin)
+      # Margin-only runs never touch broker or shareholder raw caches.
+      EXTRA_FILTERS+=(--exclude 'raw/DJ_ZCO_DAY/**' --exclude 'raw/DJ_ZCO_DAYS/**' --exclude 'raw/DJ_ZCO/**' --exclude 'raw/TWSTHR/**')
+      shift
+      ;;
+    --remote-size) REMOTE_SIZE=1; shift ;;
+    *) echo "r2_sync.sh: unknown option: $1" >&2; exit 2 ;;
+  esac
+done
 
 env_or_dotenv() {  # print $1 from the environment, else from ./.env
   local name="$1" val="${!1:-}"
@@ -72,22 +90,31 @@ FILTERS=(--exclude '.fetch_stocks.lock' --exclude '*.lock' --exclude '*.tmp' --e
 # ~77k small files: many parallel transfers, one listing call per directory tree.
 TUNING=(--fast-list --transfers 128 --checkers 128 --stats 60s --stats-one-line --stats-log-level NOTICE)
 
-case "${1:-}" in
+case "$ACTION" in
   pull)
     mkdir -p "$LOCAL"
     "$RCLONE" copy "$REMOTE" "$LOCAL" --checksum "${FILTERS[@]}" "${TUNING[@]}"
     ;;
   push)
     # R2 has no spending cap, so stop here instead: refuse to upload once the
-    # bucket nears the 10 GB free tier. A day adds ~5 MB, so 9 GB leaves room.
-    used="$("$RCLONE" size "$REMOTE" --json --fast-list | grep -o '"bytes":[0-9]*' | cut -d: -f2)"
-    [[ -n "$used" ]] || { echo "r2_sync.sh: could not read the bucket size; not pushing" >&2; exit 1; }
+    # bucket nears the 10 GB free tier. Check local du -sb on weekdays (pull
+    # already mirrored R2, so this avoids a ~2 min full-bucket listing); verify
+    # exact remote size on Saturdays or when --remote-size is passed.
+    if (( REMOTE_SIZE )) || [[ "$(date +%u)" == 6 ]]; then
+      used="$("$RCLONE" size "$REMOTE" --json --fast-list | grep -o '"bytes":[0-9]*' | cut -d: -f2)"
+      [[ -n "$used" ]] || { echo "r2_sync.sh: could not read the bucket size; not pushing" >&2; exit 1; }
+      label="bucket"
+    else
+      used="$(du -sb "$LOCAL" | cut -f1)"
+      [[ -n "$used" ]] || { echo "r2_sync.sh: could not read local data size; not pushing" >&2; exit 1; }
+      label="local web/data"
+    fi
     if (( used > R2_MAX_BYTES )); then
-      echo "r2_sync.sh: bucket holds $((used / 1000000)) MB, over R2_MAX_BYTES ($((R2_MAX_BYTES / 1000000)) MB); not pushing" >&2
+      echo "r2_sync.sh: $label holds $((used / 1000000)) MB, over R2_MAX_BYTES ($((R2_MAX_BYTES / 1000000)) MB); not pushing" >&2
       exit 1
     fi
-    echo "bucket holds $((used / 1000000)) MB of $((R2_MAX_BYTES / 1000000)) MB allowed"
-    "$RCLONE" copy "$LOCAL" "$REMOTE" --checksum "${FILTERS[@]}" "${TUNING[@]}"
+    echo "$label holds $((used / 1000000)) MB of $((R2_MAX_BYTES / 1000000)) MB allowed"
+    "$RCLONE" copy "$LOCAL" "$REMOTE" --checksum "${FILTERS[@]}" "${EXTRA_FILTERS[@]}" "${TUNING[@]}"
     ;;
   check)
     "$RCLONE" check "$LOCAL" "$REMOTE" "${FILTERS[@]}" --fast-list --checkers 64
