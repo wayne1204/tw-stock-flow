@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.9.1 — 2026-12-22
+
+- Adjust backtests and 籌碼排行 for dividends, delisted stocks since 2017 and adaptive Newey-West lags, with rolling quintiles and `--margin-only` rebuilds
+- Drag 自選 stocks across groups, drag group headers to reorder, and assign group colors
+- Show the latest 2 months of 月營收 and recent 重大訊息 on 個股籌碼, and route `./run.sh` fetches through `daily_update.sh`
+
 ## v1.9.0 — 2026-12-21: 市值分級與條件回測擴充
 
 - Add 大型 / 中型 / 小型 / 微型 market-cap tiers: market cap on 個股籌碼, a size filter on 籌碼排行, and per-tier baselines in 條件回測
