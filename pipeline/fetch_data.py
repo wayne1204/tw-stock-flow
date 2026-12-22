@@ -38,6 +38,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 from datetime import date, datetime, timedelta
 
@@ -77,6 +78,12 @@ SESSION = requests.Session()
 SESSION.headers.update(HEADERS)
 
 _stats = {"requests": 0, "cache_hits": 0, "retries": 0, "refreshed": 0}
+_stats_lock = threading.Lock()
+
+
+def _stat_inc(key):
+    with _stats_lock:
+        _stats[key] += 1
 
 
 # --------------------------------------------------------------------------
@@ -103,14 +110,14 @@ def parse_num(raw):
 
 def parse_twse_date(raw):
     """
-    TWSE / TPEx dates come back as ROC calendar (`115/07/17`, `113年07月01日`,
-    `1130205`) or Gregorian (`2026/07/17`, `20260717`). Detect rather than
-    hardcode; always return ISO.
+    TWSE / TPEx dates come back as ROC calendar (`115/07/17`, `115.12.17`,
+    `113年07月01日`, `1130205`) or Gregorian (`2026/07/17`, `20260717`).
+    Detect rather than hardcode; always return ISO.
     """
     if raw is None:
         return None
     s = str(raw).strip()
-    m = (re.match(r"^(\d{2,4})[/\-](\d{1,2})[/\-](\d{1,2})$", s)
+    m = (re.match(r"^(\d{2,4})[/\-.](\d{1,2})[/\-.](\d{1,2})$", s)
          or re.match(r"^(\d{2,4})年(\d{1,2})月(\d{1,2})日$", s))
     if m:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -139,9 +146,9 @@ def write_atomic(path, text):
     """
     Write `text` to `path` through a temp file and a rename, so a run killed
     mid-write (a shutdown, a cron overlap) leaves the previous file intact
-    rather than a truncated one.
+    rather than a truncated one. Includes thread id for concurrent writers.
     """
-    tmp = f"{path}.{os.getpid()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp, path)
@@ -212,7 +219,8 @@ def is_stale(key, payload):
     return False
 
 
-def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE, headers=None):
+def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
+          headers=None, session=None, outcome=None):
     """
     Cached GET with exponential backoff. Returns a dict, or None when that
     day/month has no data. A cache hit issues no request at all - this is what
@@ -224,6 +232,10 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
     so a recent day is asked again (see is_stale).
 
     `base` points the same cache and retry logic at another host (TPEx).
+    `session` lets concurrent worker threads use their own requests.Session
+    (requests.Session is not thread-safe).
+    `outcome`, when a dict is passed, records outcome["status"] as "cache",
+    "ok", or "fail" so callers can drive per-host circuit breakers accurately.
     """
     cp = _cache_path(endpoint, key)
     today = date.today()
@@ -232,21 +244,26 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
         # In rebuild mode there are no requests to fall back on, so a stale
         # entry is still the best available answer.
         if rebuild_only or not is_stale(key, cached):
-            _stats["cache_hits"] += 1
+            _stat_inc("cache_hits")
+            if outcome is not None:
+                outcome["status"] = "cache"
             return cached
-        _stats["refreshed"] += 1
+        _stat_inc("refreshed")
 
     if rebuild_only:
+        if outcome is not None:
+            outcome["status"] = "cache"
         return None
 
+    sess = session or SESSION
     url = f"{base}/{path}"
     delay = 2.0
     last_err = None
 
     for attempt in range(MAX_RETRIES):
         try:
-            _stats["requests"] += 1
-            r = SESSION.get(url, params=params, timeout=30, headers=headers)
+            _stat_inc("requests")
+            r = sess.get(url, params=params, timeout=30, headers=headers)
             if r.status_code == 429 or r.status_code >= 500:
                 raise requests.HTTPError(f"HTTP {r.status_code}")
             r.raise_for_status()
@@ -259,26 +276,43 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
             payload = r.json()
             stat = payload.get("stat", "")
             if str(stat).upper() != "OK":      # TPEx answers "ok"
+                # A transient non-OK on a monthly refresh must not overwrite
+                # a populated cache (especially on the first run after month-end).
+                if re.fullmatch(r"\d{6}", key) and cached is not None and not cached.get("_empty"):
+                    if outcome is not None:
+                        outcome["status"] = "fail"
+                    return cached
                 # Non-trading day / no data - normal. Cache an empty marker so we
                 # never ask again.
                 payload = {"stat": stat, "_empty": True}
             elif slim is not None:
                 payload = slim(payload)
+                # Also guard populated monthly caches against an "OK" response
+                # that unexpectedly carries zero rows (e.g. transient TPEx glitch).
+                if (re.fullmatch(r"\d{6}", key) and payload.get("_empty")
+                        and cached is not None and not cached.get("_empty")):
+                    if outcome is not None:
+                        outcome["status"] = "fail"
+                    return cached
             if re.fullmatch(r"\d{6}", key):
                 payload["_fetchedOn"] = today.isoformat()
             write_atomic(cp, json.dumps(payload, ensure_ascii=False))
             time.sleep(SLEEP_BASE + random.uniform(0, SLEEP_JITTER))
+            if outcome is not None:
+                outcome["status"] = "ok"
             return payload
 
         except Exception as e:  # noqa: BLE001 - retry layer swallows everything
             last_err = e
-            _stats["retries"] += 1
+            _stat_inc("retries")
             if attempt < MAX_RETRIES - 1:
                 time.sleep(delay)
                 delay *= 2
 
     print(f"  !! {endpoint} {key} failed after {MAX_RETRIES} attempts: {last_err}",
           file=sys.stderr)
+    if outcome is not None:
+        outcome["status"] = "fail"
     # A failed refresh must not lose data we already hold - keep the stale copy
     # rather than dropping the whole period out of the merged series.
     return cached

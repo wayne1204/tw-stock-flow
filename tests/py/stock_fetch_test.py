@@ -798,6 +798,35 @@ class TestMarginOnly(Base):
     def test_flag(self):
         self.assertTrue(fs.parse_args(["--margin-only"]).margin_only)
 
+    def test_margin_only_preserves_valuations_and_alerts(self):
+        import shutil
+        import tempfile
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        market = {d: (self.QUOTES, {}, m) for d, m in zip(self.DAYS, self.MARGIN[:2] + [{}])}
+        vals = {d: {"2327": (14.5, 2.1, 3.8)} for d in self.DAYS}
+        notices = [{"date": self.DAYS[-1], "count": 2, "reason": "漲幅達標準"}]
+        punishes = [{"announced": self.DAYS[-2], "start": self.DAYS[-1], "end": "2026-11-18",
+                     "measure": "第一次處置", "condition": "連續三次", "interval": 5}]
+        with patch.object(pages, "fetch_page", return_value=None), \
+             patch.object(files, "load_previous", return_value={}):
+            built = fs.build_stock("2327", "國巨", self.DAYS, market, tracked=False,
+                                   valuations=vals, notices=notices, punishes=punishes)
+        with patch.object(files, "OUT_DIR", out):
+            files.write_stock(built)
+            with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
+                 patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+                 patch("sys.stdout"):
+                fs.margin_only()
+            reloaded = files.load_previous("2327")
+        self.assertEqual(reloaded["daily"][-1]["marginBalance"], 12)
+        self.assertEqual((reloaded["daily"][-1]["pe"], reloaded["daily"][-1]["pb"],
+                          reloaded["daily"][-1]["yield"]), (14.5, 2.1, 3.8))
+        self.assertEqual(reloaded["notices"], notices)
+        self.assertEqual(reloaded["punishes"], punishes)
+        row = screener.summarize(reloaded)
+        self.assertEqual((row["pe"], row["notice"], row["punish"]), (14.5, 2, 5))
+
     def test_writes_the_margin_call_tally(self):
         import shutil
         import tempfile
@@ -1079,6 +1108,271 @@ class TestMissingQuotes(Base):
         self._cache("MI_INDEX", {"stat": "OK", "_empty": True})
         self._cache("TPEX_QUOTES", {"stat": "OK", "_empty": True})
         self.assertEqual(tables.missing_quotes("20261214"), ["TWSE", "TPEx"])
+
+
+class TestValuation(Base):
+    def test_twse_2017_and_2026_layouts(self):
+        old = {
+            "fields": ["證券代號", "證券名稱", "本益比", "殖利率(%)", "股價淨值比"],
+            "data": [["1101", "台泥", "20.56", "3.78", "1.23"],
+                     ["2332", "友訊", "-", "0.00", "1.41"],
+                     ["9999", "空股", "-", "-", "-"]],
+        }
+        new = {
+            "fields": ["證券代號", "證券名稱", "收盤價", "殖利率(%)", "股利年度", "本益比", "股價淨值比", "財報年/季"],
+            "data": [["2330", "台積電", "2,195.00", "1.20", 114, "25.19", "12.54", "115/3"]],
+        }
+        self.assertEqual(tables.slim_twse_valuation(old)["rows"], {
+            "1101": [20.56, 1.23, 3.78],
+            "2332": [None, 1.41, 0.0],
+        })
+        self.assertEqual(tables.slim_twse_valuation(new)["rows"], {
+            "2330": [25.19, 12.54, 1.2],
+        })
+
+    def test_tpex_valuation(self):
+        payload = {"stat": "ok", "tables": [{"fields": [
+            "股票代號", "公司名稱", "本益比", "每股股利", "股利年度", "殖利率(%)", "股價淨值比", "財報年/季"],
+            "data": [["3363", "上詮", "N/A", "0.0", 114, "0.00", "4.83", "115Q3"],
+                     ["6245", "立端", "30.20", "3.8", 114, "2.47", "3.64", "115Q3"]]}]}
+        self.assertEqual(tables.slim_tpex_valuation(payload)["rows"], {
+            "3363": [None, 4.83, 0.0],
+            "6245": [30.2, 3.64, 2.47],
+        })
+
+    def test_fetch_valuations_runs_twse_and_tpex_in_parallel(self):
+        import threading
+        barrier = threading.Barrier(2, timeout=5)
+        threads = set()
+
+        def fake_tw(ymd, rebuild_only=False, session=None):
+            threads.add(threading.get_ident())
+            barrier.wait()
+            return {"2330": [25.0, 12.0, 1.2]}
+
+        def fake_tp(ymd, rebuild_only=False, session=None):
+            threads.add(threading.get_ident())
+            barrier.wait()
+            return {"6488": [18.5, 3.2, 2.5]}
+
+        with patch.object(tables, "fetch_twse_valuation_day", side_effect=fake_tw), \
+             patch.object(tables, "fetch_tpex_valuation_day", side_effect=fake_tp):
+            out = tables.fetch_valuations(["2026-12-22"], rebuild_only=False)
+        self.assertEqual(len(threads), 2)
+        self.assertEqual(out["2026-12-22"], {
+            "2330": (25.0, 12.0, 1.2),
+            "6488": (18.5, 3.2, 2.5),
+        })
+
+    def test_non_positive_pe_pb_become_none_while_zero_yield_kept(self):
+        payload = {
+            "fields": ["證券代號", "證券名稱", "本益比", "殖利率(%)", "股價淨值比"],
+            "data": [
+                ["1101", "零本益比", "0.00", "0.00", "1.50"],
+                ["1102", "負值", "-12.3", "-1.0", "-0.5"],
+                ["1103", "全無", "N/A", "-", "0.00"],
+            ],
+        }
+        rows = tables.slim_twse_valuation(payload)["rows"]
+        self.assertEqual(rows, {"1101": [None, 1.5, 0.0]})
+
+    def test_unrecognized_headers_raise_and_are_not_cached(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        bad = {"stat": "OK", "fields": ["未知欄1", "未知欄2"], "data": [["2330", "10"]]}
+        with self.assertRaises(ValueError):
+            tables.slim_twse_valuation(bad)
+        with self.assertRaises(ValueError):
+            tables.slim_twse_notice(bad)
+        with self.assertRaises(ValueError):
+            tables.slim_twse_punish(bad)
+        resp = MagicMock(status_code=200, text=json.dumps(bad), json=lambda: bad)
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data.SESSION, "get", return_value=resp), \
+             patch.object(fetch_data.time, "sleep"), \
+             patch("sys.stderr"):
+            res = fetch_data.fetch("BWIBBU_d", "afterTrading/BWIBBU_d", {}, "20261222",
+                                   slim=tables.slim_twse_valuation)
+            self.assertIsNone(res)
+            self.assertFalse(os.path.exists(fetch_data._cache_path("BWIBBU_d", "20261222")))
+
+
+class TestAlerts(Base):
+    def test_twse_notice_dot_date_and_html_stripped(self):
+        payload = {
+            "fields": ["編號", "證券代號", "證券名稱", "累計次數", "注意交易資訊", "日期", "收盤價", "本益比"],
+            "data": [[1, "5388", "中磊", "2",
+                      "最近六個營業日累積收盤價漲幅達<font color='#FF0000'>35.0%</font><br>且週轉率高&amp;量增。",
+                      "115.12.22", "93.20", "17.8"]],
+        }
+        rows = tables.slim_twse_notice(payload)["rows"]
+        self.assertEqual(rows, [["5388", "2026-12-22", 2,
+                                 "最近六個營業日累積收盤價漲幅達 35.0% 且週轉率高&量增。"]])
+
+    def test_punish_interval_variants_and_unparseable_range(self):
+        cases = [
+            ("約每五分鐘撮合一次", 5),
+            ("每10分鐘撮合一次", 10),
+            ("約每十五分鐘撮合一次", 15),
+            ("約每二十分鐘撮合一次", 20),
+            ("每四十五分鐘撮合一次", 45),
+            ("每60分鐘撮合一次", 60),
+            ("每隔五分鐘撮合一次", 5),
+            ("約每２０分鐘撮合一次", 20),
+            ("約每五分鐘撮合一次，若再達標準則改每二十分鐘", 5),
+            ("僅要求預收款券", None),
+        ]
+        for txt, want in cases:
+            self.assertEqual(tables._parse_punish_interval(txt), want, txt)
+
+        bad_span = {
+            "fields": ["公布日期", "證券代號", "處置起迄時間", "處置措施", "處置內容"],
+            "data": [["115/12/22", "6166", "無效日期", "第一次處置", "約每五分鐘"]],
+        }
+        with patch("sys.stderr") as err:
+            res = tables.slim_twse_punish(bad_span)
+            self.assertTrue(res.get("_empty"))
+            self.assertEqual(res.get("rows", []), [])
+            self.assertTrue(err.write.called)
+
+    def test_alerts_breaker_isolated_and_stale_cache_does_not_reset(self):
+        import tempfile
+        calls = []
+
+        def fail_get(_sess, url, **_kw):
+            calls.append(url)
+            raise OSError("tpex alerts down")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Seed a stale cached month so failed refresh returns stale data (not None)
+            cp = os.path.join(tmp, "TPEX_NOTICE", "202610.json")
+            os.makedirs(os.path.dirname(cp), exist_ok=True)
+            fetch_data.write_atomic(cp, json.dumps({"stat": "ok", "rows": [], "_fetchedOn": "2026-10-15"}))
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(tables, "_tpex", {"failed_days": 0, "offline": False}), \
+                 patch.object(tables, "_tpex_families", {}), \
+                 patch.object(tables.requests.Session, "get", fail_get), \
+                 patch.object(fetch_data.time, "sleep"), \
+                 patch("sys.stderr"):
+                # 4 months: first 3 trip both alerts breakers, 4th stays cache-only
+                tables.fetch_alerts(["202609", "202610", "202611", "202612"], rebuild_only=False)
+                self.assertTrue(tables._tpex_offline("alerts_notice"))
+                self.assertTrue(tables._tpex_offline("alerts_punish"))
+                self.assertFalse(tables._tpex_offline("quotes"))
+                self.assertFalse(tables._tpex_offline("pe"))
+                tpex_calls = [u for u in calls if "tpex.org.tw" in u]
+                # 3 months x 2 endpoints x MAX_RETRIES; 4th month made 0 TPEx calls
+                self.assertEqual(len(tpex_calls), 3 * 2 * fetch_data.MAX_RETRIES)
+
+    def test_monthly_non_ok_preserves_populated_cache(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as tmp:
+            cp = os.path.join(tmp, "TWSE_NOTICE", "202611.json")
+            os.makedirs(os.path.dirname(cp), exist_ok=True)
+            orig = {"stat": "OK", "rows": [["2330", "2026-11-10", 1, "漲幅"]], "_fetchedOn": "2026-11-20"}
+            fetch_data.write_atomic(cp, json.dumps(orig))
+            no_data = {"stat": "很抱歉，沒有符合條件的資料!"}
+            resp = MagicMock(status_code=200, text=json.dumps(no_data), json=lambda: no_data)
+            out = {}
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(fetch_data.SESSION, "get", return_value=resp), \
+                 patch.object(fetch_data.time, "sleep"):
+                got = fetch_data.fetch("TWSE_NOTICE", "announcement/notice", {}, "202611",
+                                       slim=tables.slim_twse_notice, outcome=out)
+            self.assertEqual(got["rows"], orig["rows"])
+            self.assertEqual(out["status"], "fail")
+            self.assertEqual(fetch_data.read_cache(cp)["rows"], orig["rows"])
+
+    def test_fetch_alerts_merges_notices_and_prefers_latest_punish(self):
+        tw_n = [["5388", "2026-12-22", 1, "漲幅過大"], ["5388", "2026-12-22", 2, "週轉率過高"],
+                ["5388", "2026-12-22", 2, "漲幅過大"]]
+        tw_p = [
+            ["6166", "2026-12-20", "2026-12-21", "2027-01-05", "第一次處置", "連續三次", 5],
+            ["6166", "2026-12-22", "2026-12-21", "2027-01-05", "改為第二次處置", "再達標準", 20],
+        ]
+
+        def fake_fetch(endpoint, *_a, **_kw):
+            if endpoint == "TWSE_NOTICE":
+                return {"rows": tw_n}
+            if endpoint == "TWSE_PUNISH":
+                return {"rows": tw_p}
+            return {"rows": []}
+
+        with patch.object(fetch_data, "fetch", side_effect=fake_fetch):
+            notices, punishes = tables.fetch_alerts(["202612"], rebuild_only=True)
+        self.assertEqual(notices["5388"], [{"date": "2026-12-22", "count": 2, "reason": "漲幅過大；週轉率過高"}])
+        self.assertEqual(len(punishes["6166"]), 1)
+        self.assertEqual((punishes["6166"][0]["announced"], punishes["6166"][0]["interval"]),
+                         ("2026-12-22", 20))
+
+    def test_screener_active_punish_beats_future_and_unknown_interval_is_zero(self):
+        s = {
+            "code": "6166", "name": "凌華", "exchange": "TWSE", "tracked": False,
+            "daily": [{"date": "2026-12-22", "close": 100.0, "volume": 1000}],
+            "holders": [],
+            "punishes": [
+                {"announced": "2026-12-22", "start": "2026-12-23", "end": "2027-01-06", "interval": 20},
+                {"announced": "2026-12-10", "start": "2026-12-11", "end": "2026-12-24", "interval": 5},
+            ],
+        }
+        r = screener.summarize(s)
+        self.assertEqual((r["punish"], r["punishEnd"]), (5, "2026-12-24"))
+        # Unknown interval -> 0 (distinct from None = no disposition)
+        s["punishes"] = [{"announced": "2026-12-20", "start": "2026-12-21", "end": "2026-12-28", "interval": None}]
+        r2 = screener.summarize(s)
+        self.assertEqual((r2["punish"], r2["punishEnd"]), (0, "2026-12-28"))
+        # Legacy stock without pe/pb/yield/notices/punishes summarizes cleanly
+        s_old = {"code": "1101", "name": "舊檔", "exchange": "TWSE", "tracked": False,
+                 "daily": [{"date": "2026-12-22", "close": 30.0, "volume": 500}], "holders": []}
+        r_old = screener.summarize(s_old)
+        self.assertEqual((r_old["pe"], r_old["pb"], r_old["yield"], r_old["notice"], r_old["punish"]),
+                         (None, None, None, None, None))
+
+    def test_twse_and_tpex_punish_interval_and_placeholder_skip(self):
+        tw_payload = {
+            "fields": ["編號", "公布日期", "證券代號", "證券名稱", "累計", "處置條件",
+                       "處置起迄時間", "處置措施", "處置內容", "備註"],
+            "data": [[1, "115/12/22", "6166", "凌華", 1, "連續三次",
+                      "115/12/23～116/01/06", "第一次處置",
+                      "人工管制撮合，約每五分鐘撮合一次。", ""]],
+        }
+        tp_payload = {"stat": "ok", "tables": [{"fields": [
+            "編號", "公布日期", "證券代號", "證券名稱", "累計", "處置起訖時間",
+            "處置原因", "處置措施", "處置內容", "收盤價", "本益比", " "],
+            "data": [[1, "115/12/21", "", "", "", "", "", "", "本日無處置資料", "", "", ""],
+                     [2, "115/12/21", "6590", "普鴻(../../mainboard/)", 2, "115/12/22~115/12/29",
+                      "連續5個營業日", "第二次處置", "約每二十分鐘撮合一次", "100", "20", ""]]}]}
+        self.assertEqual(tables.slim_twse_punish(tw_payload)["rows"],
+                         [["6166", "2026-12-22", "2026-12-23", "2027-01-06", "第一次處置", "連續三次", 5]])
+        self.assertEqual(tables.slim_tpex_punish(tp_payload)["rows"],
+                         [["6590", "2026-12-21", "2026-12-22", "2026-12-29", "第二次處置", "連續5個營業日", 20]])
+
+    def test_build_stock_and_screener_valuation_and_alerts(self):
+        days = ["2026-12-21", "2026-12-22"]
+        market = {
+            "2026-12-21": ({"6414": [347, 372, 346, 365, 3311]}, {"6414": [-788000, 65000, 209000]}, {"6414": [1682, 1700]}),
+            "2026-12-22": ({"6414": [364, 381.5, 356.5, 374, 2749]}, {"6414": [500000, 100000, 0]}, {"6414": [1700, 1720]}),
+        }
+        valuations = {
+            "2026-12-21": {"6414": [14.69, 2.18, 3.78]},
+            "2026-12-22": {"6414": [15.05, 2.23, 3.69]},
+        }
+        notices = [{"date": "2026-12-22", "count": 2, "reason": "漲幅達標準"}]
+        punishes = [{"announced": "2026-12-22", "start": "2026-12-23", "end": "2027-01-06",
+                     "measure": "第一次處置", "condition": "連續三次", "interval": 5}]
+        with patch.object(pages, "fetch_page", return_value=None):
+            s = fs.build_stock("6414", "樺漢", days, market, False, rebuild_only=True,
+                               valuations=valuations, notices=notices, punishes=punishes)
+        self.assertEqual(s["daily"][-1]["pe"], 15.05)
+        self.assertEqual(s["daily"][-1]["pb"], 2.23)
+        self.assertEqual(s["daily"][-1]["yield"], 3.69)
+        self.assertEqual(len(s["notices"]), 1)
+        self.assertEqual(len(s["punishes"]), 1)
+        row = screener.summarize(s)
+        self.assertEqual((row["pe"], row["pb"], row["yield"]), (15.05, 2.23, 3.69))
+        self.assertEqual((row["notice"], row["punish"], row["punishEnd"]), (2, 5, "2027-01-06"))
 
 
 if __name__ == "__main__":

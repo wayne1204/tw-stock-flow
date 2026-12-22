@@ -66,11 +66,16 @@
   .stk{position:sticky;left:0;text-align:left;background:var(--surface);z-index:1}
   th.stk{background:var(--surface-2);z-index:4;top:0}
   .stk a{color:var(--ink);text-decoration:none;display:inline-flex;align-items:baseline;gap:7px}
+  .stk .tags{display:inline-flex;align-items:baseline;gap:4px}
   .stk a:hover .nm{text-decoration:underline}
   .stk .rk{color:var(--ink-4);font-size:11.5px;min-width:22px;text-align:right}
   .stk .code{color:var(--ink-2)}
   .tag{font-size:10.5px;padding:1px 5px;border-radius:4px;background:var(--tag-bg);color:var(--tag-ink);
     border:1px solid var(--tag-line)}
+  .tag-notice{background:color-mix(in srgb, #f59e0b 16%, transparent);color:#d97706;border-color:color-mix(in srgb, #f59e0b 40%, transparent)}
+  .tag-punish{background:color-mix(in srgb, #ef4444 18%, transparent);color:#ef4444;border-color:color-mix(in srgb, #ef4444 45%, transparent)}
+  :root[data-theme="light"] .tag-notice{color:#b45309}
+  :root[data-theme="light"] .tag-punish{color:#b91c1c}
   .tbl{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:75vh;margin:0 10px 10px}
   .more{display:flex;justify-content:center;padding:4px 0 12px}
   .empty td{text-align:center;color:var(--ink-3);padding:26px 10px}
@@ -114,12 +119,14 @@
     thead tr.grp th{height:25px}
     thead tr:last-child th{top:25px}
     .tbl{margin:0 4px 8px;max-height:70vh}
-    /* The pinned stock column: code (and 上櫃) over the name, so it stays narrow */
+    /* The pinned stock column: bounded width so stacked tags wrap cleanly and leave room for revealSorted() */
+    td.stk,th.stk{max-width:9.5em}
     .stk .rk{display:none}
-    .stk a{display:grid;grid-template-columns:auto 1fr;column-gap:5px;row-gap:0;line-height:1.3;align-items:center}
+    .stk a{display:flex;flex-wrap:wrap;column-gap:5px;row-gap:2px;line-height:1.3;align-items:center;white-space:normal}
     .stk .code{font-size:11px;color:var(--ink-3)}
-    .stk .nm{grid-column:1 / -1;grid-row:2;max-width:5.5em;overflow:hidden;text-overflow:ellipsis}
-    .stk .tag{font-size:9.5px;padding:0 3px;justify-self:start}
+    .stk .nm{flex:1 1 100%;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .stk .tags{display:flex;flex-wrap:wrap;gap:2px;flex:1 1 100%}
+    .stk .tag{font-size:9.5px;padding:0 3px;line-height:1.35}
     td.stk{box-shadow:1px 0 0 var(--line)}
     .more .btn{width:calc(100% - 8px);padding:10px}
   }
@@ -183,6 +190,7 @@
         <strong>5 日 / 20 日</strong> = 近 5 / 20 個交易日買賣超合計。買賣超可切換為張數、金額（張數 × 最新收盤價，估算值）或佔總發行量的比例（依最新集保總股東人數 × 平均張數推估），
         後者讓大小型股可以放在一起比。<strong>量比</strong> = 當日成交量 ÷ 前 20 日均量。</p>
         <p><strong>融資 5 日</strong> = 融資餘額較 5 個交易日前的增減 %；<strong>維持率</strong>為估計值（見個股頁說明），低於 130% 會被追繳。
+        <strong>估值</strong>（本益比、淨值比、殖利率）取自證交所與櫃買中心每日公告；<strong>注意／處置</strong>標記代表最新交易日列入注意股或處置中（含當日公告之處置）。
         <strong>主力</strong>只有追蹤股（觀察清單 + 成交值前 450 名）。<strong>大戶</strong> = 集保持股 &gt; 400 張者，每週更新一次，
         「週增減」是持股比與前一週的差（百分點）。停牌或已下市的股票不列入。</p>
         <p>資料來源同個股頁：臺灣證券交易所、證券櫃檯買賣中心、神秘金字塔（集保股權分散）、富邦 e-Broker（主力）。

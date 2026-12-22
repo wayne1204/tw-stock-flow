@@ -30,7 +30,8 @@ function fixture(sessions = 80) {
       foreign: n % 2 ? 300 : -200, trust: 50, dealer: n === 40 ? null : -10,
       marginBalance: 5000 + n, marginChange: n ? 1 : null,
       // Main force only covers the tail, as from the live source
-      mainForce: n >= 35 ? (n % 3 ? 120 : -80) : null
+      mainForce: n >= 35 ? (n % 3 ? 120 : -80) : null,
+      pe: 15 + n * 0.1, pb: 2.1, yield: 3.5
     });
   }
   const fridays = daily.filter(r => new Date(r.date).getUTCDay() === 5);
@@ -43,6 +44,9 @@ function fixture(sessions = 80) {
   const stock = {
     code: "9999", name: "測試股", generatedAt: "2026-10-18T08:00:00",
     start: daily[0].date, end: daily[daily.length - 1].date, daily, holders,
+    notices: [{ date: daily[daily.length - 1].date, count: 2, reason: "漲幅達注意標準" }],
+    punishes: [{ announced: daily[daily.length - 3].date, start: daily[daily.length - 2].date,
+                 end: daily[daily.length - 1].date, measure: "第一次處置", condition: "連續三次", interval: 5 }],
     // Windows exist only as of the latest session, and only 5 and 20 days
     brokers: { "5": { updated: daily[daily.length - 1].date, buy: side("B5"), sell: side("S5").slice(0, 3) } }
   };
@@ -248,6 +252,14 @@ module.exports = {
       t.eq("hiding 集保 drops 2 panels (9 → 7)", chart.getOption().grid.length, 7);
       doc.querySelector('#panel-toggles button[data-pg="holders"]').click();
       t.eq("re-enabling 集保 restores 9 panels", chart.getOption().grid.length, 9);
+      t.ok("close KPI shows PE / PB / yield", /PE /.test(doc.querySelector("#kpis .kpi .n").textContent));
+      t.ok("alert badges show active disposition and notice",
+        !!doc.querySelector("#alert-badges .alert-bdg.punish") &&
+        !!doc.querySelector("#alert-badges .alert-bdg.notice"));
+      doc.querySelector('#panel-toggles button[data-pg="pe"]').click();
+      t.eq("enabling 估值 adds the PE panel (9 → 10)", chart.getOption().grid.length, 10);
+      doc.querySelector('#panel-toggles button[data-pg="pe"]').click();
+      t.eq("disabling 估值 restores 9 panels", chart.getOption().grid.length, 9);
 
       // ── Keyboard shortcuts ──
       doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
@@ -353,6 +365,7 @@ module.exports = {
     await accountFlow(t, fx);
     await untrustedAndStopped(t);
     await mopsFlow(t, fx);
+    await valuationAndAlertFlow(t);
   }
 };
 
@@ -750,5 +763,124 @@ async function mopsFlow(t, fx) {
     t.ok("[mops] no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
   } finally {
     window.close();
+  }
+}
+
+async function valuationAndAlertFlow(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  vc.on("error", (...a) => errors.push(a.join(" ")));
+
+  const fx = fixture();
+  const D = fx.stock.daily;
+  // Find a full Mon..Fri week in the fixture for M1 (midweek end + single-week punish) and L3 (midweek null PE)
+  const monIdx = D.findIndex((r, i) => new Date(r.date + "T00:00:00Z").getUTCDay() === 1 && i + 4 < D.length);
+  const mon = D[monIdx], tue = D[monIdx + 1], wed = D[monIdx + 2], thu = D[monIdx + 3], fri = D[monIdx + 4];
+  // L3: Mon-Tue have PE, Wed-Fri have null PE (loss-making) with updated PB/yield
+  wed.pe = null; wed.pb = 1.9; wed.yield = 0;
+  thu.pe = null; thu.pb = 1.95; thu.yield = 0;
+  fri.pe = null; fri.pb = 2.05; fri.yield = 0;
+
+  const last = D[D.length - 1];
+  const prev = D[D.length - 2];
+  // M1: single-week disposition ending midweek (Tue..Wed)
+  // M2 & M4: single-session disposition starting on latest day + overlapping older disposition
+  // L5: quotes & HTML in reason / condition / measure
+  fx.stock.punishes = [
+    { announced: mon.date, start: tue.date, end: wed.date, measure: "單週處置", condition: "連三", interval: 5 },
+    { announced: D[D.length - 4].date, start: prev.date, end: "2026-12-31", measure: "第一次", condition: "舊", interval: 5 },
+    { announced: prev.date, start: last.date, end: "2026-12-31",
+      measure: '第二次"處置"<img src=x onerror="window.PWN_P=1">', condition: '條件"A"', interval: 20 }
+  ];
+  fx.stock.notices = [
+    { date: last.date, count: 3, reason: '漲幅"35%"<img src=x onerror="window.PWN_N=1">' }
+  ];
+  // Stock 8888: legacy stock with no pe/pb/yield/notices/punishes + upcoming announced-only disposition
+  delete fx.other.notices;
+  delete fx.other.punishes;
+  fx.other.daily.forEach(r => { delete r.pe; delete r.pb; delete r.yield; });
+
+  const dom = new JSDOM(buildHtml(fx), { runScripts: "dangerously", pretendToBeVisual: true,
+    virtualConsole: vc, url: "http://localhost/stock.html" });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(1200);
+    // M4 + L5: latest overlapping disposition wins (20分盤) and markup is escaped
+    const pBdg = doc.querySelector("#alert-badges .alert-bdg.punish");
+    const nBdg = doc.querySelector("#alert-badges .alert-bdg.notice");
+    t.ok("[alerts] overlapping active dispositions pick latest start (20分盤)",
+      pBdg && pBdg.textContent.includes("20分盤"), pBdg && pBdg.textContent);
+    t.ok("[alerts] escapes HTML and quotes in alert titles",
+      !doc.querySelector("#alert-badges img") && !window.PWN_P && !window.PWN_N &&
+      pBdg.getAttribute("title").includes('第二次"處置"') && nBdg.getAttribute("title").includes('漲幅"35%"'));
+
+    // M2: single-session markArea on latest day carries visible border styling
+    const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+    const kDaily = chart.getOption().series.find(s => s.type === "candlestick");
+    t.ok("[alerts] markArea has border styling for single-session visibility",
+      kDaily.markArea && kDaily.markArea.itemStyle && kDaily.markArea.itemStyle.borderWidth === 1 &&
+      kDaily.markArea.data.some(pair => pair[0].xAxis === last.date && pair[1].xAxis === last.date));
+
+    // M3: PE panel does not bridge null gaps
+    doc.querySelector('#panel-toggles button[data-pg="pe"]').click();
+    const peSer = chart.getOption().series.find(s => s.name === "本益比");
+    t.ok("[valuation] PE series leaves null gaps unconnected",
+      peSer && !peSer.connectNulls && peSer.data[monIdx + 2] === "-");
+
+    // M1 + L3: Weekly K keeps single-week midweek-ending disposition and atomic weekly valuation
+    doc.querySelector('#seg-kperiod button[data-v="W"]').click();
+    const wkOpt = chart.getOption();
+    const kWk = wkOpt.series.find(s => s.type === "candlestick");
+    const wkPe = wkOpt.series.find(s => s.name === "本益比");
+    const friWkIdx = wkOpt.xAxis[0].data.indexOf(fri.date);
+    t.ok("[weekly] single-week midweek-ending disposition appears in weekly markArea",
+      kWk.markArea && kWk.markArea.data.some(pair => pair[0].xAxis === fri.date && pair[1].xAxis === fri.date));
+    const tipHtml = wkOpt.tooltip[0].formatter([{ dataIndex: friWkIdx }]);
+    t.ok("[weekly] tooltip shows midweek-ending disposition and atomic null PE with updated PB",
+      tipHtml.includes("處置中") && tipHtml.includes("5分盤") && tipHtml.includes("— / 2.05 / 0.00%"), tipHtml);
+    t.eq("[weekly] weekly PE series shows gap when PE turned null midweek", wkPe.data[friWkIdx], "-");
+
+    // Legacy stock without valuation/alert fields renders cleanly
+    window.location.hash = "#8888";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(200);
+    t.eq("[legacy] stock without alert fields has no alert badges", doc.getElementById("alert-badges").innerHTML, "");
+    t.ok("[legacy] close KPI omits PE/PB/yield when absent", !/PE /.test(doc.querySelector("#kpis .kpi .n").textContent));
+
+    // Announced-only future disposition renders 即將處置 · MM/DD 起
+    window.STOCK_DATA["8888"].punishes = [{ announced: last.date, start: "2026-12-30", end: "2027-01-12",
+      measure: "首次處置", condition: "注意達標", interval: 5 }];
+    window.location.hash = "#9999";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(100);
+    window.location.hash = "#8888";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(100);
+    const upBdg = doc.querySelector("#alert-badges .alert-bdg.punish");
+    t.ok("[alerts] announced-only future disposition renders 即將處置 · MM/DD 起",
+      upBdg && upBdg.textContent === "即將處置 5分盤 · 12/30 起", upBdg && upBdg.textContent);
+
+    t.ok("[val/alerts] no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+  } finally {
+    window.close();
+  }
+
+  // Saved localStorage panel settings without `pe` keep pe: false (9 panels); with pe: true -> 10 panels
+  for (const [saved, wantGrids] of [
+    [{ main: true, margin: true, ratio: true, holders: true }, 9],
+    [{ main: true, margin: true, ratio: true, holders: true, pe: true }, 10]
+  ]) {
+    const dom2 = new JSDOM(buildHtml(fx, `<script>localStorage.setItem("atlas-stock-panels", '${JSON.stringify(saved)}');</script>`),
+      { runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/stock.html" });
+    try {
+      await sleep(800);
+      const c2 = dom2.window.echarts.getInstanceByDom(dom2.window.document.getElementById("chart"));
+      t.eq(`[panels] saved ${JSON.stringify(saved)} yields ${wantGrids} panels`,
+        c2.getOption().grid.length, wantGrids);
+    } finally {
+      dom2.window.close();
+    }
   }
 }

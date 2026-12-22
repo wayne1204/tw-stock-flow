@@ -11,10 +11,13 @@ Builds a daily series for EVERY listed (TWSE) and OTC (TPEx) stock and ETF
   2. Institutional net         T86                  insti/dailyTrade  day, whole market
   3. Margin balance / change   MI_MARGN ALL         margin/balance    day, whole market
      (+ estimated maintenance ratio, fetch_data.MarginBook)
-  4. Shareholder distribution  norway.twsthr.info (both markets)      stock, weekly
+  4. Valuation (PE/PB/yield)   BWIBBU_d             peQryDate         day, 2-thread TWSE+TPEx
+  5. Notice / disposition      announcement/notice  bulletin/attention month, 2-thread TWSE+TPEx
+                               announcement/punish  bulletin/disposal
+  6. Shareholder distribution  norway.twsthr.info (both markets)      stock, weekly
 
   Tracked stocks only (one request per stock per session - too many for all)
-  5. Main-force net + brokers  fubon-ebrokerdj (DJ)     (daily tables, 5/20-day windows)
+  7. Main-force net + brokers  fubon-ebrokerdj (DJ)     (daily tables, 5/20-day windows)
 
 Tracked = config/stocks.txt (the watchlist) + config/top450.txt (the top 450 stocks by
 trading value, written by --refresh-top) + --stocks. Day tables are fetched for
@@ -137,7 +140,8 @@ def is_delisted(calendar, last_day):
 
 
 def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange="TWSE",
-                broker_from=None, adjustments=None, dividends=None, reference=None):
+                broker_from=None, adjustments=None, dividends=None, reference=None,
+                valuations=None, notices=None, punishes=None):
     """
     market: {date: (quotes, t86_rows, margin_rows)} shared across stocks.
     `tracked` adds the per-stock broker data (main force, broker tables).
@@ -145,6 +149,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
     `adjustments`: this code's split / capital-reduction events (tables.fetch_adjustments).
     `dividends`: this code's ex-rights / ex-dividend events (tables.fetch_dividends).
     `reference(date, code)`: that day's reference price, or None (tables.infer_splits).
+    `valuations`: {date: {code: [pe, pb, yield]}} from tables.fetch_valuations.
+    `notices`, `punishes`: this code's notice / disposition lists from tables.fetch_alerts.
     Returns None for a code with no quotes in range.
     """
     calendar, days = days, [d for d in days if code in market[d][0]]
@@ -191,6 +197,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         o, h, lo, c, vol = quotes[code]
         f, t, dl = inst.get(code) or [None, None, None]
         prev_bal, bal = mg.get(code) or [None, None]
+        pe, pb, div_yield = (valuations.get(d) or {}).get(code) or [None, None, None] if valuations else [None, None, None]
         book.step(code, prev_bal, bal, c)
         daily.append({
             "date": d, "open": o, "high": h, "low": lo, "close": c, "volume": vol,
@@ -199,6 +206,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
             "marginChange": bal - prev_bal if bal is not None and prev_bal is not None else None,
             "marginRatio": book.ratio(code),
             "mainForce": main.get(d),
+            "pe": pe, "pb": pb, "yield": div_yield,
         })
 
     # A delisted code's TDCC table never changes again: cache any copy permanently
@@ -236,6 +244,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         "brokerDaily": broker_daily,
         "adjustments": adjs,
         "dividends": divs,
+        "notices": notice_events(daily, notices),
+        "punishes": punish_events(daily, punishes),
     }
 
 
@@ -251,6 +261,22 @@ def dividend_events(daily, listed):
     """Ex-rights and ex-dividend events inside the stock's traded span."""
     first, last = daily[0]["date"], daily[-1]["date"]
     return sorted((e for e in listed or [] if first < e["date"] <= last), key=lambda e: e["date"])
+
+
+def notice_events(daily, listed):
+    """Notice alerts inside the stock's traded span (inclusive of latest session)."""
+    first, last = daily[0]["date"], daily[-1]["date"]
+    return sorted((e for e in listed or [] if first <= e["date"] <= last), key=lambda e: e["date"])
+
+
+def punish_events(daily, listed):
+    """Disposition intervals overlapping the traded span or announced on/before latest session."""
+    first, last = daily[0]["date"], daily[-1]["date"]
+    return sorted(
+        (e for e in listed or []
+         if e["end"] >= first and (e["start"] <= last or (e.get("announced") or e["start"]) <= last)),
+        key=lambda e: (e["start"], e["end"]),
+    )
 
 
 def patch_margin(s, rows):
@@ -410,10 +436,14 @@ def main():
         if i % 25 == 0 or i == len(calendar):
             print(f"  {d}  {i}/{len(calendar)}  {(time.time() - t0) / 60:.1f} min", flush=True)
 
+    valuations = tables.fetch_valuations(calendar, args.rebuild)
     adjustments = tables.fetch_adjustments(months, args.rebuild)
     dividends = tables.fetch_dividends(months, args.rebuild)
+    notices, punishes = tables.fetch_alerts(months, args.rebuild)
     print(f"  {sum(map(len, adjustments.values()))} split / capital-reduction event(s), "
-          f"{sum(map(len, dividends.values()))} ex-rights / dividend event(s); "
+          f"{sum(map(len, dividends.values()))} ex-rights / dividend event(s), "
+          f"{sum(map(len, notices.values()))} notice(s), "
+          f"{sum(map(len, punishes.values()))} disposition(s); "
           "other splits are inferred from the price gap")
 
     if args.refresh_top:
@@ -472,7 +502,9 @@ def main():
             s = build_stock(code, names.get(code), calendar, market, code in tracked,
                             args.rebuild, exchange="TPEx" if code in otc else "TWSE",
                             broker_from=broker_from, adjustments=adjustments.get(code),
-                            dividends=dividends.get(code), reference=reference)
+                            dividends=dividends.get(code), reference=reference,
+                            valuations=valuations, notices=notices.get(code),
+                            punishes=punishes.get(code))
         except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
             failed += 1
             print(f"  !! {code} failed: {e}", file=sys.stderr)

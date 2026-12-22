@@ -7,6 +7,9 @@ market maintenance ratio in fetch_data.py).
   Daily OHLC + volume          MI_INDEX             afterTrading/otc
   Institutional net            T86                  insti/dailyTrade
   Margin balance               MI_MARGN ALL         margin/balance
+  Valuation (PE / PB / yield)  BWIBBU_d             afterTrading/peQryDate
+  Notice / disposition alerts  announcement/notice  bulletin/attention
+                               announcement/punish  bulletin/disposal
   Splits / capital reductions  TWTB8U, TWTAUU       bulletin/revivt (+ price gap)
   Ex-rights / ex-dividends     exRight/TWT49U       bulletin/exDailyQ
 
@@ -18,9 +21,15 @@ Note: Chinese string literals below are matched against response payloads
 """
 
 import calendar as calendar_mod
+from concurrent.futures import ThreadPoolExecutor
+import html
 import os
 import re
 import sys
+import threading
+import time
+
+import requests
 
 import fetch_data as fd
 
@@ -519,30 +528,427 @@ def slim_tpex_margin(payload):
     return _slim_result(rows)
 
 
-# TPEx drops connections from some networks outright. Once this many days in
-# a row fail, stop asking for the rest of the run instead of retrying every day.
+# TPEx drops connections from some networks outright. Each endpoint family
+# tracks its own consecutive network failures so an outage on one endpoint
+# (e.g. peQryDate) does not silence unrelated endpoints (quotes / alerts), and
+# cache hits never reset or increment the counter.
 TPEX_GIVE_UP_DAYS = 3
 TPEX_HEADERS = {"Referer": "https://www.tpex.org.tw/zh-tw/index.html"}
 _tpex = {"failed_days": 0, "offline": False}
+_tpex_families = {}
+_tpex_lock = threading.Lock()
+
+
+def _new_session():
+    s = requests.Session()
+    s.headers.update(fd.HEADERS)
+    return s
+
+
+def _tpex_offline(family="quotes"):
+    with _tpex_lock:
+        if family == "quotes":
+            return _tpex["offline"]
+        return _tpex_families.get(family, {}).get("offline", False)
+
+
+def _record_tpex(status, family="quotes"):
+    """Update per-family circuit breaker from a fetch status ('cache' | 'ok' | 'fail')."""
+    if status == "cache":
+        return
+    with _tpex_lock:
+        st = _tpex if family == "quotes" else _tpex_families.setdefault(
+            family, {"failed_days": 0, "offline": False})
+        st["failed_days"] = st["failed_days"] + 1 if status == "fail" else 0
+        if st["failed_days"] >= TPEX_GIVE_UP_DAYS and not st["offline"]:
+            st["offline"] = True
+            print(f"  !! TPEx ({family}) unreachable for {TPEX_GIVE_UP_DAYS} requests in a row; "
+                  "using cached TPEx data only for the rest of this run", file=sys.stderr)
+
+
+# --------------------------------------------------------------------------
+# Valuation (PE / PB / dividend yield): daily whole-market tables, fetched
+# across TWSE and TPEx on two threads so each exchange runs at its own rate
+# limit independently (~1.5 h for a 10-year backfill instead of ~3 h).
+# --------------------------------------------------------------------------
+
+def _slim_valuation_rows(fields, data):
+    """Map TWSE BWIBBU_d or TPEx peQryDate table -> {code: (pe, pb, yield)}."""
+    code_i = _col(fields, lambda f: f.startswith("證券代號") or f.startswith("股票代號") or f == "代號")
+    pe_i = _col(fields, lambda f: f.startswith("本益比"))
+    pb_i = _col(fields, lambda f: f.startswith("股價淨值比"))
+    yld_i = _col(fields, lambda f: f.startswith("殖利率"))
+    if code_i is None or (pe_i is None and pb_i is None and yld_i is None):
+        if data:
+            raise ValueError(f"unrecognized valuation headers: {fields[:8]}")
+        return _slim_result({})
+    rows = {}
+    for r in data:
+        if code_i >= len(r):
+            continue
+        code = str(r[code_i]).strip()
+        if not code:
+            continue
+        pe = fd.parse_num(r[pe_i]) if pe_i is not None and pe_i < len(r) else None
+        pb = fd.parse_num(r[pb_i]) if pb_i is not None and pb_i < len(r) else None
+        yld = fd.parse_num(r[yld_i]) if yld_i is not None and yld_i < len(r) else None
+        # Non-positive PE/PB (loss-making or negative equity) and negative yield are gaps.
+        if pe is not None and pe <= 0:
+            pe = None
+        if pb is not None and pb <= 0:
+            pb = None
+        if yld is not None and yld < 0:
+            yld = None
+        if pe is None and pb is None and yld is None:
+            continue
+        rows[code] = [pe, pb, yld]
+    return _slim_result(rows)
+
+
+def slim_twse_valuation(payload):
+    """BWIBBU_d -> {code: [pe, pb, yield]}. Columns resolved by header (layout changed after 2017)."""
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    return _slim_valuation_rows(fields, payload.get("data") or [])
+
+
+def slim_tpex_valuation(payload):
+    """afterTrading/peQryDate -> {code: [pe, pb, yield]}."""
+    fields, data = _tpex_table(payload)
+    return _slim_valuation_rows(fields, data)
+
+
+def fetch_twse_valuation_day(ymd, rebuild_only=False, session=None):
+    p = fd.fetch("BWIBBU_d", "afterTrading/BWIBBU_d",
+                 {"date": ymd, "selectType": "ALL", "response": "json"},
+                 ymd, rebuild_only, slim=slim_twse_valuation, session=session)
+    return (p or {}).get("rows") or {}
+
+
+def fetch_tpex_valuation_day(ymd, rebuild_only=False, session=None):
+    cache_only = rebuild_only or _tpex_offline("pe")
+    out = {}
+    p = fd.fetch("TPEX_PE", "afterTrading/peQryDate",
+                 {"date": _tpex_date(ymd), "id": "", "response": "json"},
+                 ymd, cache_only, slim=slim_tpex_valuation,
+                 base=TPEX_BASE, headers=TPEX_HEADERS, session=session, outcome=out)
+    if not cache_only:
+        _record_tpex(out.get("status", "fail" if p is None else "ok"), family="pe")
+    return (p or {}).get("rows") or {}
+
+
+def fetch_valuations(calendar, rebuild_only=False):
+    """
+    {iso_date: {code: (pe, pb, yield)}} across TWSE and TPEx.
+    Runs TWSE and TPEx on 2 parallel worker threads when fetching live, so
+    each exchange respects its own rate limit concurrently. Interns codes and
+    stores compact 3-tuples merged in place to keep peak memory low.
+    """
+    if not calendar:
+        return {}
+    t0 = time.time()
+    stop = threading.Event()
+
+    def run_exchange(label, fn):
+        sess = None if rebuild_only else _new_session()
+        out = {}
+        fcache = {}
+        intern_f = lambda v: None if v is None else fcache.setdefault(v, v)  # noqa: E731
+        try:
+            for i, d in enumerate(calendar, 1):
+                if stop.is_set():
+                    break
+                out[d] = {
+                    sys.intern(c): (intern_f(v[0]), intern_f(v[1]), intern_f(v[2]))
+                    for c, v in fn(d.replace("-", ""), rebuild_only, session=sess).items()
+                }
+                if not rebuild_only and (i % 100 == 0 or i == len(calendar)):
+                    print(f"  [PE/{label}] {d}  {i}/{len(calendar)}  "
+                          f"{(time.time() - t0) / 60:.1f} min", flush=True)
+        finally:
+            fcache.clear()
+            if sess is not None:
+                sess.close()
+        return out
+
+    if rebuild_only:
+        merged = run_exchange("TWSE", fetch_twse_valuation_day)
+        tp = run_exchange("TPEx", fetch_tpex_valuation_day)
+    else:
+        ex = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_tw = ex.submit(run_exchange, "TWSE", fetch_twse_valuation_day)
+            f_tp = ex.submit(run_exchange, "TPEx", fetch_tpex_valuation_day)
+            merged, tp = f_tw.result(), f_tp.result()
+        except KeyboardInterrupt:
+            stop.set()
+            raise
+        finally:
+            ex.shutdown(wait=True)
+
+    while tp:
+        d, rows = tp.popitem()
+        if rows:
+            merged.setdefault(d, {}).update(rows)
+    return merged
+
+
+# --------------------------------------------------------------------------
+# Notice (注意股) and disposition / punish (處置股) alerts: range-queried by
+# month across TWSE and TPEx on two parallel threads.
+# --------------------------------------------------------------------------
+
+TAG_RE = re.compile(r"<[^>]+>")
+INTERVAL_RE = re.compile(
+    r"(?:每隔|每|約)\s*([0-9０-９]{1,2}|四十五|二十|十五|六十|十|五)\s*分鐘"
+)
+CN_MINS = {"五": 5, "十": 10, "十五": 15, "二十": 20, "四十五": 45, "六十": 60}
+FW_TRANS = str.maketrans("０１２３４５６７８９", "0123456789")
+
+
+def _strip_tags(raw):
+    if raw is None:
+        return ""
+    return re.sub(r"\s+", " ", html.unescape(TAG_RE.sub(" ", str(raw)))).strip()
+
+
+def _parse_punish_interval(text):
+    """Extract the primary matching interval in minutes (e.g. 5, 20, 45), or None."""
+    m = INTERVAL_RE.search(str(text or ""))
+    if not m:
+        return None
+    tok = m.group(1)
+    if tok in CN_MINS:
+        return CN_MINS[tok]
+    v = int(tok.translate(FW_TRANS))
+    return v if v > 0 else None
+
+
+def _parse_date_range(raw):
+    """'115/11/25～115/12/01' or '115/12/22~115/12/29' -> (start_iso, end_iso)."""
+    parts = re.split(r"[～~]", str(raw or "").strip())
+    if len(parts) != 2:
+        return None, None
+    return fd.parse_twse_date(parts[0].strip()), fd.parse_twse_date(parts[1].strip())
+
+
+def _slim_notice_rows(fields, data):
+    """TWSE announcement/notice or TPEx bulletin/attention -> [[code, date, count, reason]]."""
+    code_i = _col(fields, lambda f: f.startswith("證券代號") or f.startswith("股票代號") or f == "代號")
+    date_i = _col(fields, lambda f: f == "日期" or f.startswith("公告日期") or f.startswith("公布日期"))
+    cnt_i = _col(fields, lambda f: f.startswith("累計"))
+    rsn_i = _col(fields, lambda f: "注意交易資訊" in f or "原因" in f)
+    if code_i is None or date_i is None:
+        if data:
+            raise ValueError(f"unrecognized notice headers: {fields[:8]}")
+        return _slim_result([])
+    rows = []
+    for r in data:
+        if code_i >= len(r) or date_i >= len(r):
+            continue
+        code = str(r[code_i]).strip()
+        d = fd.parse_twse_date(r[date_i])
+        if not code or not d:
+            continue
+        cnt_v = fd.parse_num(r[cnt_i]) if cnt_i is not None and cnt_i < len(r) else None
+        cnt = int(cnt_v) if cnt_v is not None else None
+        reason = _strip_tags(r[rsn_i]) if rsn_i is not None and rsn_i < len(r) else ""
+        rows.append([code, d, cnt, reason])
+    return _slim_result(rows)
+
+
+def slim_twse_notice(payload):
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    return _slim_notice_rows(fields, payload.get("data") or [])
+
+
+def slim_tpex_notice(payload):
+    fields, data = _tpex_table(payload)
+    return _slim_notice_rows(fields, data)
+
+
+def _slim_punish_rows(fields, data):
+    """
+    TWSE announcement/punish or TPEx bulletin/disposal ->
+    [[code, announced, start, end, measure, condition, interval_min]].
+    """
+    code_i = _col(fields, lambda f: f.startswith("證券代號") or f.startswith("股票代號") or f == "代號")
+    ann_i = _col(fields, lambda f: f.startswith("公布日期") or f.startswith("公告日期"))
+    span_i = _col(fields, lambda f: "起迄" in f or "起訖" in f)
+    meas_i = _col(fields, lambda f: f.startswith("處置措施"))
+    cond_i = _col(fields, lambda f: f.startswith("處置條件") or f.startswith("處置原因"))
+    body_i = _col(fields, lambda f: f.startswith("處置內容"))
+    if code_i is None or span_i is None:
+        if data:
+            raise ValueError(f"unrecognized punish headers: {fields[:8]}")
+        return _slim_result([])
+    rows = []
+    for r in data:
+        if code_i >= len(r) or span_i >= len(r):
+            continue
+        code = str(r[code_i]).strip()
+        if not code:
+            continue
+        start, end = _parse_date_range(r[span_i])
+        if not start or not end:
+            print(f"  !! punish {code}: unparseable date range {r[span_i]!r}", file=sys.stderr)
+            continue
+        ann = fd.parse_twse_date(r[ann_i]) if ann_i is not None and ann_i < len(r) else None
+        measure = _strip_tags(r[meas_i]) if meas_i is not None and meas_i < len(r) else ""
+        cond = _strip_tags(r[cond_i]) if cond_i is not None and cond_i < len(r) else ""
+        body = _strip_tags(r[body_i]) if body_i is not None and body_i < len(r) else ""
+        interval = _parse_punish_interval(body) or _parse_punish_interval(measure)
+        rows.append([code, ann or start, start, end, measure, cond, interval])
+    return _slim_result(rows)
+
+
+def slim_twse_punish(payload):
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    return _slim_punish_rows(fields, payload.get("data") or [])
+
+
+def slim_tpex_punish(payload):
+    fields, data = _tpex_table(payload)
+    return _slim_punish_rows(fields, data)
+
+
+def fetch_alerts(months, rebuild_only=False):
+    """
+    (notices_by_code, punishes_by_code) over `months` (YYYYMM), fetched across
+    TWSE and TPEx on 2 parallel threads:
+      notices[code]  = [{date, count, reason}]
+      punishes[code] = [{announced, start, end, measure, condition, interval}]
+    """
+    if not months:
+        return {}, {}
+    stop = threading.Event()
+
+    def fetch_twse():
+        sess = None if rebuild_only else _new_session()
+        n_rows, p_rows = [], []
+        try:
+            for ym in months:
+                if stop.is_set():
+                    break
+                y, m = int(ym[:4]), int(ym[4:])
+                last = calendar_mod.monthrange(y, m)[1]
+                params = {"startDate": f"{y:04d}{m:02d}01",
+                          "endDate": f"{y:04d}{m:02d}{last:02d}", "response": "json"}
+                pn = fd.fetch("TWSE_NOTICE", "announcement/notice", params,
+                              ym, rebuild_only, slim=slim_twse_notice, session=sess)
+                pp = fd.fetch("TWSE_PUNISH", "announcement/punish", params,
+                              ym, rebuild_only, slim=slim_twse_punish, session=sess)
+                n_rows.extend((pn or {}).get("rows") or [])
+                p_rows.extend((pp or {}).get("rows") or [])
+        finally:
+            if sess is not None:
+                sess.close()
+        return n_rows, p_rows
+
+    def fetch_tpex():
+        sess = None if rebuild_only else _new_session()
+        n_rows, p_rows = [], []
+        try:
+            for ym in months:
+                if stop.is_set():
+                    break
+                cache_n = rebuild_only or _tpex_offline("alerts_notice")
+                cache_p = rebuild_only or _tpex_offline("alerts_punish")
+                y, m = int(ym[:4]), int(ym[4:])
+                last = calendar_mod.monthrange(y, m)[1]
+                params = {"startDate": f"{y:04d}/{m:02d}/01",
+                          "endDate": f"{y:04d}/{m:02d}/{last:02d}", "response": "json"}
+                out_n, out_p = {}, {}
+                pn = fd.fetch("TPEX_NOTICE", "bulletin/attention", params,
+                              ym, cache_n, slim=slim_tpex_notice,
+                              base=TPEX_BASE, headers=TPEX_HEADERS, session=sess, outcome=out_n)
+                pp = fd.fetch("TPEX_PUNISH", "bulletin/disposal", params,
+                              ym, cache_p, slim=slim_tpex_punish,
+                              base=TPEX_BASE, headers=TPEX_HEADERS, session=sess, outcome=out_p)
+                if not cache_n:
+                    _record_tpex(out_n.get("status", "fail" if pn is None else "ok"), family="alerts_notice")
+                if not cache_p:
+                    _record_tpex(out_p.get("status", "fail" if pp is None else "ok"), family="alerts_punish")
+                n_rows.extend((pn or {}).get("rows") or [])
+                p_rows.extend((pp or {}).get("rows") or [])
+        finally:
+            if sess is not None:
+                sess.close()
+        return n_rows, p_rows
+
+    if rebuild_only:
+        tw_n, tw_p = fetch_twse()
+        tp_n, tp_p = fetch_tpex()
+    else:
+        ex = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_tw = ex.submit(fetch_twse)
+            f_tp = ex.submit(fetch_tpex)
+            tw_n, tw_p = f_tw.result()
+            tp_n, tp_p = f_tp.result()
+        except KeyboardInterrupt:
+            stop.set()
+            raise
+        finally:
+            ex.shutdown(wait=True)
+
+    # Merge same-day notices (keep max count and join distinct reasons) and
+    # re-announced punishes (keep the record with the latest announced date).
+    notices_map, punishes_map = {}, {}
+    for code, d, cnt, reason in tw_n + tp_n:
+        key = (code, d)
+        cur = notices_map.get(key)
+        if cur is None:
+            notices_map[key] = {"date": d, "count": cnt, "reasons": [reason] if reason else []}
+        else:
+            if cnt is not None and (cur["count"] is None or cnt > cur["count"]):
+                cur["count"] = cnt
+            if reason and reason not in cur["reasons"]:
+                cur["reasons"].append(reason)
+    for code, ann, start, end, measure, cond, interval in tw_p + tp_p:
+        key = (code, start, end)
+        rec = {
+            "announced": ann, "start": start, "end": end,
+            "measure": measure, "condition": cond, "interval": interval,
+        }
+        cur = punishes_map.get(key)
+        if cur is None or (ann or "") > (cur["announced"] or "") or (
+            (ann or "") == (cur["announced"] or "")
+            and (cur["interval"] is None and interval is not None)
+        ):
+            punishes_map[key] = rec
+
+    notices, punishes = {}, {}
+    for (code, _), rec in notices_map.items():
+        notices.setdefault(code, []).append({
+            "date": rec["date"], "count": rec["count"],
+            "reason": "；".join(rec["reasons"]),
+        })
+    for (code, _, _), rec in punishes_map.items():
+        punishes.setdefault(code, []).append(rec)
+    for rows in notices.values():
+        rows.sort(key=lambda r: r["date"])
+    for rows in punishes.values():
+        rows.sort(key=lambda r: (r["start"], r["end"]))
+    return notices, punishes
 
 
 def fetch_tpex_day(ymd, rebuild_only=False):
     """-> (quotes, names, inst, margin) for one session, shaped like the TWSE ones."""
     d = _tpex_date(ymd)
-    cache_only = rebuild_only or _tpex["offline"]
-    get = lambda name, path, params, slim: fd.fetch(  # noqa: E731
+    cache_only = rebuild_only or _tpex_offline("quotes")
+    outs = [{}, {}, {}]
+    get = lambda name, path, params, slim, o: fd.fetch(  # noqa: E731
         name, path, {**params, "date": d, "response": "json"}, ymd, cache_only,
-        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS)
-    q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes)
-    i = get("TPEX_INST", "insti/dailyTrade", {"type": "Daily", "sect": "AL"}, slim_tpex_inst)
-    m = get("TPEX_MARGIN", "margin/balance", {}, slim_tpex_margin)
+        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS, outcome=o)
+    q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes, outs[0])
+    i = get("TPEX_INST", "insti/dailyTrade", {"type": "Daily", "sect": "AL"}, slim_tpex_inst, outs[1])
+    m = get("TPEX_MARGIN", "margin/balance", {}, slim_tpex_margin, outs[2])
     if not cache_only:
-        # fd.fetch answers None only when every attempt failed and nothing is cached
-        _tpex["failed_days"] = _tpex["failed_days"] + 1 if q is i is m is None else 0
-        if _tpex["failed_days"] >= TPEX_GIVE_UP_DAYS:
-            _tpex["offline"] = True
-            print(f"  !! TPEx unreachable for {TPEX_GIVE_UP_DAYS} days in a row; using "
-                  "cached TPEx data only for the rest of this run", file=sys.stderr)
+        statuses = [o.get("status", "fail" if r is None else "ok") for o, r in zip(outs, (q, i, m))]
+        if all(s == "fail" for s in statuses):
+            _record_tpex("fail", family="quotes")
+        elif any(s == "ok" for s in statuses):
+            _record_tpex("ok", family="quotes")
     q, i, m = q or {}, i or {}, m or {}
     return q.get("rows") or {}, q.get("names") or {}, i.get("rows") or {}, m.get("rows") or {}
 

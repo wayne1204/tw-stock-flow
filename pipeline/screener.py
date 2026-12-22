@@ -39,6 +39,8 @@ COLS = [
     "mf1", "mf5",                           # main force (tracked stocks only)
     "hDate", "hChgPct", "big400Pct", "big400Chg", "totalLots",   # weekly TDCC shareholders
     "cap",                                  # market cap, 億
+    "pe", "pb", "yield",                    # valuation (PE, PB, dividend yield %)
+    "notice", "punish", "punishEnd",        # latest-session notice count, active disposition interval & end
 ]
 
 PRICE = ("open", "high", "low", "close")
@@ -134,6 +136,21 @@ def summarize(s):
     h0 = holders[-2] if len(holders) > 1 else {}
     big = h1.get("big400Pct")
 
+    last_date = last.get("date") or ""
+    notice_rec = next((n for n in reversed(s.get("notices") or []) if n.get("date") == last_date), None)
+    notice_cnt = (notice_rec.get("count") or 1) if notice_rec else None
+    punishes = s.get("punishes") or []
+    active_p = [p for p in punishes if (p.get("start") or "") <= last_date <= (p.get("end") or "")]
+    if active_p:
+        punish_rec = max(active_p, key=lambda p: (p.get("start") or "", p.get("announced") or "", p.get("interval") or 0))
+    else:
+        upcoming = [p for p in punishes if p.get("announced") == last_date]
+        punish_rec = max(upcoming, key=lambda p: (p.get("start") or "", p.get("announced") or "", p.get("interval") or 0)) if upcoming else None
+    # 0 marks an active/announced disposition whose matching interval was not parsed;
+    # None means no disposition.
+    punish_iv = (punish_rec.get("interval") or 0) if punish_rec else None
+    punish_end = punish_rec.get("end") if punish_rec else None
+
     return {
         "code": s["code"], "name": s.get("name") or s["code"],
         "otc": 1 if s.get("exchange") == "TPEx" else 0, "tracked": 1 if s.get("tracked") else 0,
@@ -156,6 +173,12 @@ def summarize(s):
         "big400Chg": _r(big - h0["big400Pct"]) if big is not None and h0.get("big400Pct") is not None else None,
         "totalLots": _r(files.latest_lots(s), 0),
         "cap": files.market_cap(s),
+        "pe": _r(last.get("pe")),
+        "pb": _r(last.get("pb")),
+        "yield": _r(last.get("yield")),
+        "notice": notice_cnt,
+        "punish": punish_iv,
+        "punishEnd": punish_end,
     }
 
 
