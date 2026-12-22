@@ -29,9 +29,12 @@ import sys
 import time
 from datetime import date, timedelta
 
-import requests
-
-import fetch_data as fd
+try:
+    import requests
+    import fetch_data as fd
+except ImportError:  # --build-only runs with stdlib python3 (e.g. CI deploy job)
+    requests = None
+    fd = None
 
 TWSE_API = "https://openapi.twse.com.tw/v1/opendata"
 TPEX_API = "https://www.tpex.org.tw/openapi/v1"
@@ -44,10 +47,13 @@ SOURCES = {
     ("revenue", "O"): f"{TPEX_API}/mopsfin_t187ap05_O",
 }
 
-MOPS_DIR = os.path.join(fd.RAW_DIR, "mops")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = fd.DATA_DIR if fd else os.path.join(ROOT, "web", "data")
+RAW_DIR = fd.RAW_DIR if fd else os.path.join(DATA_DIR, "raw")
+MOPS_DIR = os.path.join(RAW_DIR, "mops")
 NEWS_STORE = os.path.join(MOPS_DIR, "news.json")
 REVENUE_STORE = os.path.join(MOPS_DIR, "revenue.json")
-STOCK_MOPS_DIR = os.path.join(fd.DATA_DIR, "stocks", "mops")
+STOCK_MOPS_DIR = os.path.join(DATA_DIR, "stocks", "mops")
 
 KEEP_NEWS_DAYS = 60
 KEEP_REVENUE_MONTHS = 3
@@ -233,9 +239,18 @@ def merge_revenue(store, items, today, keep_months=KEEP_REVENUE_MONTHS):
     return added
 
 
+def _write_atomic(path, text):
+    if fd is not None:
+        return fd.write_atomic(path, text)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def save_store(path, store):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd.write_atomic(path, json.dumps(store, ensure_ascii=False, indent=1))
+    _write_atomic(path, json.dumps(store, ensure_ascii=False, indent=1))
 
 
 def write_stock_mops(stores, out_dir=STOCK_MOPS_DIR, today=None):
@@ -302,7 +317,7 @@ def write_stock_mops(stores, out_dir=STOCK_MOPS_DIR, today=None):
                     continue
         except OSError:
             pass
-        fd.write_atomic(path, js)
+        _write_atomic(path, js)
 
     for name in os.listdir(out_dir):
         if name.endswith(".js") and name not in written:
@@ -378,7 +393,21 @@ def run(today=None, get=None, news_path=NEWS_STORE, revenue_path=REVENUE_STORE, 
     return failures
 
 
-def main():
+def build_from_stores(news_path=NEWS_STORE, revenue_path=REVENUE_STORE, mops_dir=STOCK_MOPS_DIR):
+    """Rebuild per-stock MOPS JS files offline from existing raw stores."""
+    stores = {"news": load_store(news_path), "revenue": load_store(revenue_path)}
+    fetched = [d for s in stores.values() for d in s.get("fetched", {}).values() if d]
+    ref_day = date.fromisoformat(max(fetched)) if fetched else date.today()
+    n = write_stock_mops(stores, out_dir=mops_dir, today=ref_day)
+    print(f"  mops per-stock files (offline): {n}")
+    return n
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if "--build-only" in argv:
+        build_from_stores()
+        return 0
     failures = run()
     return 1 if failures else 0
 

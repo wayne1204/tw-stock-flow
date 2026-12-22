@@ -117,6 +117,9 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: scripts/r2_sync.sh pull
 
+      - name: Build per-stock MOPS files
+        run: python3 pipeline/fetch_announcements.py --build-only
+
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

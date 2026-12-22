@@ -77,6 +77,11 @@ module.exports = {
     const deployIdx = cronSh.indexOf("if (( DO_DEPLOY ))");
     t.ok("daily_update.sh refreshes MOPS filings before export and deploy",
       mopsIdx > 0 && mopsIdx < exportIdx && exportIdx < deployIdx);
+    const ciYml = read(".github/workflows/ci.yml");
+    const ciMopsIdx = ciYml.indexOf("fetch_announcements.py --build-only");
+    const ciDeployIdx = ciYml.indexOf("./run.sh deploy");
+    t.ok("ci.yml rebuilds per-stock MOPS files from R2 stores before deploying",
+      ciMopsIdx > 0 && ciMopsIdx < ciDeployIdx);
     t.ok("run.sh deploys the screener rows once they are built",
       run.includes("files+=(data/screener.js)"));
     t.ok("run.sh deploys the margin-call tally once it is built",

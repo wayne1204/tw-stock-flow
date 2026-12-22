@@ -235,6 +235,22 @@ class TestRun(Base):
             self.assertTrue(os.path.exists(os.path.join(mops_dir, "1101.js")))
             self.assertTrue(os.path.exists(os.path.join(mops_dir, "1909.js")))
 
+    def test_build_from_stores_rebuilds_offline_using_latest_fetched_date(self):
+        with tempfile.TemporaryDirectory() as d:
+            news, rev = os.path.join(d, "mops", "news.json"), os.path.join(d, "mops", "revenue.json")
+            mops_dir = os.path.join(d, "stock_mops")
+            mops.save_store(news, {"fetched": {"news-L": "2026-12-08"},
+                                   "items": [{"symbol": "2330", "date": "2026-12-07", "time": "08:30:00", "subject": "重訊"}]})
+            mops.save_store(rev, {"fetched": {"revenue-L": "2026-12-08"},
+                                  "items": [{"symbol": "2330", "period": "2026-11", "revenue": 100_000_000}]})
+            n = mops.build_from_stores(news_path=news, revenue_path=rev, mops_dir=mops_dir)
+            self.assertEqual(n, 1)
+            with open(os.path.join(mops_dir, "2330.js"), "r", encoding="utf-8") as f:
+                raw = f.read()
+            payload = json.loads(raw.split('window.STOCK_MOPS["2330"]=', 1)[1].rstrip(";\n"))
+            self.assertEqual(payload["at"], "2026-12-08")
+            self.assertEqual(payload["ns"], "2026-12-07")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
