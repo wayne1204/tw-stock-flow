@@ -351,7 +351,6 @@ module.exports = {
     }
 
     await accountFlow(t, fx);
-    await backtestFlow(t);
     await untrustedAndStopped(t);
     await mopsFlow(t, fx);
   }
@@ -399,91 +398,6 @@ async function untrustedAndStopped(t) {
     window.TWF.staleNote(new Date().toISOString().slice(0, 10));
     t.ok("[stale] a current series shows no note", !doc.getElementById("stale"));
     t.ok("[escape/stale] no uncaught errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
-  } finally {
-    window.close();
-  }
-}
-
-async function backtestFlow(t) {
-  const { JSDOM, VirtualConsole } = require("jsdom");
-  const errors = [];
-  const vc = new VirtualConsole();
-  vc.on("jsdomError", e => errors.push(e.message));
-  vc.on("error", (...a) => errors.push(a.join(" ")));
-  // A 1:2 split before session 100: raw margin lots double there, so once
-  // the chip fields are restored like volume, 融資 is flat across it.
-  const base = fixture(160).stock;
-  const long = { ...base, code: "7777", name: "長期股",
-    daily: base.daily.map((r, i) => ({ ...r, marginBalance: i < 100 ? 5000 : 10000 })),
-    adjustments: [{ date: base.daily[100].date, kind: "分割", before: 600, ref: 300, ratio: 2 }] };
-  const short = fixture().stock;
-  const list = [{ code: "7777", name: "長期股", end: long.end, tracked: true },
-                { code: "9999", name: "測試股", end: short.end, tracked: true }];
-  const market = long.daily.map(r => ({ date: r.date, open: 1000, close: 1000 + (+r.date.slice(-2) % 7) * 20 }));
-  const pool = { dates: long.daily.map(r => r.date),
-    fwd: [long.daily.map(() => 0.005), long.daily.map((_, i) => 0.01 + (i % 5) * 0.002), long.daily.map(() => 0.03)] };
-  const preset = `<script>window.TAIEX_DATA=${JSON.stringify(market)};window.MARKET_BACKTEST_POOL=${JSON.stringify(pool)};</script>`;
-  const dom = new JSDOM(buildHtml({ stock: long, other: short, list }, preset), { runScripts: "dangerously",
-    pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/stock.html" });
-  const { window } = dom, doc = window.document;
-  const panel = () => doc.getElementById("bt");
-  const rows = () => [...doc.querySelectorAll("#bt-table tbody tr.bt-row")];
-  const cell = (key, col) => doc.querySelector(`#bt-table tr[data-key="${key}"] td[data-col="${col}"]`).textContent;
-  const hasText = s => typeof s === "string" && s.length > 0 && s !== "—";
-  try {
-    await sleep(1200);
-    t.eq("[回測] the long stock is open", doc.getElementById("title").textContent, "7777 長期股");
-    t.ok("[回測] panel starts collapsed and uncomputed", !panel().open && rows().length === 0);
-    panel().open = true;
-    panel().dispatchEvent(new window.Event("toggle"));
-    await sleep(50);
-    const keys = rows().map(r => r.dataset.key);
-    t.ok("[回測] opening it scores every factor with data, 主力 included",
-      ["foreign", "trust", "volume", "ma", "margin", "mainForce", "holders", "big400"].every(k => keys.includes(k)) &&
-      !keys.includes("dealer"), keys.join(","));
-    t.eq("[回測] factors follow the fixed order", rows().map(r => r.dataset.key),
-      ["ma", "volume", "foreign", "trust", "margin", "mainForce", "holders", "big400"]);
-    t.eq("[回測] defaults: 20 days, L 5, MA20, raw",
-      [...doc.querySelectorAll("#bt [aria-pressed=true]")].map(b => b.dataset.v), ["20", "5", "20", "raw"]);
-    t.ok("[回測] a thin weekly sample is greyed out as 樣本不足",
-      doc.querySelector('#bt-table tr[data-key="holders"]').classList.contains("insufficient") &&
-      cell("holders", "ic") === "樣本不足", cell("holders", "ic"));
-
-    const n20 = cell("volume", "n");
-    doc.querySelector('#bt-h button[data-v="5"]').click();
-    t.ok("[回測] a shorter horizon pairs more sessions", +cell("volume", "n") > +n20, `${n20} → ${cell("volume", "n")}`);
-    t.eq("[回測] chip lots are split-adjusted like volume: no jump in 融資 at the split",
-      cell("margin", "ic"), "—");
-    t.ok("[回測] ~135 daily pairs over 5 days are flagged 樣本少", /樣本少/.test(cell("volume", "effN")), cell("volume", "effN"));
-
-    rows()[0].click();
-    const bars = doc.querySelectorAll("#bt-table tr.bt-detail .q-bar");
-    t.eq("[回測] clicking a factor expands its five quintile bars", bars.length, 5);
-    rows()[0].click();
-    t.eq("[回測] and clicking again folds them", doc.querySelectorAll("#bt-table tr.bt-detail").length, 0);
-
-    const raw = cell("ma", "spread");
-    doc.querySelector('#bt-rel button[data-v="pool"]').click();
-    await sleep(50);
-    const poolSpread = cell("ma", "spread");
-    t.ok("[回測] 相對同日全市場 recomputes against the equal-weighted pool",
-      /相對同日全市場/.test(doc.getElementById("bt-note").textContent) && hasText(poolSpread),
-      `${raw} → ${poolSpread}`);
-    doc.querySelector('#bt-rel button[data-v="rel"]').click();
-    await sleep(50);
-    t.ok("[回測] 相對加權指數 recomputes against TAIEX and says so",
-      cell("ma", "spread") !== raw && /相對加權指數/.test(doc.getElementById("bt-note").textContent),
-      `${raw} → ${cell("ma", "spread")}`);
-    t.ok("[回測] footnotes: walk-forward quintiles and no investment advice",
-      /滾動切分/.test(panel().textContent) && /不構成投資建議/.test(panel().textContent));
-
-    window.location.hash = "#9999";
-    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
-    await sleep(100);
-    t.ok("[回測] a stock under 120 sessions says it is too short",
-      rows().length === 0 && /交易日不足/.test(doc.getElementById("bt-body").textContent),
-      doc.getElementById("bt-body").textContent.slice(0, 60));
-    t.ok("[回測] no errors", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
   } finally {
     window.close();
   }

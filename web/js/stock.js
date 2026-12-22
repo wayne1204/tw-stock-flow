@@ -810,7 +810,7 @@
       sel = S.rows.length - 1;
       trackedBroker = null;
       syncDate();
-      renderKpis(); renderChart(); renderBrokers(); renderMops(); renderBacktest();
+      renderKpis(); renderChart(); renderBrokers(); renderMops();
       if(stock.hasBrokerDaily && !stock.brokerDaily)
         loadBrokers(stock).then(()=>{ if(S && S.stock === stock) renderBrokers(); });
       if(stock.mops === undefined)
@@ -862,108 +862,6 @@
   }
   // The period buttons sit in the 主力 panel's summary: picking one must not fold it
   document.getElementById('seg-period').addEventListener('click', e=>e.preventDefault());
-
-
-  // ── 回測 ──────────────────────────────────────────────────
-  // Computed only while the panel is open; describes the past, so there is
-  // deliberately no "where today's value sits" reading.
-  const bt = {h:20, L:5, ma:20, rel:'raw', open:null};
-  const btPanel = document.getElementById('bt'), btBody = document.getElementById('bt-body');
-  // TAIEX and whole-market pool benchmarks for the relative toggle: lazy <script>s
-  function loadTaiex(){
-    if(Array.isArray(window.TAIEX_DATA)) return Promise.resolve(window.TAIEX_DATA);
-    return new Promise((resolve, reject)=>{
-      const s = document.createElement('script');
-      s.src = 'data/taiex-daily.js';
-      s.onload = () => Array.isArray(window.TAIEX_DATA) ? resolve(window.TAIEX_DATA) : reject();
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-  }
-  function loadBacktestPool(){
-    if(window.MARKET_BACKTEST_POOL && Array.isArray(window.MARKET_BACKTEST_POOL.dates))
-      return Promise.resolve(window.MARKET_BACKTEST_POOL);
-    return new Promise((resolve, reject)=>{
-      const s = document.createElement('script');
-      s.src = 'data/market-backtest-pool.js';
-      s.onload = () => window.MARKET_BACKTEST_POOL ? resolve(window.MARKET_BACKTEST_POOL) : reject();
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-  }
-  function quintileBars(f){
-    const max = Math.max(...f.quintiles.map(q => has(q.mean) ? Math.abs(q.mean) : 0)) || 1;
-    const side = (q, neg) => has(q.mean) && (q.mean < 0) === neg
-      ? `<i style="width:${Math.abs(q.mean)/max*100}%;background:${neg ? COLORS.down : COLORS.up}"></i>` : '';
-    return '<div class="q-bars">' + f.quintiles.map((q, k)=>
-      `<div class="q-bar"><span class="lbl">Q${k+1}${k===0?' 最低':k===4?' 最高':''}</span>` +
-      `<span class="neg-side">${side(q, true)}</span><span>${side(q, false)}</span>` +
-      `<span class="v ${cls(q.mean)}">${pct(q.mean)}</span><span class="k">n ${q.n}</span></div>`).join('') + '</div>';
-  }
-  function renderBacktest(){
-    const note = document.getElementById('bt-note');
-    const relNote = bt.rel === 'pool'
-      ? '，相對同日全市場：扣除同一訊號日全市場流動性合格普通股的等權平均報酬'
-      : bt.rel === 'rel'
-        ? '，相對加權指數：扣除同期加權指數報酬（上市市值加權；上櫃與中小型股可改看相對同日全市場）'
-        : '，原始還原權息總報酬';
-    note.textContent = `報酬 = 訊號日（籌碼於收盤後公布）的次一交易日開盤進場、第 ${bt.h} 個交易日收盤出場` +
-      `（已還原分割、減資與除權息；開盤一字漲停略過，到期遇停牌或一字跌停順延）` + relNote +
-      `。五分位以訊號當下已知的歷史樣本滾動切分（不偷看未來分位分布）。有效樣本 = n ÷ 持有天數（週資料 ÷ 持有週數），` +
-      `低於 30 標示樣本少、低於 10 不列數字；相鄰區間重疊，不提供顯著性檢定。` +
-      `本面板僅描述歷史關聯，不構成投資建議。`;
-    if(!S || !btPanel.open){ btBody.innerHTML = ''; return; }
-    const code = S.stock.code, mode = bt.rel;
-    const current = () => S && S.stock.code === code && bt.rel === mode && btPanel.open;
-    if(mode === 'raw'){
-      // Share the TAIEX market calendar with the relative modes so halted
-      // stocks keep the same sample set across all three benchmark toggles.
-      if(Array.isArray(window.TAIEX_DATA)) return drawBacktest(null, window.TAIEX_DATA);
-      return loadTaiex().then(m=>{ if(current()) drawBacktest(null, m); }).catch(()=>{
-        if(current()) drawBacktest(null, null);
-      });
-    }
-    if(mode === 'pool'){
-      return loadBacktestPool().then(p=>{ if(current()) drawBacktest(p); }).catch(()=>{
-        if(current()) btBody.innerHTML = '<p>全市場基準資料載入失敗（<code>data/market-backtest-pool.js</code>，請執行 <code>node pipeline/build_market_backtest.js</code>）。</p>';
-      });
-    }
-    loadTaiex().then(m=>{ if(current()) drawBacktest(m); }).catch(()=>{
-      if(current()) btBody.innerHTML = '<p>加權指數資料載入失敗（<code>data/taiex-daily.js</code>），無法計算相對報酬。</p>';
-    });
-  }
-  function drawBacktest(market, calendar){
-    S.btRows = S.btRows || restore(S.stock, true);
-    const res = StockBacktest.run(S.btRows, S.stock.holders || [],
-      {horizon:bt.h, lookback:bt.L, ma:bt.ma, market, calendar});
-    if(res.status === 'short'){
-      btBody.innerHTML = `<p>只有 ${res.days} 個交易日，交易日不足 120 日，暫不回測。</p>`;
-      return;
-    }
-    const head = '<tr><th>因子</th><th>IC</th><th>Q5 − Q1</th><th>Q5 勝率</th><th>樣本 n</th><th>有效樣本</th></tr>';
-    const body = res.factors.map(f=>{
-      const insufficient = f.status === 'insufficient';
-      const row = `<tr class="bt-row${insufficient?' insufficient':''}" data-key="${f.key}">` +
-        `<td data-col="label">${f.label}<span class="def">${f.def}</span></td>` +
-        `<td data-col="ic">${insufficient ? '樣本不足' : has(f.ic) ? sgn(f.ic,2) : '—'}</td>` +
-        `<td data-col="spread" class="${insufficient?'':cls(f.spread)}">${insufficient ? '—' : pct(f.spread)}</td>` +
-        `<td data-col="hit">${insufficient || !has(f.hit) ? '—' : nf(f.hit*100,0) + '%'}</td>` +
-        `<td data-col="n">${f.n}</td>` +
-        `<td data-col="effN">${nf(f.effN,1)}${f.status==='thin' ? '<span class="badge">樣本少</span>' : ''}</td></tr>`;
-      return row + (bt.open === f.key && !insufficient ? `<tr class="bt-detail"><td colspan="6">${quintileBars(f)}</td></tr>` : '');
-    }).join('');
-    btBody.innerHTML = `<div class="tbl"><table id="bt-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
-  }
-  btPanel.addEventListener('toggle', renderBacktest);
-  btBody.addEventListener('click', e=>{
-    const r = e.target.closest('tr.bt-row'); if(!r) return;
-    bt.open = bt.open === r.dataset.key ? null : r.dataset.key;
-    renderBacktest();
-  });
-  seg('bt-h', v=>{ bt.h = +v; renderBacktest(); });
-  seg('bt-l', v=>{ bt.L = +v; renderBacktest(); });
-  seg('bt-ma', v=>{ bt.ma = +v; renderBacktest(); });
-  seg('bt-rel', v=>{ bt.rel = v; renderBacktest(); });
 
   // ── Date ──────────────────────────────────────────────────
   const dPick = document.getElementById('d-pick');

@@ -241,27 +241,6 @@
     border-top:1px solid var(--line-2)}
   .mops-item .meta{color:var(--ink-3);font-size:11.5px;margin-bottom:4px}
   .mops-empty{color:var(--ink-3);font-size:12.5px;margin:2px 2px 0}
-  .bt-ctrls{display:flex;flex-wrap:wrap;gap:10px 18px;padding:0 10px 12px}
-  .bt-ctrls .seg{background:var(--bg)}
-  #bt-body{padding:0 10px 4px}
-  #bt-body .tbl{overflow-x:auto}
-  #bt-body p{margin:4px 2px 12px;color:var(--ink-2)}
-  .bt-row{cursor:pointer}
-  .bt-row:hover td{background:var(--surface-2)}
-  .bt-row .def{display:block;color:var(--ink-3);font-size:11.5px;white-space:normal}
-  .bt-row.insufficient td{color:var(--ink-4)}
-  .bt-row.insufficient .def{color:var(--ink-4)}
-  .badge{display:inline-block;margin-left:6px;padding:0 6px;border-radius:99px;font-size:10.5px;
-    color:var(--c-trust);border:1px solid var(--c-trust)}
-  .bt-detail td{background:var(--bg);text-align:left}
-  .q-bars{display:grid;gap:5px;max-width:560px;padding:4px 0}
-  .q-bar{display:grid;grid-template-columns:5.5em 1fr 1fr 5em 4em;align-items:center;gap:6px;font-size:12px}
-  .q-bar .lbl{color:var(--ink-3)}
-  .q-bar .neg-side{display:flex;justify-content:flex-end;border-right:1px solid var(--ink-4)}
-  .q-bar i{display:block;height:10px;border-radius:2px}
-  .q-bar .v,.q-bar .k{text-align:right}
-  .q-bar .k{color:var(--ink-3)}
-  .bt-note{color:var(--ink-3);font-size:12px;line-height:1.7;margin:4px 12px 10px}
   /* Quick bar: the open stock, its close and the page's sections, pinned to
      the top of a phone once the header has scrolled away. */
   .qbar{display:none}
@@ -280,7 +259,7 @@
     .qbar-jump{display:flex;gap:2px;flex:0 0 auto}
     .qbar-jump a{color:var(--ink-2);text-decoration:none;font-size:12.5px;padding:7px 8px;border-radius:7px}
     .qbar-jump a:active{background:var(--surface-2)}
-    #kpis,#chart-panel,#br,#bt{scroll-margin-top:64px}
+    #kpis,#chart-panel,#br,#mops{scroll-margin-top:64px}
 
     /* Header: search first and full width, then the date stepper, then the
        chart's range and unit. Labels go: each control says what it is. */
@@ -330,8 +309,6 @@
     .brokers th .long{display:none}
     .brokers caption{font-weight:600;padding:2px 4px 6px}
     th,td{padding:5px 6px;font-size:12px}
-    .bt-ctrls{gap:8px 14px;padding:0 6px 10px}
-    #bt-body{padding:0 6px 4px}
   }
 </style>
 </head>
@@ -397,7 +374,7 @@
       <span class="qbar-px num" id="qbar-px"></span>
     </button>
     <nav class="qbar-jump" id="qbar-jump" aria-label="跳至區塊">
-      <a href="#kpis">概況</a><a href="#chart-panel">圖表</a><a href="#br">分點</a><a href="#bt">回測</a>
+      <a href="#kpis">概況</a><a href="#chart-panel">圖表</a><a href="#br">分點</a><a href="#mops">公告</a>
     </nav>
   </div>
   <header id="stock-head">
@@ -529,33 +506,6 @@
         <span class="hint" id="mops-hint">近 2 個月營收與近期重訊 · 公開資訊觀測站</span>
       </summary>
       <div id="mops-body"></div>
-    </details>
-
-    <details class="panel" id="bt">
-      <summary class="panel-head">
-        <h2>回測 · 籌碼因子與後續報酬</h2>
-        <span class="hint">各因子與此股往後報酬的歷史關聯，點列可展開五分位</span>
-      </summary>
-      <div class="bt-ctrls">
-        <div><span class="ctrl-label">持有天數</span>
-          <div class="seg" id="bt-h" role="group" aria-label="持有天數">
-            <button data-v="5">5 日</button><button data-v="20" aria-pressed="true">20 日</button><button data-v="60">60 日</button>
-          </div></div>
-        <div><span class="ctrl-label">因子累計天數 L</span>
-          <div class="seg" id="bt-l" role="group" aria-label="因子累計天數">
-            <button data-v="1">1 日</button><button data-v="5" aria-pressed="true">5 日</button><button data-v="20">20 日</button>
-          </div></div>
-        <div><span class="ctrl-label">均線</span>
-          <div class="seg" id="bt-ma" role="group" aria-label="均線位置的均線">
-            <button data-v="5">MA5</button><button data-v="20" aria-pressed="true">MA20</button><button data-v="60">MA60</button>
-          </div></div>
-        <div><span class="ctrl-label">報酬</span>
-          <div class="seg" id="bt-rel" role="group" aria-label="報酬基準">
-            <button data-v="raw" aria-pressed="true">原始</button><button data-v="pool">相對同日全市場</button><button data-v="rel">相對加權指數</button>
-          </div></div>
-      </div>
-      <div id="bt-body" class="num"></div>
-      <p class="bt-note" id="bt-note"></p>
     </details>
 
     <footer>
