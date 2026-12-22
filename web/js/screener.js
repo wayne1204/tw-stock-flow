@@ -254,7 +254,7 @@
     tbody.innerHTML = shown.length ? shown.map((r, i) => {
       const tags = [
         r.otc ? '<span class="tag">上櫃</span>' : '',
-        has(r.punish) ? `<span class="tag tag-punish" title="${r.punishEnd ? '處置至 ' + esc(fd(r.punishEnd)) : '處置中或已公告'}">${esc('處置' + (Number(r.punish) >= 5 ? ' ' + nf(Number(r.punish)) + '分' : ''))}</span>` : '',
+        has(r.punish) ? `<span class="tag tag-punish" title="${r.punishEnd ? '處置至 ' + esc(fd(r.punishEnd)) : '處置中或已公告'}">${esc('處置' + (Number(r.punish) > 0 ? ' ' + nf(Number(r.punish)) + '分' : ''))}</span>` : '',
         has(r.notice) ? `<span class="tag tag-notice" title="最新交易日列為注意股">${esc('注意' + (Number(r.notice) > 1 ? '×' + nf(Number(r.notice)) : ''))}</span>` : ''
       ].filter(Boolean).join('');
       return `<tr><td class="stk"><a href="stock.html#${encodeURIComponent(r.code)}">` +

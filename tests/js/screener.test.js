@@ -26,7 +26,7 @@ function row(over) {
 const ROWS = [
   row({ code: "1101", name: "甲", f1: 100, f5: 900, fStreak: 5, pe: 12.5, yield: 5.2, notice: 2 }),
   row({ code: "1102", name: "乙", f1: 50, f5: 2000, fStreak: 2, close: 10, pe: 10.2, yield: 4.1 }),            // 1 億
-  row({ code: "1103", name: "丙", f1: -80, f5: -400, fStreak: -4, mRatio: 125, pe: 45, yield: 1.0, punish: 5, punishEnd: "2026-11-25" }),
+  row({ code: "1103", name: "丙", f1: -80, f5: -400, fStreak: -4, mRatio: 125, pe: 45, yield: 1.0, punish: 2, punishEnd: "2026-11-25" }),
   row({ code: "1106", name: "己", f1: -10, f5: -50, fStreak: -1, pe: 14, yield: 2.0, punish: 0, punishEnd: "2026-11-26" }),
   row({ code: "6488", name: "丁", otc: 1, f1: 10, f5: 300, fStreak: 5, avgVol20: 1000, totalLots: 10000, pe: 18, yield: 2.5 }),
   row({ code: "0050", name: "ETF", f1: 999, f5: 9999, fStreak: 9, pe: null, yield: null }),
@@ -164,6 +164,9 @@ module.exports = {
       preset("pe-low");
       t.eq("低本益比 sorts lowest positive PE first", codes(), ["1102", "1101", "1106", "6488", "1104", "1103"]);
       t.ok("notice badge renders on noticed stock", !!doc.querySelector("#t tbody .tag-notice"));
+      const p2Row = [...doc.querySelectorAll("#t tbody tr")].find(r => r.querySelector(".code").textContent === "1103");
+      t.eq("2-minute disposition renders 處置 2分",
+        p2Row.querySelector(".tag-punish").textContent, "處置 2分");
       const p0Row = [...doc.querySelectorAll("#t tbody tr")].find(r => r.querySelector(".code").textContent === "1106");
       t.eq("unknown disposition interval (0) renders 處置 without 分",
         p0Row.querySelector(".tag-punish").textContent, "處置");
