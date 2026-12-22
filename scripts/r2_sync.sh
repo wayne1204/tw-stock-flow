@@ -14,6 +14,9 @@
 #
 # Both directions use `rclone copy`, never `sync`: nothing is ever deleted on
 # either side, so a run that lost files cannot wipe the remote cache.
+# Note: per-stock stores (raw/DJ_ZCO_DAYS/<code>.json) hold full history in one
+# file, so always run `pull` before a local fetch and `push` straight after to
+# avoid overwriting newer days on R2.
 #
 # Environment (each one read from ./.env when not set; nothing else in .env is loaded):
 #   CLOUDFLARE_ACCOUNT_ID   R2 endpoint https://<id>.r2.cloudflarestorage.com
@@ -84,9 +87,10 @@ unset KEY_ID SECRET
 REMOTE="r2:$BUCKET"
 LOCAL="$ROOT/web/data"
 
-# Locks, fetch_data.py's write-then-rename temp files (<file>.<pid>.tmp) and
-# rclone's own in-flight downloads never leave the machine that made them.
-FILTERS=(--exclude '.fetch_stocks.lock' --exclude '*.lock' --exclude '*.tmp' --exclude '*.partial')
+# Locks, fetch_data.py's write-then-rename temp files (<file>.<pid>.tmp),
+# corrupt-store backups and rclone's own in-flight downloads never leave the
+# machine that made them.
+FILTERS=(--exclude '.fetch_stocks.lock' --exclude '*.lock' --exclude '*.tmp' --exclude '*.partial' --exclude '*.corrupt*')
 # ~77k small files: many parallel transfers, one listing call per directory tree.
 TUNING=(--fast-list --transfers 128 --checkers 128 --stats 60s --stats-one-line --stats-log-level NOTICE)
 
@@ -97,17 +101,17 @@ case "$ACTION" in
     ;;
   push)
     # R2 has no spending cap, so stop here instead: refuse to upload once the
-    # bucket nears the 10 GB free tier. Check local du -sb on weekdays (pull
-    # already mirrored R2, so this avoids a ~2 min full-bucket listing); verify
-    # exact remote size on Saturdays or when --remote-size is passed.
-    if (( REMOTE_SIZE )) || [[ "$(date +%u)" == 6 ]]; then
-      used="$("$RCLONE" size "$REMOTE" --json --fast-list | grep -o '"bytes":[0-9]*' | cut -d: -f2)"
-      [[ -n "$used" ]] || { echo "r2_sync.sh: could not read the bucket size; not pushing" >&2; exit 1; }
-      label="bucket"
-    else
-      used="$(du -sb "$LOCAL" | cut -f1)"
+    # bucket nears the 10 GB free tier. Under GitHub Actions on weekdays, the
+    # preceding pull mirrors R2 so local du -sb is an accurate, fast proxy;
+    # outside CI, on Saturdays, or with --remote-size, query R2 directly.
+    if [[ "${GITHUB_ACTIONS:-}" == true ]] && (( ! REMOTE_SIZE )) && [[ "$(date +%u)" != 6 ]]; then
+      used="$(du -sb "$LOCAL" | cut -f1 || true)"
       [[ -n "$used" ]] || { echo "r2_sync.sh: could not read local data size; not pushing" >&2; exit 1; }
       label="local web/data"
+    else
+      used="$("$RCLONE" size "$REMOTE" --json --fast-list | grep -o '"bytes":[0-9]*' | cut -d: -f2 || true)"
+      [[ -n "$used" ]] || { echo "r2_sync.sh: could not read the bucket size; not pushing" >&2; exit 1; }
+      label="bucket"
     fi
     if (( used > R2_MAX_BYTES )); then
       echo "r2_sync.sh: $label holds $((used / 1000000)) MB, over R2_MAX_BYTES ($((R2_MAX_BYTES / 1000000)) MB); not pushing" >&2

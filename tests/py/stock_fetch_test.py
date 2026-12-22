@@ -35,7 +35,9 @@ def _no_network(*_a, **_k):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        p = patch.object(fetch_data.SESSION, "get", side_effect=_no_network)
+        # Guard every requests.Session (including per-worker sessions created
+        # in stock_pages._worker_session), not only fetch_data.SESSION.
+        p = patch.object(pages.requests.Session, "get", side_effect=_no_network)
         p.start()
         self.addCleanup(p.stop)
         # Never let a test overwrite the real home-page tally.
@@ -476,7 +478,6 @@ class TestPrefetchBrokers(Base):
                               side_effect=lambda s, k, u, enc: seen_period.append((s, k))):
                 n = pages.prefetch_brokers(["2330"], days, market, broker_from="2026-01-01")
 
-        self.assertEqual(pages.DJ_WORKERS, 3)
         self.assertEqual(n, 2)
         self.assertEqual(seen_day, [("2330", "2026-10-16")])
         self.assertEqual(seen_period, [("DJ_ZCO", "2330_4")])
@@ -502,8 +503,72 @@ class TestPrefetchBrokers(Base):
                  patch.object(pages, "fetch_broker_day",
                               side_effect=lambda c, d: seen_day.append((c, d))):
                 n = pages.prefetch_brokers(["2330"], days, market, broker_from="2026-01-01")
+                # Planning does not pin the store in memory.
+                self.assertNotIn(pages._broker_store_path("2330"), pages._broker_stores)
         self.assertEqual(n, 1)
         self.assertEqual(seen_day, [("2330", "2026-10-16")])
+
+    def test_unreadable_store_does_not_abort_other_stocks(self):
+        import tempfile
+        from datetime import date as dt_date
+        days = ["2026-10-16"]
+        market = {d: ({"2330": [1, 2, 1, 2, 1000], "2317": [1, 2, 1, 2, 1000]}, {}, {}) for d in days}
+        seen_day = []
+        with tempfile.TemporaryDirectory() as tmp:
+            zco_dir = os.path.join(tmp, "DJ_ZCO")
+            os.makedirs(zco_dir)
+            today_iso = dt_date.today().isoformat()
+            for code in ("2330", "2317"):
+                for suf in ("_2", "_4"):
+                    with open(os.path.join(zco_dir, f"{code}{suf}.json"), "w") as f:
+                        json.dump({"_fetchedOn": today_iso, "body": ""}, f)
+            real_read = pages._read_broker_store_file
+
+            def flaky_read(path):
+                if path.endswith("2330.json"):
+                    raise PermissionError("unreadable")
+                return real_read(path)
+
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(pages, "_read_broker_store_file", side_effect=flaky_read), \
+                 patch.object(pages, "fetch_broker_day",
+                              side_effect=lambda c, d: seen_day.append((c, d))), \
+                 patch("sys.stderr"):
+                n = pages.prefetch_brokers(["2330", "2317"], days, market, broker_from="2026-01-01")
+        self.assertEqual(n, 1)
+        self.assertEqual(seen_day, [("2317", "2026-10-16")])
+
+    def test_concurrent_workers_preserve_all_days_for_same_stock(self):
+        import re as re_mod
+        import tempfile
+        from datetime import date as dt_date
+        from unittest.mock import MagicMock
+        days = [f"2026-10-{d:02d}" for d in range(1, 13)]
+        market = {d: ({"2330": [1, 2, 1, 2, 1000]}, {}, {}) for d in days}
+
+        def fake_get(_sess, url, **_kw):
+            m = re_mod.search(r"e=(\d+)-(\d+)-(\d+)", url)
+            iso = f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+            return MagicMock(content=TestTrackedPages.page(iso, int(m.group(3)) * 10, 5).encode("cp950"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            zco_dir = os.path.join(tmp, "DJ_ZCO")
+            os.makedirs(zco_dir)
+            today_iso = dt_date.today().isoformat()
+            for suf in ("_2", "_4"):
+                with open(os.path.join(zco_dir, f"2330{suf}.json"), "w") as f:
+                    json.dump({"_fetchedOn": today_iso, "body": ""}, f)
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(pages.requests.Session, "get", fake_get), \
+                 patch.object(pages.time, "sleep"):
+                n = pages.prefetch_brokers(["2330"], days, market, broker_from="2026-01-01", workers=4)
+                self.assertEqual(n, len(days))
+                # Store is evicted after prefetch finishes.
+                self.assertNotIn(pages._broker_store_path("2330"), pages._broker_stores)
+                with open(pages._broker_store_path("2330"), "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+        self.assertEqual(sorted(saved.keys()), days)
+        self.assertEqual(saved["2026-10-12"]["totalBuy"], 120)
 
 
 class TestCompactBrokerStore(Base):
@@ -525,32 +590,77 @@ class TestCompactBrokerStore(Base):
             self.assertEqual(b1["totalBuy"], 300)
             self.assertTrue(os.path.exists(os.path.join(tmp, pages.DJ_DAYS_DIR, "2330.json")))
             self.assertFalse(os.path.exists(os.path.join(tmp, "DJ_ZCO_DAY", "2330_20261016.json")))
+            pages.release_broker_store("2330")
+            self.assertNotIn(pages._broker_store_path("2330"), pages._broker_stores)
 
-    def test_compact_legacy_migration_and_prune(self):
+    def test_wrong_date_response_is_not_stored(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        wrong = MagicMock(content=TestTrackedPages.page("2026-10-15", 300, 100).encode("cp950"))
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data.SESSION, "get", return_value=wrong), \
+             patch.object(pages.time, "sleep"):
+            self.assertIsNone(pages.fetch_broker_day("2330", "2026-10-16"))
+            self.assertFalse(os.path.exists(os.path.join(tmp, pages.DJ_DAYS_DIR, "2330.json")))
+
+    def test_corrupt_store_is_renamed_aside_and_oserror_does_not_delete(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            days_dir = os.path.join(tmp, pages.DJ_DAYS_DIR)
+            os.makedirs(days_dir)
+            corrupt = os.path.join(days_dir, "2330.json")
+            with open(corrupt, "w") as f:
+                f.write("{truncated")
+            with patch.object(fetch_data, "RAW_DIR", tmp), patch("sys.stderr"):
+                self.assertEqual(pages._read_broker_store_file(corrupt), {})
+            backups = [n for n in os.listdir(days_dir) if n.startswith("2330.json.corrupt.")]
+            self.assertEqual(len(backups), 1)
+            self.assertFalse(os.path.exists(corrupt))
+
+            good = os.path.join(days_dir, "2317.json")
+            with open(good, "w") as f:
+                json.dump({"2026-10-16": {"buy": [], "sell": [], "totalBuy": 1, "totalSell": 0}}, f)
+            with patch("builtins.open", side_effect=PermissionError("transient")):
+                with self.assertRaises(PermissionError):
+                    pages._read_broker_store_file(good)
+            self.assertTrue(os.path.exists(good))
+
+    def test_compact_legacy_merges_into_existing_store_and_keeps_skipped_files(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             legacy_dir = os.path.join(tmp, "DJ_ZCO_DAY")
+            days_dir = os.path.join(tmp, pages.DJ_DAYS_DIR)
             os.makedirs(legacy_dir)
+            os.makedirs(days_dir)
+            # Pre-existing compact day must be preserved when merging.
+            with open(os.path.join(days_dir, "2330.json"), "w") as f:
+                json.dump({"2026-10-14": {"buy": [], "sell": [], "totalBuy": 99, "totalSell": 1}}, f)
             with open(os.path.join(legacy_dir, "2330_20261015.json"), "w") as f:
                 json.dump({"_fetchedOn": "2026-10-15",
                            "body": TestTrackedPages.page("2026-10-15", 200, 50)}, f)
             with open(os.path.join(legacy_dir, "2330_20261016.json"), "w") as f:
                 json.dump({"_fetchedOn": "2026-10-16",
                            "body": TestTrackedPages.page("2026-10-16", 100, 80)}, f)
-            with open(os.path.join(legacy_dir, "2330_20261017.json"), "w") as f:
+            skipped_path = os.path.join(legacy_dir, "2330_20261017.json")
+            with open(skipped_path, "w") as f:
                 json.dump({"_fetchedOn": "2026-10-17", "body": "<div>empty</div>"}, f)
             with patch.object(fetch_data, "RAW_DIR", tmp):
                 stocks_n, days_n, skipped = pages.compact_legacy_broker_days(prune=True)
                 self.assertEqual((stocks_n, days_n, skipped), (1, 2, 1))
-                self.assertFalse(os.path.exists(legacy_dir))
-                b = pages.fetch_broker_day("2330", "2026-10-15", rebuild_only=True)
-                self.assertEqual((b["totalBuy"], b["totalSell"]), (200, 50))
+                # Migrated files pruned; skipped unparseable file kept for safety.
+                self.assertFalse(os.path.exists(os.path.join(legacy_dir, "2330_20261015.json")))
+                self.assertFalse(os.path.exists(os.path.join(legacy_dir, "2330_20261016.json")))
+                self.assertTrue(os.path.exists(skipped_path))
+                b_old = pages.fetch_broker_day("2330", "2026-10-14", rebuild_only=True)
+                b_new = pages.fetch_broker_day("2330", "2026-10-15", rebuild_only=True)
+                self.assertEqual((b_old["totalBuy"], b_new["totalBuy"]), (99, 200))
 
 
 class TestPrefetchHolders(Base):
     """prefetch_holders fetches only stale/missing TWSTHR pages concurrently."""
 
-    def test_skips_fresh_and_fetches_stale_only(self):
+    def test_skips_fresh_and_delisted_cached_pages(self):
         import tempfile
         seen = []
         with tempfile.TemporaryDirectory() as tmp:
@@ -560,14 +670,55 @@ class TestPrefetchHolders(Base):
                 json.dump({"_fetchedOn": "2026-12-19", "body": ""}, f)
             with open(os.path.join(tw_dir, "2317.json"), "w") as f:
                 json.dump({"_fetchedOn": "2026-12-12", "body": ""}, f)
+            # Delisted code with an old cached copy must NOT be refetched.
+            with open(os.path.join(tw_dir, "9998.json"), "w") as f:
+                json.dump({"_fetchedOn": "2024-01-01", "body": ""}, f)
             with patch.object(fetch_data, "RAW_DIR", tmp), \
                  patch.object(pages, "fetch_page",
-                              side_effect=lambda s, k, u, enc, fresh_since=None: seen.append((s, k, fresh_since))):
-                n = pages.prefetch_holders(["2330", "2317", "2454"], fresh_since="2026-12-19")
-        self.assertEqual(pages.HOLDERS_WORKERS, 3)
-        self.assertEqual(n, 2)
-        self.assertEqual(sorted(seen), [("TWSTHR", "2317", "2026-12-19"),
-                                        ("TWSTHR", "2454", "2026-12-19")])
+                              side_effect=lambda s, k, u, enc, permanent=False, fresh_since=None:
+                                  seen.append((s, k, permanent, fresh_since))):
+                n = pages.prefetch_holders(
+                    ["2330", "2317", "2454", "9998", "9999"],
+                    fresh_since="2026-12-19",
+                    permanent_codes={"9998", "9999"},
+                )
+        self.assertEqual(n, 3)
+        self.assertEqual(sorted(seen), [
+            ("TWSTHR", "2317", False, "2026-12-19"),
+            ("TWSTHR", "2454", False, "2026-12-19"),
+            ("TWSTHR", "9999", True, None),
+        ])
+
+    def test_twsthr_backoff_and_circuit_breaker(self):
+        import tempfile
+        calls = []
+
+        def always_fail(_sess, url, **_kw):
+            calls.append(url)
+            raise OSError("twsthr down")
+
+        state = {"sleep": pages.HOLDERS_SLEEP, "ok": 0, "backed_off_at": 0.0,
+                 "fail_streak": 0, "offline": False}
+        codes = [f"{1000 + i}" for i in range(15)]
+        with tempfile.TemporaryDirectory() as tmp:
+            tw_dir = os.path.join(tmp, "TWSTHR")
+            os.makedirs(tw_dir)
+            with open(os.path.join(tw_dir, "1014.json"), "w") as f:
+                json.dump({"_fetchedOn": "2020-01-01", "body": "cached-body"}, f)
+            with patch.object(fetch_data, "RAW_DIR", tmp), \
+                 patch.object(pages, "HOLDERS_OFFLINE_AFTER", 2), \
+                 patch.object(pages, "_holders", state), \
+                 patch.object(pages.requests.Session, "get", always_fail), \
+                 patch.object(pages.time, "sleep"), patch("sys.stderr"):
+                pages.prefetch_holders(codes, workers=1, fresh_since="2026-12-19")
+                self.assertTrue(state["offline"])
+                self.assertEqual(state["sleep"], pages.HOLDERS_SLEEP * 2)
+                # Only 2 codes were attempted (MAX_RETRIES each); the rest stopped immediately.
+                self.assertEqual(len(calls), 2 * fetch_data.MAX_RETRIES)
+                # Subsequent build_stock call also falls back to cache with zero HTTP calls.
+                body = pages.fetch_page("TWSTHR", "1014", "u", "utf-8", fresh_since="2026-12-19")
+                self.assertEqual(body, "cached-body")
+                self.assertEqual(len(calls), 2 * fetch_data.MAX_RETRIES)
 
 
 class TestTopList(Base):

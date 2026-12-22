@@ -33,6 +33,7 @@ vendor/
 # Editor/local
 *.swp
 .claude/settings.local.json
+chat/
 
 # Cron lock for scripts/daily_update.sh
 .daily_update.lock

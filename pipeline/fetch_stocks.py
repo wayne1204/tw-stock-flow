@@ -129,6 +129,13 @@ def write_toplist(top, asof, path=TOPLIST):
 # Build one stock
 # --------------------------------------------------------------------------
 
+def is_delisted(calendar, last_day):
+    """True once a code's newest quote trails the market calendar past DELISTED_AFTER_DAYS."""
+    return bool(calendar and last_day and (
+        date.fromisoformat(calendar[-1]) - date.fromisoformat(last_day)
+    ).days > files.DELISTED_AFTER_DAYS)
+
+
 def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange="TWSE",
                 broker_from=None, adjustments=None, dividends=None, reference=None):
     """
@@ -148,21 +155,24 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
 
     main, broker_daily, brokers = {}, {}, {}
     if tracked:
-        main = {r["date"]: r.get("mainForce") for r in prev.get("daily") or []
-                if r.get("mainForce") is not None}
-        # Per-day broker tables, newest first so an interrupted backfill still
-        # leaves the most recent sessions. The first run walks the broker window
-        # (one request a day); after that only new days are asked. Days before
-        # the window are used if cached and never fetched.
-        for i, d in enumerate(reversed(days), 1):
-            b = pages.fetch_broker_day(code, d, rebuild_only or (broker_from is not None
-                                                           and d < broker_from))
-            if b is not None:
-                broker_daily[d] = pages.compact_brokers(b)
-                if b["totalBuy"] is not None and b["totalSell"] is not None:
-                    main[d] = b["totalBuy"] - b["totalSell"]
-            if i % 50 == 0:
-                print(f"    {code} broker tables {i}/{len(days)}", flush=True)
+        try:
+            main = {r["date"]: r.get("mainForce") for r in prev.get("daily") or []
+                    if r.get("mainForce") is not None}
+            # Per-day broker tables, newest first so an interrupted backfill still
+            # leaves the most recent sessions. The first run walks the broker window
+            # (one request a day); after that only new days are asked. Days before
+            # the window are used if cached and never fetched.
+            for i, d in enumerate(reversed(days), 1):
+                b = pages.fetch_broker_day(code, d, rebuild_only or (broker_from is not None
+                                                               and d < broker_from))
+                if b is not None:
+                    broker_daily[d] = pages.compact_brokers(b)
+                    if b["totalBuy"] is not None and b["totalSell"] is not None:
+                        main[d] = b["totalBuy"] - b["totalSell"]
+                if i % 50 == 0:
+                    print(f"    {code} broker tables {i}/{len(days)}", flush=True)
+        finally:
+            pages.release_broker_store(code)
         for label, suffix in pages.DJ_BROKER_PERIODS.items():
             b = pages.parse_brokers(pages.fetch_page("DJ_ZCO", f"{code}{suffix or '_1'}",
                                          pages.DJ_BROKER_URL.format(code=code, suffix=suffix),
@@ -193,8 +203,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
 
     # A delisted code's TDCC table never changes again: cache any copy permanently
     # instead of re-polling twsthr every Saturday.
-    delisted = bool(calendar and (date.fromisoformat(calendar[-1])
-                                  - date.fromisoformat(days[-1])).days > files.DELISTED_AFTER_DAYS)
+    delisted = is_delisted(calendar, days[-1])
     holders = pages.parse_holders(
         pages.fetch_page("TWSTHR", code, pages.HOLDERS_URL.format(code=code), "utf-8", rebuild_only,
                    permanent=delisted,
@@ -441,7 +450,13 @@ def main():
         pages.prefetch_brokers([c for c in codes if c in tracked],
                                calendar, market, broker_from)
     if not args.rebuild:
-        pages.prefetch_holders(codes)
+        last_traded = {}
+        for d in reversed(calendar):
+            for c in market[d][0]:
+                if c not in last_traded:
+                    last_traded[c] = d
+        delisted_codes = {c for c in codes if is_delisted(calendar, last_traded.get(c))}
+        pages.prefetch_holders(codes, permanent_codes=delisted_codes)
 
     # TPEx reference prices are not wired in; its splits stay estimates.
     def reference(d, code):

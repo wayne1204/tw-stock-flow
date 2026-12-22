@@ -69,9 +69,21 @@ module.exports = {
         lazy.join(", "));
     }
     const cronSh = read("scripts/daily_update.sh");
-    t.ok("daily_update.sh rebuilds market-backtest after --margin-only as well as full runs",
+    t.ok("daily_update.sh rebuilds market-backtest after --margin-only and by default on full runs",
       /fetch_stocks\.py --margin-only[\s\S]*?rebuild_backtest/.test(cronSh) &&
+      /elif \[\[ -s config\/stocks\.txt \]\][\s\S]*?NO_BACKTEST[\s\S]*?rebuild_backtest/.test(cronSh) &&
+      /NO_BACKTEST=0/.test(cronSh) &&
       /rebuild_backtest\(\)[\s\S]*?build_market_backtest\.js/.test(cronSh));
+    const updateYml = read(".github/workflows/update.yml");
+    t.ok("update.yml skips backtest on weekday auto full runs and passes --margin on margin push",
+      updateYml.includes("flags='--no-backtest --bundle --deploy'") &&
+      updateYml.includes("push_flags='--margin'") &&
+      updateYml.includes("scripts/r2_sync.sh push $PUSH_FLAGS"));
+    const r2Sh = read("scripts/r2_sync.sh");
+    t.ok("r2_sync.sh uses local size only under GitHub Actions on weekdays and excludes untouched raw caches on --margin",
+      r2Sh.includes('GITHUB_ACTIONS:-') &&
+      r2Sh.includes("--exclude 'raw/DJ_ZCO_DAYS/**'") &&
+      r2Sh.includes("--exclude '*.corrupt*'"));
     const mopsIdx = cronSh.indexOf("pipeline/fetch_announcements.py");
     const exportIdx = cronSh.indexOf("if (( DO_EXPORT ))");
     const deployIdx = cronSh.indexOf("if (( DO_DEPLOY ))");

@@ -39,16 +39,22 @@ _dj = {"sleep": DJ_SLEEP, "ok": 0, "backed_off_at": 0.0}
 
 # Weekly TDCC shareholder pages (norway.twsthr.info) refresh ~2,400 stocks
 # every Saturday; prefetch_holders() warms stale pages with HOLDERS_WORKERS
-# concurrent workers and adaptive backoff matching DJ pacing.
+# concurrent workers, adaptive backoff, and a consecutive-failure circuit
+# breaker so an outage does not block the whole run.
 HOLDERS_WORKERS = 3
 HOLDERS_SLEEP, HOLDERS_SLEEP_MAX, HOLDERS_RECOVER = 1.0, 4.0, 200
-_holders = {"sleep": HOLDERS_SLEEP, "ok": 0, "backed_off_at": 0.0}
+HOLDERS_OFFLINE_AFTER = 10
+_holders = {"sleep": HOLDERS_SLEEP, "ok": 0, "backed_off_at": 0.0,
+            "fail_streak": 0, "offline": False}
 
 _dj_lock = threading.Lock()
 _dj_tls = threading.local()
 
 # Compact per-stock broker day-table cache: raw/DJ_ZCO_DAYS/<code>.json maps
 # ISO date -> compact_brokers(b), replacing ~118k per-day raw HTML files.
+# Note: because each stock's full history lives in one file, R2 sync via
+# `rclone copy` is last-writer-wins per stock; always `r2_sync.sh pull` before
+# a local fetch and `push` straight after.
 DJ_DAYS_DIR = "DJ_ZCO_DAYS"
 _broker_stores = {}
 _broker_locks = {}
@@ -77,6 +83,39 @@ def _broker_store_lock(path):
         return lock
 
 
+def _read_broker_store_file(path):
+    """
+    Read a per-stock compact broker store without deleting it on transient
+    OSErrors. Genuine JSON corruption is renamed aside to `<path>.corrupt.<ts>`
+    so multi-year history is preserved for forensics rather than silently lost.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        backup = f"{path}.corrupt.{int(time.time())}"
+        try:
+            os.replace(path, backup)
+            print(f"  !! corrupt broker store {path}: {e}; moved to {backup} "
+                  "(run r2_sync.sh pull before pushing to restore history)",
+                  file=sys.stderr, flush=True)
+        except OSError:
+            print(f"  !! corrupt broker store {path}: {e}", file=sys.stderr, flush=True)
+        return {}
+    if not isinstance(data, dict):
+        backup = f"{path}.corrupt.{int(time.time())}"
+        try:
+            os.replace(path, backup)
+            print(f"  !! non-dict broker store {path}; moved to {backup}",
+                  file=sys.stderr, flush=True)
+        except OSError:
+            pass
+        return {}
+    return data
+
+
 def _load_broker_store(code):
     """Per-stock {iso_date: compact_brokers} dict from DJ_ZCO_DAYS/<code>.json."""
     path = _broker_store_path(code)
@@ -85,11 +124,17 @@ def _load_broker_store(code):
         cached = _broker_stores.get(path)
         if cached is not None:
             return cached
-        data = fd.read_cache(path)
-        if not isinstance(data, dict):
-            data = {}
+        data = _read_broker_store_file(path)
         _broker_stores[path] = data
         return data
+
+
+def release_broker_store(code):
+    """Drop a stock's broker store from the in-memory cache once built."""
+    path = _broker_store_path(code)
+    lock = _broker_store_lock(path)
+    with lock:
+        _broker_stores.pop(path, None)
 
 
 def _save_broker_day(code, d, compact):
@@ -99,8 +144,7 @@ def _save_broker_day(code, d, compact):
     with lock:
         store = _broker_stores.get(path)
         if store is None:
-            loaded = fd.read_cache(path)
-            store = loaded if isinstance(loaded, dict) else {}
+            store = _read_broker_store_file(path)
             _broker_stores[path] = store
         store[d] = compact
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -141,6 +185,10 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             return cached.get("body")
     if rebuild_only:
         return None
+    if source == "TWSTHR":
+        with _dj_lock:
+            if _holders.get("offline"):
+                return cached.get("body") if cached else None
 
     sess = getattr(_dj_tls, "session", None) or fd.SESSION
     delay, last_err = 2.0, None
@@ -165,6 +213,7 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             elif source == "TWSTHR":
                 with _dj_lock:
                     _holders["ok"] += 1
+                    _holders["fail_streak"] = 0
                     if _holders["ok"] >= HOLDERS_RECOVER and _holders["sleep"] > HOLDERS_SLEEP:
                         _holders["sleep"], _holders["ok"] = (
                             max(_holders["sleep"] / 2, HOLDERS_SLEEP), 0)
@@ -199,6 +248,15 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             if attempt < fd.MAX_RETRIES - 1:
                 time.sleep(delay)
                 delay *= 2
+    if source == "TWSTHR":
+        with _dj_lock:
+            _holders["fail_streak"] = _holders.get("fail_streak", 0) + 1
+            if (_holders["fail_streak"] >= HOLDERS_OFFLINE_AFTER
+                    and not _holders.get("offline")):
+                _holders["offline"] = True
+                print(f"  !! TWSTHR offline after {_holders['fail_streak']} consecutive "
+                      "failures; falling back to cached copies for this run",
+                      file=sys.stderr, flush=True)
     print(f"  !! {source} {key} failed: {last_err}", file=sys.stderr)
     return cached.get("body") if cached else None
 
@@ -364,8 +422,7 @@ def compact_legacy_broker_days(prune=False):
         lock = _broker_store_lock(path)
         migrated_paths = []
         with lock:
-            loaded = fd.read_cache(path)
-            store = loaded if isinstance(loaded, dict) else {}
+            store = _read_broker_store_file(path)
             changed = False
             for d, lp in sorted(items):
                 if d in store:
@@ -375,8 +432,6 @@ def compact_legacy_broker_days(prune=False):
                 b = parse_brokers((cached or {}).get("body"))
                 if b is None or b["updated"] != d:
                     skipped += 1
-                    if prune:
-                        migrated_paths.append(lp)
                     continue
                 store[d] = compact_brokers(b)
                 days_compacted += 1
@@ -386,8 +441,8 @@ def compact_legacy_broker_days(prune=False):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 fd.write_atomic(path, json.dumps(store, ensure_ascii=False,
                                                  separators=(",", ":")))
-                _broker_stores[path] = store
                 stocks_written += 1
+            _broker_stores.pop(path, None)
         if prune:
             for lp in migrated_paths:
                 try:
@@ -419,11 +474,18 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
     tasks = []
     seen = set()
     for code in tracked_codes:
-        store = _load_broker_store(code)
+        # Read only the date keys during planning so all 450 stores are not
+        # pinned in memory for the rest of the run.
+        try:
+            cached_days = set(_read_broker_store_file(_broker_store_path(code)))
+        except OSError as e:
+            print(f"  !! {code} broker store unreadable: {e}; skipping prefetch",
+                  file=sys.stderr, flush=True)
+            continue
         for d in recent_days:
             if code in market[d][0]:
                 ymd = d.replace("-", "")
-                if d not in store and f"{code}_{ymd}.json" not in existing_legacy:
+                if d not in cached_days and f"{code}_{ymd}.json" not in existing_legacy:
                     t = ("day", code, d)
                     if t not in seen:
                         seen.add(t)
@@ -456,7 +518,8 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
     batch_size = 600
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for start in range(0, total, batch_size):
-            futs = [ex.submit(_run, t) for t in tasks[start:start + batch_size]]
+            batch = tasks[start:start + batch_size]
+            futs = [ex.submit(_run, t) for t in batch]
             for f in as_completed(futs):
                 try:
                     f.result()
@@ -466,29 +529,41 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
                 if done % 500 == 0 or done == total:
                     print(f"    DJ prefetch {done}/{total} ({(time.monotonic() - t0) / 60:.1f} min)",
                           flush=True)
+            for kind, code, _arg in batch:
+                if kind == "day":
+                    release_broker_store(code)
     return total
 
 
-def prefetch_holders(codes, workers=HOLDERS_WORKERS, fresh_since=None):
+def prefetch_holders(codes, workers=HOLDERS_WORKERS, fresh_since=None, permanent_codes=None):
     """
     Concurrently refresh stale or missing weekly TDCC shareholder pages
     (raw/TWSTHR/<code>.json) ahead of build_stock(). On weekdays all pages
     fetched since Saturday are already fresh so this returns 0 immediately;
     on Saturday it cuts the ~2,400-stock crawl from ~75 min to ~20 min.
+
+    Codes in `permanent_codes` (e.g. delisted stocks) are treated as permanent
+    once any cached copy exists, matching build_stock()'s rule. Stops early if
+    the TWSTHR circuit breaker trips (`_holders["offline"]`).
     """
     if not codes:
         return 0
     cutoff = fresh_since or holders_fresh_since()
+    perm_set = set(permanent_codes or ())
     stale = []
     seen = set()
     for code in codes:
         if code in seen:
             continue
         seen.add(code)
+        is_perm = code in perm_set
         cp = os.path.join(fd.RAW_DIR, "TWSTHR", f"{code}.json")
         cached = fd.read_cache(cp) if os.path.exists(cp) else None
-        if not (cached and (cached.get("_fetchedOn") or "") >= cutoff):
-            stale.append(code)
+        if is_perm:
+            if cached is None:
+                stale.append((code, True))
+        elif not (cached and (cached.get("_fetchedOn") or "") >= cutoff):
+            stale.append((code, False))
 
     total = len(stale)
     if not total:
@@ -496,15 +571,23 @@ def prefetch_holders(codes, workers=HOLDERS_WORKERS, fresh_since=None):
     print(f"  prefetching {total} TWSTHR shareholder page(s) with {workers} worker(s)", flush=True)
     t0 = time.monotonic()
 
-    def _run(code):
+    def _run(item):
+        code, is_perm = item
+        with _dj_lock:
+            if _holders.get("offline"):
+                return
         _worker_session()
-        fetch_page("TWSTHR", code, HOLDERS_URL.format(code=code), "utf-8", fresh_since=cutoff)
+        fetch_page("TWSTHR", code, HOLDERS_URL.format(code=code), "utf-8",
+                   permanent=is_perm, fresh_since=None if is_perm else cutoff)
 
     done = 0
     batch_size = 600
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for start in range(0, total, batch_size):
-            futs = [ex.submit(_run, c) for c in stale[start:start + batch_size]]
+            with _dj_lock:
+                if _holders.get("offline"):
+                    break
+            futs = [ex.submit(_run, item) for item in stale[start:start + batch_size]]
             for f in as_completed(futs):
                 try:
                     f.result()

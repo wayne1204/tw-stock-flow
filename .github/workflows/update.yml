@@ -24,6 +24,11 @@ on:
         type: choice
         options: [full, margin]
         default: full
+      backtest:
+        description: 'full runs only: auto = skip on weekday (21:00 margin rebuilds it), always, or skip'
+        type: choice
+        options: [auto, always, skip]
+        default: auto
 
 # One run at a time against the bucket; a late run queues instead of overlapping.
 concurrency:
@@ -50,15 +55,17 @@ jobs:
         id: mode
         env:
           INPUT_RUN: ${{ inputs.run }}
+          INPUT_BACKTEST: ${{ inputs.backtest }}
         run: |
           run="${INPUT_RUN:-full}"
+          backtest="${INPUT_BACKTEST:-auto}"
           dow="$(date +%u)"
           case "$run" in
             full)
-              # Weekday 19:00 skips the backtest; 21:00 margin rebuilds it once
-              # margin is published. Saturday's full run has no margin run after
-              # it and refreshes weekly holders, so it rebuilds the backtest.
-              if [ "$dow" -lt 6 ]; then
+              # Weekday 19:00 skips the backtest by default; 21:00 margin rebuilds
+              # it once margin is published. Saturday's full run has no margin run
+              # after it and refreshes weekly holders, so it rebuilds the backtest.
+              if [ "$backtest" = skip ] || { [ "$backtest" = auto ] && [ "$dow" -lt 6 ]; }; then
                 flags='--no-backtest --bundle --deploy'
               else
                 flags='--bundle --deploy'
@@ -73,7 +80,7 @@ jobs:
               ;;
             *) echo "unknown run type: $run" >&2; exit 1 ;;
           esac
-          echo "run=$run flags=$flags push_flags=$push_flags"
+          echo "run=$run backtest=$backtest flags=$flags push_flags=$push_flags"
           { echo "flags=$flags"; echo "export=$export"; echo "push_flags=$push_flags"; } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@v7
