@@ -51,6 +51,9 @@
   const PAGE = 100;
 
   // Combinable quick filters layered on top of presets and basic filters.
+  const HAS_COL = k => D.cols.includes(k);
+  const HAS_VAL = HAS_COL('pe') || HAS_COL('pb') || HAS_COL('yield');
+  const HAS_ALERT = HAS_COL('notice') || HAS_COL('punish');
   const EXTRA_FILTERS = [
     { id: 'f5-pos',   label: '外資 5 日買超', test: r => has(r.f5) && r.f5 > 0 },
     { id: 't5-pos',   label: '投信 5 日買超', test: r => has(r.t5) && r.t5 > 0 },
@@ -58,7 +61,10 @@
     { id: 'm-down',   label: '融資 5 日減少', test: r => has(r.mChg5Pct) && r.mChg5Pct < 0 },
     { id: 'm-call',   label: '維持率 < 130%', test: r => has(r.mRatio) && r.mRatio < 130 },
     { id: 'big-up',   label: '大戶週增持',    test: r => has(r.big400Chg) && r.big400Chg > 0 },
-    { id: 'above-ma', label: '站上 20MA',     test: r => has(r.ma20Pct) && r.ma20Pct > 0 }
+    { id: 'above-ma', label: '站上 20MA',     test: r => has(r.ma20Pct) && r.ma20Pct > 0 },
+    ...(HAS_COL('pe') ? [{ id: 'pe-15', label: 'PE < 15', test: r => has(r.pe) && r.pe > 0 && r.pe < 15 }] : []),
+    ...(HAS_ALERT ? [{ id: 'alert-on', label: '注意／處置', test: r => has(r.notice) || has(r.punish) }] : []),
+    ...(HAS_COL('punish') ? [{ id: 'no-punish', label: '排除處置', test: r => !has(r.punish) }] : [])
   ];
   const EXTRA_MAP = Object.fromEntries(EXTRA_FILTERS.map(f => [f.id, f]));
 
@@ -81,6 +87,11 @@
       { key: 'value', label: '成交值（億）', fmt: v => nf(v, v < 10 ? 2 : 1) },
       { key: 'cap', label: '市值（億）', fmt: (v, r) => `<span title="${r.capRank ? '市值第 ' + r.capRank + ' 名' : ''}">${nf(v, v < 100 ? 1 : 0)}</span>` },
       { key: 'volRatio', label: '量比', fmt: v => nf(v, 2) } ] },
+    ...(HAS_VAL ? [{ label: '估值', cols: [
+      { key: 'pe', label: '本益比', fmt: v => nf(v, 1) },
+      { key: 'pb', label: '淨值比', fmt: v => nf(v, 2) },
+      { key: 'yield', label: '殖利率 %', fmt: v => nf(v, 2) }
+    ].filter(c => HAS_COL(c.key)) }] : []),
     { label: '外資', flow: true, cols: [ flow('f1', '今日'), flow('f5', '5 日'), flow('f20', '20 日'), streak('fStreak') ] },
     { label: '投信', flow: true, cols: [ flow('t1', '今日'), flow('t5', '5 日'), flow('t20', '20 日'), streak('tStreak') ] },
     { label: '主力', flow: true, cols: [ flow('mf1', '今日'), flow('mf5', '5 日') ] },
@@ -125,6 +136,10 @@
     { group: '集保', items: [
       { id: 'big-up', label: '大戶增持', key: 'big400Chg', dir: -1, keep: pos('big400Chg') },
       { id: 'holders-down', label: '股東人數減少', key: 'hChgPct', dir: 1, keep: neg('hChgPct') } ] },
+    ...(HAS_COL('pe') || HAS_COL('yield') ? [{ group: '估值', items: [
+      { id: 'pe-low', label: '低本益比', key: 'pe', dir: 1, keep: pos('pe') },
+      { id: 'yield-high', label: '高殖利率', key: 'yield', dir: -1, keep: pos('yield') }
+    ].filter(p => HAS_COL(p.key)) }] : []),
     { group: '量', items: [
       { id: 'vol', label: '爆量', key: 'volRatio', dir: -1 } ] }
   ];
@@ -236,11 +251,18 @@
     renderHead();
     const rows = visibleRows();
     const shown = rows.slice(0, state.shown);
-    tbody.innerHTML = shown.length ? shown.map((r, i) =>
-      `<tr><td class="stk"><a href="stock.html#${encodeURIComponent(r.code)}">` +
-      `<span class="rk">${i + 1}</span><span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
-      (r.otc ? '<span class="tag">上櫃</span>' : '') + '</a></td>' +
-      COLS.map(c => cell(r, c)).join('') + '</tr>').join('')
+    tbody.innerHTML = shown.length ? shown.map((r, i) => {
+      const tags = [
+        r.otc ? '<span class="tag">上櫃</span>' : '',
+        has(r.punish) ? `<span class="tag tag-punish" title="${r.punishEnd ? '處置至 ' + esc(fd(r.punishEnd)) : '處置中或已公告'}">${esc('處置' + (Number(r.punish) >= 5 ? ' ' + nf(Number(r.punish)) + '分' : ''))}</span>` : '',
+        has(r.notice) ? `<span class="tag tag-notice" title="最新交易日列為注意股">${esc('注意' + (Number(r.notice) > 1 ? '×' + nf(Number(r.notice)) : ''))}</span>` : ''
+      ].filter(Boolean).join('');
+      return `<tr><td class="stk"><a href="stock.html#${encodeURIComponent(r.code)}">` +
+        `<span class="rk">${i + 1}</span><span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
+        (tags ? `<span class="tags">${tags}</span>` : '') +
+        '</a></td>' +
+        COLS.map(c => cell(r, c)).join('') + '</tr>';
+    }).join('')
       : `<tr class="empty"><td colspan="${COLS.length + 1}">${emptyNote()}</td></tr>`;
     document.getElementById('count').textContent =
       `符合 ${nf(rows.length)} 檔` + (rows.length > shown.length ? `，顯示前 ${nf(shown.length)} 檔` : '') +

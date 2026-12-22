@@ -46,7 +46,7 @@
   const DEFAULT_CODE = '2330';
   const UNIT_KEY = 'atlas-stock-unit';
   const PANEL_KEY = 'atlas-stock-panels';
-  const panelOn = { main:true, margin:true, ratio:true, holders:true };
+  const panelOn = { main:true, margin:true, ratio:true, holders:true, pe:false };
   try {
     const savedPanels = JSON.parse(localStorage.getItem(PANEL_KEY) || 'null');
     if(savedPanels && typeof savedPanels === 'object'){
@@ -272,7 +272,8 @@
       const k = weekOf(r.date);
       if(k !== key){
         key = k;
-        w = { from:r.date, first:i, open:null, high:null, low:null, close:null, raw:{ close:null, volume:null } };
+        w = { from:r.date, first:i, open:null, high:null, low:null, close:null,
+              pe:null, pb:null, yield:null, raw:{ close:null, volume:null } };
         for(const f of W_SUM.concat(W_LAST)) w[f] = null;
         out.push(w);
       }
@@ -284,6 +285,13 @@
       if(has(r.close)) w.close = r.close;
       for(const f of W_SUM) if(has(r[f])) w[f] = +((w[f] || 0) + r[f]).toFixed(2);
       for(const f of W_LAST) if(has(r[f])) w[f] = r[f];
+      // Take PE / PB / yield atomically from the week's last session that has
+      // any valuation data, so a mid-week null PE is not masked by an older day.
+      if(has(r.pe) || has(r.pb) || has(r.yield)){
+        w.pe = has(r.pe) ? r.pe : null;
+        w.pb = has(r.pb) ? r.pb : null;
+        w.yield = has(r.yield) ? r.yield : null;
+      }
       const rr = r.raw || r;
       if(has(rr.close)) w.raw.close = rr.close;
       if(has(rr.volume)) w.raw.volume = (w.raw.volume || 0) + rr.volume;
@@ -299,6 +307,20 @@
   }
 
   const MARGIN_CALL = 130;          // a position below this gets a margin call
+
+  // True when a disposition interval overlaps a daily or weekly row [from..date].
+  const hitsPunish = (e, r) => !!(e && e.start && e.end && e.start <= r.date && (r.from || r.date) <= e.end);
+  function pickPunish(d, row){
+    const list = S.stock.punishes || [];
+    const best = arr => arr.slice().sort((a, b) =>
+      (b.start > a.start ? 1 : b.start < a.start ? -1 : 0) ||
+      ((Number(b.interval) || 0) - (Number(a.interval) || 0)))[0];
+    const active = list.filter(e => row ? hitsPunish(e, row) : (e.start <= d && d <= e.end));
+    if(active.length) return { rec: best(active), upcoming: false };
+    if(row) return null;
+    const upcoming = list.filter(e => e.announced === d && e.start > d);
+    return upcoming.length ? { rec: best(upcoming), upcoming: true } : null;
+  }
 
   // ── KPI cards ─────────────────────────────────────────────
   function renderKpis(){
@@ -331,9 +353,41 @@
     document.getElementById('qbar-px').innerHTML = `${nf(last.close,2)} ` +
       `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · ${fd(last.date).slice(5)}`;
 
+    const alertBox = document.getElementById('alert-badges');
+    if(alertBox){
+      const d = last.date;
+      const pHit = pickPunish(d);
+      const nRec = (S.stock.notices || []).find(e => e.date === d);
+      const pills = [];
+      if(pHit){
+        const p = pHit.rec;
+        const ivNum = Number(p.interval);
+        const iv = ivNum > 0 ? ` ${nf(ivNum)}分盤` : '';
+        const spanTxt = p.start && p.end ? `${fd(p.start)} – ${fd(p.end)}` : '';
+        const tip = [p.measure, p.condition, spanTxt].filter(Boolean).join(' · ');
+        const lbl = pHit.upcoming
+          ? `即將處置${iv}${p.start ? ` · ${fd(p.start).slice(5)} 起` : ''}`
+          : `處置${iv}${p.end ? ` · 至 ${fd(p.end).slice(5)}` : ''}`;
+        pills.push(`<span class="alert-bdg punish" title="${esc(tip)}">${esc(lbl)}</span>`);
+      }
+      if(nRec){
+        const cntNum = Number(nRec.count);
+        const cnt = cntNum > 0 ? `（第 ${nf(cntNum)} 次）` : '';
+        pills.push(`<span class="alert-bdg notice" title="${esc(nRec.reason || '注意交易資訊')}">${esc('注意股' + cnt)}</span>`);
+      }
+      alertBox.innerHTML = pills.join('');
+    }
+
+    const valBits = [
+      has(last.pe) ? `PE ${nf(last.pe,1)}` : null,
+      has(last.pb) ? `PB ${nf(last.pb,2)}` : null,
+      has(last.yield) ? `殖利率 ${nf(last.yield,1)}%` : null
+    ].filter(Boolean);
+
     document.getElementById('kpis').innerHTML = [
       card(`收盤 · ${fd(last.date)}`, nf(last.close,2),
-        `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · 量 ${nf(last.volume)} 張`, cls(chg)),
+        `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · 量 ${nf(last.volume)} 張` +
+        (valBits.length ? ` · ${valBits.join(' · ')}` : ''), cls(chg)),
       flow('外資', 'foreign'), flow('投信', 'trust'), flow('自營商', 'dealer'),
       card(`主力買賣超${mfRow && mfRow!==last ? ' · '+fd(mfRow.date).slice(5) : ''}`,
         fsgn(mf1), `5 日 <span class="${cls(mf5u)}">${fsgn(mf5u)}</span>`, cls(mf1)),
@@ -359,7 +413,8 @@
     { id:'MBAL',   name:'融資餘額（張）',             grp:'margin' },
     { id:'MRATIO', name:'融資維持率（%）',            grp:'ratio' },
     { id:'HOLD',   name:'股東人數',                   grp:'holders' },
-    { id:'BIG',    name:'大戶持有佔比（>400 張，%）', grp:'holders' }
+    { id:'BIG',    name:'大戶持有佔比（>400 張，%）', grp:'holders' },
+    { id:'PE',     name:'本益比（PE）',               grp:'pe' }
   ];
   const V = () => kPeriod === 'W' ? S.weekly : S;
   const vSel = () => kPeriod === 'W' ? S.weekly.viewOf[sel] : sel;
@@ -407,6 +462,13 @@
     const fv = v => { const u = conv(v, i, view); return has(u) ? `<span style="color:${colorOf(u)}">${fsgn(u)}</span>` : '—'; };
     const chg = p && has(r.close) && has(p.close) ? r.close-p.close : null;
     const h = view.weekAt[i];
+    const hasVal = has(r.pe) || has(r.pb) || has(r.yield);
+    const nRec = kPeriod === 'D' ? (S.stock.notices || []).find(e => e.date === r.date) : null;
+    const pHit = pickPunish(r.date, r);
+    const pRec = pHit && pHit.rec;
+    const pIv = pRec && Number(pRec.interval) > 0 ? `${nf(Number(pRec.interval))}分盤 · ` : '';
+    const pSpan = pRec && pRec.start && pRec.end ? `${fd(pRec.start).slice(5)}–${fd(pRec.end).slice(5)}` : '';
+    const nCnt = nRec && Number(nRec.count) > 0 ? `第 ${nf(Number(nRec.count))} 次` : '列入注意';
     return `<div style="min-width:220px;font-size:12.5px">
       <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${kPeriod === 'W'
         ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
@@ -414,6 +476,9 @@
       ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
       ${li(kPeriod === 'W' ? '週漲跌' : '漲跌', has(chg) ? `<span style="color:${colorOf(chg)}">${sgn(chg,2)} (${sgn(chg/p.close*100,2)}%)</span>` : '—')}
       ${li('成交量', nf(r.volume)+' 張')}
+      ${hasVal ? li('PE / PB / 殖利率', `${has(r.pe) ? nf(r.pe,1) : '—'} / ${has(r.pb) ? nf(r.pb,2) : '—'} / ${has(r.yield) ? nf(r.yield,2)+'%' : '—'}`) : ''}
+      ${pRec ? li('處置中', esc(pIv + pSpan), '#ef4444') : ''}
+      ${nRec ? li('注意股', esc(nCnt), '#f59e0b') : ''}
       ${kPeriod === 'D' && r.raw ? li('實際開 / 收（還原前）', `${nf(r.raw.open,2)} / ${nf(r.raw.close,2)}`) +
                 li('實際成交量', nf(r.raw.volume)+' 張') : ''}
       ${li('外資', fv(r.foreign), COLORS.foreign)}
@@ -451,6 +516,23 @@
     return {silent:true, symbol:'none', animation:false,
       lineStyle:{color:COLORS.ink4, width:1, type:'dotted'},
       label:{position:'insideEndTop', color:COLORS.ink3, fontSize:10, formatter:p=>p.name}, data};
+  };
+
+  // Historical disposition (處置) windows shaded gently on the K panel.
+  const punishAreas = () => {
+    const view = V(), rows = view.rows;
+    if(!rows.length) return undefined;
+    const data = (S.stock.punishes || []).map(e => {
+      const inRange = rows.filter(r => hitsPunish(e, r));
+      if(!inRange.length) return null;
+      const x0 = inRange[0].date, x1 = inRange[inRange.length - 1].date;
+      const iv = Number(e.interval);
+      return [{ name: iv > 0 ? `處置${nf(iv)}分` : '處置', xAxis: x0 }, { xAxis: x1 }];
+    }).filter(Boolean);
+    if(!data.length) return undefined;
+    return {silent:true, animation:false,
+      itemStyle:{color:alpha('#ef4444', .10), borderColor:alpha('#ef4444', .45), borderWidth:1},
+      label:{position:'insideTop', color:'#ef4444', fontSize:10}, data};
   };
 
   // MA legend over the K panel, reading the selected session's values.
@@ -510,9 +592,10 @@
     const titleEl = document.getElementById('chart-title');
     if(titleEl) titleEl.textContent = (kPeriod === 'W' ? '週 K' : '日 K') + ' 與籌碼';
 
+    const pArea = punishAreas();
     const series = [
       { name: kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barMaxWidth:10,
-        markLine: adjMarks(),
+        markLine: adjMarks(), ...(pArea ? { markArea: pArea } : {}),
         itemStyle:{color:COLORS.up, borderColor:COLORS.up, color0:COLORS.down, borderColor0:COLORS.down} },
       line('MA5',  view.ma5,  0, COLORS.ma5,  {width:1}),
       line('MA20', view.ma20, 0, COLORS.ma20, {width:1}),
@@ -538,6 +621,8 @@
       series.push(line('股東人數', weekly('holders'), idx.HOLD, COLORS.holders, {connectNulls:true, showSymbol:true, symbolSize:4}));
     if(idx.BIG !== undefined)
       series.push(line('大戶持有佔比', weekly('big400Pct'), idx.BIG, COLORS.big, {connectNulls:true, showSymbol:true, symbolSize:4}));
+    if(idx.PE !== undefined)
+      series.push(line('本益比', R.map(r=>gap(r.pe)), idx.PE, COLORS.ma60));
     series.push(...selMarks());
 
     chart.setOption({
@@ -557,7 +642,7 @@
           formatter:v=>v.slice(5,7)+'/'+v.slice(8,10)} : {show:false}
       })),
       yAxis: L.grids.map((g,i)=>({
-        type:'value', gridIndex:i, scale: g.id==='K' || g.id==='MBAL' || g.id==='HOLD' || g.id==='BIG',
+        type:'value', gridIndex:i, scale: g.id==='K' || g.id==='MBAL' || g.id==='HOLD' || g.id==='BIG' || g.id==='PE',
         // Keep the 130% call line in view so the distance to it reads at a glance
         ...(g.id==='MRATIO' ? {min:v=>Math.min(MARGIN_CALL-10, Math.floor(v.min/10)*10),
                                max:v=>Math.ceil(v.max/10)*10} : {}),
@@ -569,7 +654,7 @@
           if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
           // 億 and % ticks on the flow panels can be fractions
           if((g.id==='INST' || g.id==='MAIN') && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
-          if(g.id==='BIG' && !Number.isInteger(v)) return nf(v, 1);
+          if((g.id==='BIG' || g.id==='PE') && !Number.isInteger(v)) return nf(v, 1);
           return nf(v, g.id==='K' && a<100 ? 1 : 0);
         }}
       })),
