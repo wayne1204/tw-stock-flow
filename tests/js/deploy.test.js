@@ -34,7 +34,7 @@ module.exports = {
     const run = read("run.sh");
     // Every local script a page loads must ship, or the deployed page breaks
     // while file:// and ./run.sh keep working. data/stocks/ is added by glob.
-    const listed = (run.match(/local files=\(([^)]*)\)/) || [, ""])[1].split(/\s+/);
+    const listed = (run.match(/local files=\(([^)]*)\)/) || [null, ""])[1].split(/\s+/);
     for (const page of PAGES) {
       const html = read(path.join("web", page));
       const srcs = [...html.matchAll(/<script src="([^"]+)"/g),

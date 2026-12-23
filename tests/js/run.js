@@ -118,6 +118,11 @@ function runProcess(suiteName, cmd, args, opts = {}) {
       fs.existsSync(venvPy) ? venvPy : "python3", [path.join(PY_TESTS_DIR, "export_test.py")],
       { env: { ...process.env, NODE: process.execPath } });
   }
+  if (!filter || "bundle".includes(filter) || filter.includes("bundle")) {
+    const venvPy = path.join(ROOT, ".venv", "bin", "python");
+    runProcess("bundle.py — standalone HTML builder (python unittest)",
+      fs.existsSync(venvPy) ? venvPy : "python3", [path.join(PY_TESTS_DIR, "bundle_test.py")]);
+  }
 
   // ── Data + acceptance criteria ───────────────────────────────────────────
   if (!filter || "verify".includes(filter) || filter.includes("verify")) {

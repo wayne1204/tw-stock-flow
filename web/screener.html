@@ -14,14 +14,7 @@
 </script>
 <link rel="stylesheet" href="css/common.css">
 <style>
-  :root{ --row-hover:#20201d; --tag-bg:#1e2a33; --tag-ink:#6da7ec; --tag-line:#26435e; }
-  :root[data-theme="light"]{ --row-hover:#f3f2ec; --tag-bg:#e6f0fb; --tag-ink:#1f5fae; --tag-line:#bcd4ef; }
-
   [hidden]{display:none !important}
-
-  .btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
-    padding:5px 10px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit;line-height:1.3}
-  .btn:hover{color:var(--ink);border-color:var(--ink-4)}
 
   /* Ranking presets: one segmented control per group, one choice across all */
   .presets{display:flex;flex-wrap:wrap;gap:12px 18px;margin-bottom:16px}
@@ -29,7 +22,7 @@
   .filters{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;padding:6px 10px 12px}
   .filters input[type=search]{appearance:none;background:var(--surface);border:1px solid var(--line);color:var(--ink);
     border-radius:7px;padding:6px 10px;font-size:13px;font-family:inherit;width:190px}
-  .filters input[type=search]:focus{outline:2px solid var(--ink-3);outline-offset:1px}
+  .filters input[type=search]:focus{border-color:var(--ink-3)}
   .filters .hint{margin-left:auto}
   .xfilters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 10px 10px}
   .xfilters .ctrl-label{margin:0 4px 0 0}
@@ -39,24 +32,25 @@
   .chip[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--c-up);
     box-shadow:inset 0 0 0 1px var(--c-up)}
   .chip.ghost{border-style:dashed}
-  .chip.codes{color:var(--tag-ink);background:var(--tag-bg);border-color:var(--tag-line)}
+  .chip.codes{color:var(--tag2-ink);background:var(--tag2-bg);border-color:var(--tag2-line)}
 
   .hint{color:var(--ink-3);font-size:12px}
   .muted{color:var(--ink-3)}
 
   table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
   th,td{padding:7px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
-  th{color:var(--ink-3);font-weight:500;font-size:11.5px;background:var(--surface-2)}
+  th{color:var(--ink-3);font-weight:500;font-size:12px;background:var(--surface-2)}
   thead tr.grp th{text-align:center;border-left:1px solid var(--line);padding:5px 10px;
-    position:sticky;top:0;z-index:2;height:28px;box-sizing:border-box}
+    position:sticky;top:0;z-index:2;height:29px;box-sizing:border-box}
   thead tr.grp th:first-child{border-left:0}
-  thead tr:last-child th{position:sticky;top:28px;z-index:2}
-  /* A sortable header is a button in all but markup: whole cell clickable */
-  th[data-key]{cursor:pointer;user-select:none}
-  th[data-key]:hover{color:var(--ink)}
+  thead tr:last-child th{position:sticky;top:29px;z-index:2}
+  th[data-key]{padding:0;user-select:none}
+  th[data-key] button{appearance:none;background:transparent;border:0;color:inherit;font:inherit;
+    text-align:inherit;white-space:nowrap;width:100%;min-height:24px;padding:7px 10px;cursor:pointer}
+  th[data-key] button:hover{color:var(--ink)}
   th[aria-sort]{color:var(--ink)}
-  th[aria-sort="descending"]::after{content:" ▼";font-size:9px}
-  th[aria-sort="ascending"]::after{content:" ▲";font-size:9px}
+  th[aria-sort="descending"] button::after{content:" ▼";font-size:12px}
+  th[aria-sort="ascending"] button::after{content:" ▲";font-size:12px}
   td.edge,th.edge{border-left:1px solid var(--line)}
   /* The column the table is ranked by, so the eye finds it among twenty */
   td.sorted{background:color-mix(in srgb, var(--surface-2) 55%, transparent);font-weight:600}
@@ -68,15 +62,14 @@
   .stk a{color:var(--ink);text-decoration:none;display:inline-flex;align-items:baseline;gap:7px}
   .stk .tags{display:inline-flex;align-items:baseline;gap:4px}
   .stk a:hover .nm{text-decoration:underline}
-  .stk .rk{color:var(--ink-4);font-size:11.5px;min-width:22px;text-align:right}
+  .stk .rk{color:var(--ink-3);font-size:12px;min-width:22px;text-align:right}
   .stk .code{color:var(--ink-2)}
-  .tag{font-size:10.5px;padding:1px 5px;border-radius:4px;background:var(--tag-bg);color:var(--tag-ink);
-    border:1px solid var(--tag-line)}
-  .tag-notice{background:color-mix(in srgb, #f59e0b 16%, transparent);color:#d97706;border-color:color-mix(in srgb, #f59e0b 40%, transparent)}
-  .tag-punish{background:color-mix(in srgb, #ef4444 18%, transparent);color:#ef4444;border-color:color-mix(in srgb, #ef4444 45%, transparent)}
-  :root[data-theme="light"] .tag-notice{color:#b45309}
-  :root[data-theme="light"] .tag-punish{color:#b91c1c}
-  .tbl{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:75vh;margin:0 10px 10px}
+  .tag{font-size:12px;padding:1px 5px;border-radius:4px;background:var(--tag2-bg);color:var(--tag2-ink);
+    border:1px solid var(--tag2-line)}
+  .tag-notice{background:var(--notice-bg);color:var(--notice-ink);border-color:var(--notice-line)}
+  .tag-punish{background:var(--punish-bg);color:var(--punish-ink);border-color:var(--punish-line)}
+  .tbl{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:75vh;max-height:75dvh;
+    margin:0 10px 10px;box-shadow:var(--card-shadow)}
   .more{display:flex;justify-content:center;padding:4px 0 12px}
   .empty td{text-align:center;color:var(--ink-3);padding:26px 10px}
   /* The note spans a 20-column row: pin it to the part of the table in view */
@@ -116,26 +109,32 @@
     .chip{padding:4px 9px;font-size:12px}
 
     th,td{padding:6px 7px;font-size:12px}
-    thead tr.grp th{height:25px}
-    thead tr:last-child th{top:25px}
-    .tbl{margin:0 4px 8px;max-height:70vh}
+    thead tr.grp th{height:29px;padding:5px 7px}
+    thead tr:last-child th{top:29px}
+    .tbl{margin:0 4px 8px;max-height:70vh;max-height:70dvh}
     /* The pinned stock column: bounded width so stacked tags wrap cleanly and leave room for revealSorted() */
     td.stk,th.stk{max-width:9.5em}
     .stk .rk{display:none}
     .stk a{display:flex;flex-wrap:wrap;column-gap:5px;row-gap:2px;line-height:1.3;align-items:center;white-space:normal}
-    .stk .code{font-size:11px;color:var(--ink-3)}
+    .stk .code{font-size:12px;color:var(--ink-3)}
     .stk .nm{flex:1 1 100%;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .stk .tags{display:flex;flex-wrap:wrap;gap:2px;flex:1 1 100%}
-    .stk .tag{font-size:9.5px;padding:0 3px;line-height:1.35}
+    .stk .tag{font-size:12px;padding:0 4px;line-height:1.35}
     td.stk{box-shadow:1px 0 0 var(--line)}
     .more .btn{width:calc(100% - 8px);padding:10px}
+  }
+  @media (max-width: 720px), (pointer: coarse){
+    .preset-tabs button,.preset-grp .seg button,.chip,.filters input[type=search]{min-height:44px}
+    th[data-key] button{min-height:44px;padding:6px 7px}
   }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <a class="skip-link" href="#main">跳至主要內容</a>
   <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
 
+  <main id="main">
   <header>
     <div>
       <h1>籌碼排行 · 全市場個股</h1>
@@ -201,6 +200,7 @@
   </div>
 
   <div id="error" class="err" hidden></div>
+  </main>
 </div>
 
 <script src="data/screener.js"></script>

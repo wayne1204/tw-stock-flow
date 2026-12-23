@@ -389,7 +389,7 @@
     if(selected < 0) return;
     const top = chartPanel.getBoundingClientRect().top;
     if(top < 0 || top > window.innerHeight * 0.25)
-      chartPanel.scrollIntoView({block: 'start', behavior: 'smooth'});
+      chartPanel.scrollIntoView(window.TWF.scrollOpts({block: 'start'}));
   }
 
   // Clicking a path in the overlay selects the same episode as its table row.

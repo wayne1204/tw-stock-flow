@@ -1,0 +1,9 @@
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["web/data", "dist", "node_modules", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+# Keep line-length and compact one-line style choices flexible; enforce
+# undefined names, unused imports/variables, duplicate keys, and syntax issues.
+ignore = ["E402", "E501", "E701", "E702", "E741"]

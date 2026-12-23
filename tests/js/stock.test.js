@@ -8,9 +8,6 @@
  */
 "use strict";
 
-const fs = require("fs");
-const path = require("path");
-
 const { read, inlinePage } = require("./page.js");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 

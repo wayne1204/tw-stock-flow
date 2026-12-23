@@ -34,6 +34,7 @@
       ink4:C('--ink-4'), pointer:C('--axis-pointer'), bandOn:C('--c-band-on'),
       bandLabel:C('--band-label'), bandLabelOff:C('--band-label-off'),
       zoomTrack:C('--zoom-track'), zoomTrackOn:C('--zoom-track-on'), zoomFill:C('--zoom-fill'),
+      noticeInk:C('--notice-ink'), punishInk:C('--punish-ink'),
       // stock.html
       foreign:C('--c-foreign'), trust:C('--c-trust'), dealer:C('--c-dealer'),
       holders:C('--c-holders'), big:C('--c-big'),
@@ -62,6 +63,9 @@
   const ESC = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
   const esc = v => !has(v) ? '' : String(v).replace(/[&<>"']/g, c => ESC[c]);
   const isNarrow = () => window.innerWidth <= 720;
+  const isCoarse = () => typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const reducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const scrollOpts = extra => Object.assign({}, extra, { behavior: reducedMotion() ? 'auto' : 'smooth' });
 
   // One handler per segmented control: press the clicked button, then apply.
   function segHandler(id, apply, after){
@@ -129,6 +133,21 @@
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', foldNotes);
   else foldNotes();
 
+  // Skip-to-content link: move focus and scroll to #main without mutating
+  // location.hash (which holds state on stock.html, screener.html, backtest.html).
+  document.addEventListener('click', ev => {
+    const link = ev.target && ev.target.closest ? ev.target.closest('.skip-link') : null;
+    if(!link) return;
+    const href = link.getAttribute('href') || '';
+    const id = href.startsWith('#') ? href.slice(1) : '';
+    const main = (id && document.getElementById(id)) || document.getElementById('main');
+    if(!main) return;
+    ev.preventDefault();
+    if(!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+    if(typeof main.focus === 'function') main.focus({ preventScroll: true });
+    if(typeof main.scrollIntoView === 'function') main.scrollIntoView(scrollOpts({ block: 'start' }));
+  });
+
   // Phones: a one-finger horizontal swipe pans an ECharts dataZoom window while
   // a vertical swipe still scrolls the page. touch-action:pan-y hands vertical
   // drags to the browser and leaves horizontal swipes (and pinch-zoom) here.
@@ -192,6 +211,6 @@
   const capText = v => !has(v) ? '—' : v >= 1e4 ? nf(v / 1e4, 2) + ' 兆' : nf(v, v >= 100 ? 0 : 1) + ' 億';
 
   window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, pct, cls, esc,
-                 isNarrow, segHandler, initTheme, showNoData, staleNote, touchPan,
+                 isNarrow, isCoarse, reducedMotion, scrollOpts, segHandler, initTheme, showNoData, staleNote, touchPan,
                  TIERS, tierOfRank, capRanks, capText };
 })();

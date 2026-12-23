@@ -28,7 +28,7 @@
     return;
   }
 
-  const { COLORS, has, nf, sgn, pct, cls, esc, fd, initTheme, staleNote } = window.TWF;
+  const { COLORS, has, nf, sgn, pct, cls, esc, fd, initTheme, staleNote, scrollOpts } = window.TWF;
   // The table in use: one look-back window's cells and baselines. Ranges
   // without inline cells (the built page) come from their own file.
   const RANGES = D.ranges && D.ranges.length ? D.ranges
@@ -596,9 +596,9 @@
     }
     const shown = rankOpt.showAll ? rows : rows.slice(0, 12);
     const cur = idOf(st);
-    const th = (key, label, title) => `<th data-rsort="${key}" tabindex="0"` +
+    const th = (key, label, title) => `<th data-rsort="${key}"` +
       (title ? ` title="${esc(title)}"` : '') +
-      (rankOpt.sort === key ? ` aria-sort="${rankOpt.dir < 0 ? 'descending' : 'ascending'}"` : '') + `>${label}</th>`;
+      (rankOpt.sort === key ? ` aria-sort="${rankOpt.dir < 0 ? 'descending' : 'ascending'}"` : '') + `><button type="button">${label}</button></th>`;
     document.getElementById('t-cond-rank').innerHTML =
       `<thead><tr><th>條件</th>${th('events', '事件')}${th('up', `${HS[k]} 日上漲機率`)}${th('ex', '平均超額')}` +
       th('pos', '正超額年數', `事件至少 ${MIN_N} 次的年度中，平均超額為正的年數（依比例排序）`) +
@@ -626,22 +626,21 @@
     rankMore.addEventListener('click', () => { rankOpt.showAll = !rankOpt.showAll; drawRank(); });
   }
   const rankSort = th => {
+    const rankTbl = document.getElementById('t-cond-rank');
+    const wasInHead = rankTbl.querySelector('thead')?.contains(document.activeElement);
     const key = th.dataset.rsort;
     if(rankOpt.sort === key) rankOpt.dir = -rankOpt.dir;
     else { rankOpt.sort = key; rankOpt.dir = -1; }
     drawRank();
+    if(wasInHead) rankTbl.querySelector(`th[data-rsort="${key}"] button`)?.focus({ preventScroll: true });
   };
-  document.getElementById('t-cond-rank').addEventListener('keydown', ev => {
-    const th = ev.target.closest('th[data-rsort]');
-    if(th && (ev.key === 'Enter' || ev.key === ' ')){ ev.preventDefault(); rankSort(th); }
-  });
   document.getElementById('t-cond-rank').addEventListener('click', ev => {
     const th = ev.target.closest('th[data-rsort]');
     if(th){ rankSort(th); return; }
     const tr = ev.target.closest('tr[data-id]'); if(!tr) return;
     st = statesOf(+tr.dataset.id);
     apply();
-    document.getElementById('cond').scrollIntoView({behavior:'smooth', block:'start'});
+    document.getElementById('cond').scrollIntoView(scrollOpts({block:'start'}));
   });
 
   const drawNote = () => { document.getElementById('cond-note').textContent =

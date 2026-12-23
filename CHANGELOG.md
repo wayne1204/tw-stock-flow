@@ -2,6 +2,13 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.9.3 — 2026-12-23
+
+- Add live US index futures & semiconductor cards (`ES=F`, `NQ=F`, `SOXX`, `TSM`) to 大盤今日 via `/api/us-market` Pages Function proxy, with clickable 1D / 1H ECharts candlestick drawers and CLS-free skeleton loading
+- Overhaul light-theme surfaces, borders, text, data colors, and dark-theme alert badges / hierarchy to meet WCAG AA contrast across all 5 pages, consolidating shared tokens into `common.css`
+- Improve accessibility and mobile polish: unified `:focus-visible` rings, keyboard-sortable `<th>` buttons on 籌碼排行 and 全市場回測, 24px/44px touch targets, `dvh` scroll bounds, `prefers-reduced-motion`, `<main>` landmarks and skip links
+- Upgrade ECharts to `6.1.0` (with SRI hashes and `outerBoundsMode: 'none'` stacked grid alignment) and jsdom to `31.3.0` (`npm audit`: 0 vulnerabilities), and add ESLint 10 + Ruff lint/syntax checks to `npm run lint` and CI
+
 ## v1.9.2 — 2026-12-23
 
 - Fetch TWSE and TPEx daily PE / PB / dividend yield and monthly 注意 / 處置 alerts back to 2017 in parallel across two exchange threads, with per-family TPEx circuit breakers

@@ -219,7 +219,7 @@
       show(i);
       // Bring the tiles back into view only when they have scrolled off.
       const g = document.querySelector('.groups');
-      if(g.getBoundingClientRect().bottom < 0) g.scrollIntoView({behavior:'smooth'});
+      if(g.getBoundingClientRect().bottom < 0) g.scrollIntoView(window.TWF.scrollOpts());
     }
   });
   backBtn.addEventListener('click', ()=>show(newest));
@@ -242,6 +242,10 @@
   mc.setView(mc.latest(initMonths));
   mc.render();
 
-  window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{ renderTiles(); mc.render(); });
+  window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{
+    renderTiles();
+    mc.render();
+    if(window.USMarket) window.USMarket.redraw();
+  });
   requestAnimationFrame(()=>mc.chart.resize());
 })();

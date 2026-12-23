@@ -1,19 +1,21 @@
 {
   "name": "tw-stock-flow",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "description": "TAIEX correction-wave analysis with turnover, foreign flow and margin-balance overlays",
   "private": true,
   "scripts": {
     "test": "node tests/js/run.js",
+    "lint": "node scripts/lint.js",
     "verify": "node scripts/verify.js",
     "serve": "python3 -m http.server 8000 --directory web",
     "bundle": "python3 pipeline/bundle.py"
   },
   "devDependencies": {
-    "echarts": "^5.5.1",
-    "jsdom": "^24.0.0"
+    "echarts": "6.1.0",
+    "eslint": "10.17.0",
+    "jsdom": "^31.3.0"
   },
   "comments": {
-    "devDependencies": "Only tests/js/render.test.js and tests/js/stock.test.js need these — they execute the pages in a headless DOM. The dashboard itself has no build step and no runtime dependencies; it loads ECharts from a CDN and opens straight from the filesystem. Without these installed the render suite reports SKIP and everything else still runs."
+    "devDependencies": "Used by the jsdom browser-integration test suites (render, today, stock, screener, market, ui-a11y) and `npm run lint` (eslint). The dashboard itself has no build step and no runtime dependencies; it loads ECharts 6.1.0 from jsDelivr CDN and opens straight from the filesystem. Without echarts/jsdom installed the DOM suites report SKIP and the pure-logic suites still run."
   }
 }

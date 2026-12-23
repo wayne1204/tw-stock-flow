@@ -15,7 +15,7 @@
 </script>
 <!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
      hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="css/common.css">
 <style>
   :root{
@@ -26,43 +26,20 @@
     --c-turnover:#3987e5;   /* Turnover value */
     --c-cum:#c98500;        /* Cumulative foreign net */
     --c-margin:#9085e9;     /* Margin balance */
-    --c-ma5:#f0efec; --c-ma20:#c98500; --c-ma60:#3987e5; --c-ma240:#d4679f;   /* same as stock.html */
-
-    /* Chrome shared by the stylesheet and the ECharts options. Every colour the
-       chart draws is read from this block at runtime via C(), so a palette edit
-       here reaches the chart too — there are no colour literals in the script. */
-    --row-hover:#20201d; --row-sel:#2b2320;
-    --axis-pointer:#6a6a60;
-    --zoom-track:#3a3a34; --zoom-track-on:#5a5a52; --zoom-fill:#2e2e28;
     --c-band-on:rgba(230,103,103,.30);   /* correction mask, selected episode */
     --band-label:#ffb4b4; --band-label-off:#8a6a6a;
-    --tag-bg:#3a2a1a; --tag-ink:#eda100; --tag-line:#5a4020;
-    --tag2-bg:#1e2a33; --tag2-ink:#6da7ec; --tag2-line:#26435e;
   }
-  /* Light theme: same roles, re-picked for a white surface (deeper hues so
-     lines and red/green bars keep their contrast). */
   :root[data-theme="light"]{
-    --axis-pointer:#8f8e84;
-    --zoom-track:#cfcdc4; --zoom-track-on:#a9a79d; --zoom-fill:#e6e4dc;
-
-    --c-index:#45443e; --c-turnover:#2468c4; --c-cum:#a86a00; --c-margin:#6a5bd6;
-    --c-ma5:#1b1b18; --c-ma20:#a86a00; --c-ma60:#2468c4; --c-ma240:#b2407c;
-    --row-hover:#f3f2ec; --row-sel:#fbeeee;
-    --c-band-on:rgba(209,60,60,.22); --band-label:#b02a2a; --band-label-off:#b08a8a;
-    --tag-bg:#fdf1dc; --tag-ink:#8a5a00; --tag-line:#eed6a8;
-    --tag2-bg:#e6f0fb; --tag2-ink:#1f5fae; --tag2-line:#bcd4ef;
+    --c-index:#34332d; --c-turnover:#2468c4; --c-cum:#915800; --c-margin:#6a5bd6;
+    --c-band-on:rgba(184,41,41,.22); --band-label:#9e2222; --band-label-off:#7a5c5c;
   }
-
-  .btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
-    padding:7px 13px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit}
-  .btn:hover{color:var(--ink);border-color:var(--ink-4)}
 
   /* ── KPI cards ──────────────────────────── */
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:12px;margin-bottom:20px}
-  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
-  .kpi .k{color:var(--ink-3);font-size:11.5px;letter-spacing:.02em}
-  .kpi .v{font-size:25px;font-weight:600;margin-top:5px;letter-spacing:-.02em}
-  .kpi .n{color:var(--ink-3);font-size:11.5px;margin-top:2px}
+  .kpi,.us-skel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 15px;box-shadow:var(--card-shadow)}
+  .kpi .k,.us-skel .k{color:var(--ink-3);font-size:12px;letter-spacing:.02em}
+  .kpi .v,.us-skel .v{font-size:25px;font-weight:600;margin-top:5px;letter-spacing:-.02em}
+  .kpi .n,.us-skel .n{color:var(--ink-3);font-size:12px;margin-top:2px}
 
   /* ── Charts ─────────────────────────────── */
 
@@ -72,14 +49,12 @@
   /* .seg's own background matches the panel, so lift it off with the page color */
   .panel-head .seg{background:var(--bg)}
   #chart{width:100%;height:900px}
-  .btn-sm{padding:3px 10px;font-size:13px;line-height:1.3}
   .panel-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
   .date-pick{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3);font-size:12px}
   .date-pick input{background:var(--bg);color:var(--ink);border:1px solid var(--line);
     border-radius:7px;padding:4px 8px;font:inherit;font-size:13px}
   .chart-wrap{position:relative}
   .chart-float{position:absolute;z-index:2;background:var(--bg)}
-  .seg-sm button{padding:2px 9px;font-size:12px}
   .legend{display:flex;flex-wrap:wrap;gap:16px;padding:6px 14px 10px;color:var(--ink-3);font-size:12px}
   .legend span{display:inline-flex;align-items:center;gap:6px}
 
@@ -91,14 +66,72 @@
   .group.g-flow{grid-column:span 12}
   .group h2{font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.04em;margin:0 0 7px 2px}
   .group .kpis{margin-bottom:0;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
-  .kpi .v.sm{font-size:20px}
+  .kpi .v.sm,.us-skel .v.sm{font-size:20px}
   .kpi .v .paren{font-size:.65em;font-weight:500;color:var(--ink-3);letter-spacing:0}
   .kpi .lag{color:var(--tag-ink)}
   .kpi a{color:var(--ink-2)}
   .kpi a:hover{color:var(--ink)}
 
+  /* ── US index futures & semiconductors (live, Plan B tile group) ── */
+  .us-market{margin-bottom:20px}
+  .us-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px 12px;
+    flex-wrap:wrap;margin:0 0 7px 2px}
+  .us-head h2{font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.04em;margin:0;
+    display:inline-flex;align-items:center;gap:7px}
+  .us-head-right{display:inline-flex;align-items:center;gap:10px;font-size:12px;color:var(--ink-3)}
+  .us-refresh{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-3);
+    border-radius:6px;min-height:24px;padding:3px 10px;font-size:12px;font-family:inherit;cursor:pointer}
+  .us-refresh:hover:not(:disabled):not([aria-disabled="true"]){color:var(--ink);border-color:var(--ink-4)}
+  .us-refresh:disabled,.us-refresh[aria-disabled="true"]{opacity:.5;cursor:default}
+  .us-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:0}
+  .us-kpis .us-card{min-height:124px}
+  button.us-card{appearance:none;font-family:inherit;color:inherit;text-align:left;width:100%;
+    cursor:pointer;transition:border-color .12s,background .12s;display:flex;flex-direction:column}
+  button.us-card:hover{border-color:var(--ink-4);background:var(--row-hover)}
+  button.us-card.active{border-color:var(--c-up);background:var(--surface-2);
+    box-shadow:var(--card-shadow), inset 0 -2px 0 var(--c-up)}
+  .us-skel{display:flex;flex-direction:column;pointer-events:none}
+  .us-card.us-skel .k,.us-card.us-skel .v,.us-card.us-skel .n{border-radius:4px;
+    background:linear-gradient(90deg,var(--surface-2) 25%,var(--line-2) 50%,var(--surface-2) 75%);
+    background-size:200% 100%;animation:us-shimmer 1.4s ease-in-out infinite}
+  .us-card.us-skel .k{width:62%}
+  .us-card.us-skel .v{width:54%}
+  .us-card.us-skel .n{width:72%}
+  .us-card.us-skel .n.us-sub{width:88%}
+  @keyframes us-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  @media (prefers-reduced-motion:reduce){
+    .us-card.us-skel .k,.us-card.us-skel .v,.us-card.us-skel .n{animation:none;background:var(--surface-2)}
+  }
+  .us-card .k{display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%}
+  .us-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .us-sym{color:var(--ink-3);font-size:12px;font-weight:400}
+  .us-badge{display:inline-flex;align-items:center;font-size:12px;font-weight:500;
+    padding:1px 6px;border-radius:4px;line-height:1.35;white-space:nowrap;flex:0 0 auto}
+  .us-badge.live{background:var(--tag2-bg);color:var(--tag2-ink);border:1px solid var(--tag2-line)}
+  .us-badge.ext{background:var(--tag-bg);color:var(--tag-ink);border:1px solid var(--tag-line)}
+  .us-badge.off{background:var(--surface-2);color:var(--ink-3);border:1px solid var(--line)}
+  .us-sub{display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:4px;width:100%}
+  .us-hint{color:var(--ink-3);font-size:12px;white-space:nowrap;flex:0 0 auto}
+  button.us-card.active .us-hint{color:var(--ink-2)}
+  .us-muted{color:var(--ink-3)}
+  .us-chart-panel{margin-top:12px;margin-bottom:0;padding:10px 10px 8px}
+  .us-chart-head{display:flex;justify-content:space-between;align-items:center;gap:10px;
+    flex-wrap:wrap;padding:2px 6px 8px}
+  .us-chart-meta{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .us-chart-title{font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+  .us-chart-quote{font-size:13.5px;color:var(--ink-2)}
+  .us-chart-tools{display:flex;align-items:center;gap:8px}
+  .us-chart-tools .seg{background:var(--bg)}
+  .us-chart-wrap{position:relative}
+  #us-chart{width:100%;height:380px}
+  .us-chart-status{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:color-mix(in srgb, var(--surface) 86%, transparent);color:var(--ink-2);
+    font-size:13px;border-radius:8px;z-index:3}
+  .us-chart-status[hidden]{display:none}
+  .us-chart-status.is-err{color:var(--err-ink)}
+
   /* ── Daily chip highlights (optional, from data/screener.js) ── */
-  .focus{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px 14px;margin-bottom:20px}
+  .focus{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px 14px;margin-bottom:20px;box-shadow:var(--card-shadow)}
   .focus-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px 14px;flex-wrap:wrap;margin-bottom:10px}
   .focus-head .breadth{color:var(--ink-3);font-size:12px}
   .focus-head a{color:var(--ink-2);font-size:12.5px;text-decoration:none}
@@ -107,17 +140,17 @@
   .focus-card{background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px}
   .focus-card h3{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 6px;
     font-size:12px;font-weight:500;color:var(--ink-3)}
-  .focus-card h3 a{color:var(--ink-3);text-decoration:none;font-size:11px}
+  .focus-card h3 a{color:var(--ink-3);text-decoration:none;font-size:12px}
   .focus-card h3 a:hover{color:var(--ink)}
   .focus-list{display:flex;flex-direction:column;gap:2px}
   .focus-row{display:flex;align-items:baseline;gap:6px;padding:4px 4px;border-radius:5px;
     color:var(--ink);text-decoration:none;font-size:12.5px}
   .focus-row:hover{background:var(--row-hover)}
-  .focus-row .code{color:var(--ink-3);font-size:11.5px;flex:0 0 auto}
+  .focus-row .code{color:var(--ink-3);font-size:12px;flex:0 0 auto}
   .focus-row .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .focus-row .chg{font-size:11.5px;flex:0 0 auto}
+  .focus-row .chg{font-size:12px;flex:0 0 auto}
   .focus-row .amt{font-weight:600;flex:0 0 auto;min-width:4.4em;text-align:right}
-  @media (max-width: 1100px){ .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media (max-width: 1100px){ .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))} .us-kpis{grid-template-columns:repeat(2,minmax(0,1fr))} }
   @media (min-width: 1100px){
     .group.g-index{grid-column:span 5}
     .group.g-flow{grid-column:span 7}
@@ -126,7 +159,6 @@
   }
 
   @media (max-width: 720px){
-    .btn{padding:7px 12px;font-size:13px}
     /* 回到最新交易日 only appears with a past session picked: full width, easy to hit */
     #btn-latest{width:100%;border-color:var(--ink-4);color:var(--ink)}
     .controls > div:has(> #btn-latest[hidden]){display:none}
@@ -138,30 +170,41 @@
        row is left half empty and the headline figure reads first. */
     .group .kpis > .kpi:first-child:nth-last-child(odd){grid-column:1 / -1}
     .group .kpis > .kpi:first-child:nth-last-child(odd) .v{font-size:26px}
-    .kpi{padding:10px 12px;border-radius:12px}
-    .kpi .v,.kpi .v.sm{font-size:20px;margin-top:3px}
-    .kpi .k{font-size:11.5px}
-    .kpi .n{font-size:11px;line-height:1.45}
+    .kpi,.us-skel{padding:10px 12px;border-radius:12px}
+    .kpi .v,.kpi .v.sm,.us-skel .v,.us-skel .v.sm{font-size:20px;margin-top:3px}
+    .kpi .k,.us-skel .k{font-size:12px}
+    .kpi .n,.us-skel .n{font-size:12px;line-height:1.45}
     .panel-head{padding:8px 8px 8px;gap:8px}
     .panel-head h2{width:100%}
     .panel-tools{gap:8px;width:100%;flex-wrap:wrap}
     .panel-tools #seg-range{width:100%;display:flex}
     .panel-tools #seg-range button{flex:1 1 0;text-align:center}
     .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
-    .date-pick input{min-width:0;width:100%;padding:6px 6px}
+    .date-pick input{min-width:0;width:100%;padding:6px 6px;font-size:16px;min-height:44px}
     .panel-tools .seg{flex:0 0 auto}
     .panel-tools .seg button{padding:6px 9px}
     .focus{padding:10px 12px 12px;margin-bottom:14px;border-radius:12px}
     .focus-grid{grid-template-columns:1fr;gap:8px}
-    .legend{gap:6px 12px;font-size:11px;padding:6px 8px 10px}
+    .us-market{margin-bottom:16px}
+    .us-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .us-kpis .us-card{min-height:152px}
+    .us-sub{flex-direction:column;gap:2px}
+    .us-chart-panel{padding:8px 6px 6px;border-radius:12px}
+    #us-chart{height:320px}
+    .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
+  }
+  @media (max-width: 720px), (pointer: coarse){
+    .us-refresh{min-height:44px;min-width:44px}
   }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <a class="skip-link" href="#main">跳至主要內容</a>
 
   <nav class="tabs" aria-label="頁面"><a href="index.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
 
+  <main id="main">
   <header>
     <div>
       <h1>台股大盤今日</h1>
@@ -174,6 +217,36 @@
   </header>
 
   <div id="app" hidden>
+    <section class="us-market" id="us-market" hidden aria-labelledby="h-us">
+      <div class="us-head">
+        <h2 id="h-us">美股期指與半導體（即時）<span class="us-badge live">23H</span></h2>
+        <div class="us-head-right">
+          <span class="num" id="us-meta"></span>
+          <button type="button" class="us-refresh" id="btn-us-refresh">重新整理</button>
+        </div>
+      </div>
+      <div class="kpis us-kpis" id="t-us"></div>
+      <div class="panel us-chart-panel" id="us-chart-panel" hidden>
+        <div class="us-chart-head">
+          <div class="us-chart-meta">
+            <span class="us-chart-title" id="us-chart-title"></span>
+            <span class="us-chart-quote" id="us-chart-quote"></span>
+          </div>
+          <div class="us-chart-tools">
+            <div class="seg seg-sm" id="seg-us-tf" role="group" aria-label="美股 K 線週期">
+              <button type="button" data-v="1d" aria-pressed="true">日 K</button>
+              <button type="button" data-v="1h" aria-pressed="false">1 小時 K</button>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-us-close" aria-label="關閉美股 K 線圖">✕</button>
+          </div>
+        </div>
+        <div class="us-chart-wrap">
+          <div id="us-chart"></div>
+          <div class="us-chart-status" id="us-chart-status" hidden role="status"></div>
+        </div>
+      </div>
+    </section>
+
     <div class="groups">
       <section class="group g-index" aria-labelledby="h-index">
         <h2 id="h-index">指數與量能</h2>
@@ -263,11 +336,7 @@
         <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
         分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
         與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
-        <p><strong>週 K</strong>：每根為一個日曆週，開高低收取該週第一個開盤、最高、最低與最後一個收盤；
-        成交金額與法人買賣超為週合計，融資餘額、維持率與期貨未平倉取該週最後一筆；均線以週計（MA5 = 5 週）。
-        本週尚未結束時，最後一根為至今的部分週。</p>
-        <p>點選圖上任一交易日，卡片即改為顯示該日的數據（週 K 為該週最後一個交易日）；按「回到最新交易日」返回。</p>
-        <p>各卡片顯示該項目最新一筆資料；若晚於最新交易日公布（例如維持率），卡片會標出資料日期。</p>
+        <p><strong>美股期指與半導體</strong>：透過站台即時代理顯示標普 500 期指（<code>ES=F</code>）、那斯達克 100 期指（<code>NQ=F</code>，CME 近 23 小時交易）、費半 ETF（<code>SOXX</code>）與台積電 ADR（<code>TSM</code>）；點任一卡片可展開日 K（1 年）與 1 小時 K（近 1 個月，含盤前／盤後）走勢，時間以台北時間顯示，漲跌顏色依台股慣例（紅漲綠跌），不隨下方歷史交易日切換。離線單檔版自動隱藏。</p>
         <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
         <p>資料來源：臺灣證券交易所（加權指數日 K、市場成交資訊、三大法人買賣金額、信用交易統計）、
         臺灣期貨交易所（三大法人區分各期貨契約）。金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
@@ -277,6 +346,7 @@
   </div>
 
   <div id="error" class="err" hidden></div>
+  </main>
 </div>
 
 <script src="data/taiex-daily.js"></script>
@@ -285,6 +355,7 @@
 <script src="data/screener.js"></script>
 <script src="js/common.js"></script>
 <script src="js/market-chart.js"></script>
+<script src="js/us-market.js"></script>
 <script src="js/today.js"></script>
 </body>
 </html>

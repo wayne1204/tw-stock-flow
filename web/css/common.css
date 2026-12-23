@@ -12,37 +12,85 @@
  * by position above/below the zero line - colour is never the sole carrier.
  */
 :root{
-  --bg:#12120f;
-  --surface:#1a1a19;
-  --surface-2:#232320;
-  --line:#33332e;
-  --ink:#f0efec;
-  --ink-2:#c3c2b7;
-  --ink-3:#8a897e;
+  --bg:#11110e;
+  --surface:#1b1b19;
+  --surface-2:#262622;
+  --line:#3a3a34;
+  --line-2:#2c2c26;
+  --ink:#f2f1ed;
+  --ink-2:#cbc9be;
+  --ink-3:#99988c;
+  --ink-4:#6b6a60;
   --c-up:#e66767;
   --c-down:#1baf7a;
-  --line-2:#26261f;
-  --ink-4:#4a4a44;
   --err-bg:#2b1a1a;
   --err-line:#5a2a2a;
   --err-ink:#f0c0c0;
+  --card-shadow:none;
+  --focus-ring:#5b9cf5;
+  --row-hover:#242420;
+  --row-sel:#312422;
+  --axis-pointer:#6a6a60;
+  --zoom-track:#4c4c45;
+  --zoom-track-on:#78776c;
+  --zoom-fill:#2a2a24;
+  --c-ma5:#f0efec;
+  --c-ma20:#c98500;
+  --c-ma60:#3987e5;
+  --c-ma240:#d4679f;
+  --tag-bg:#3a2a1a;
+  --tag-ink:#eda100;
+  --tag-line:#5a4020;
+  --tag2-bg:#1e2a33;
+  --tag2-ink:#6da7ec;
+  --tag2-line:#26435e;
+  --notice-bg:color-mix(in srgb, #f59e0b 16%, transparent);
+  --notice-ink:#fbbf24;
+  --notice-line:color-mix(in srgb, #f59e0b 40%, transparent);
+  --punish-bg:color-mix(in srgb, #ef4444 18%, transparent);
+  --punish-ink:#f87171;
+  --punish-line:color-mix(in srgb, #ef4444 45%, transparent);
   color-scheme:dark;
 }
 :root[data-theme="light"]{
-  --bg:#f6f5f1;
-  --surface:#ffffff;
-  --surface-2:#efeee8;
-  --line:#dddbd2;
-  --ink:#1b1b18;
-  --ink-2:#45443e;
-  --ink-3:#6f6e65;
-  --c-up:#d13c3c;
-  --c-down:#0e8a5c;
-  --line-2:#eeede7;
-  --ink-4:#b9b8ae;
+  --bg:#eceae2;
+  --surface:#fbfaf7;
+  --surface-2:#e3e0d6;
+  --line:#c6c3b6;
+  --line-2:#dad7cb;
+  --ink:#161613;
+  --ink-2:#34332d;
+  --ink-3:#57564d;
+  --ink-4:#737167;
+  --c-up:#b82929;
+  --c-down:#097049;
   --err-bg:#fdeeee;
   --err-line:#f0c4c4;
   --err-ink:#8a2222;
+  --card-shadow:0 1px 2px rgba(27,27,24,.05);
+  --focus-ring:#174f96;
+  --row-hover:#f3f2ec;
+  --row-sel:#fbeeee;
+  --axis-pointer:#737167;
+  --zoom-track:#a8a599;
+  --zoom-track-on:#6f6d63;
+  --zoom-fill:#dddad0;
+  --c-ma5:#161613;
+  --c-ma20:#915800;
+  --c-ma60:#2468c4;
+  --c-ma240:#b2407c;
+  --tag-bg:#f7e7c8;
+  --tag-ink:#7a4b00;
+  --tag-line:#dfc086;
+  --tag2-bg:#dde9f7;
+  --tag2-ink:#174f96;
+  --tag2-line:#9ec0e6;
+  --notice-bg:color-mix(in srgb, #f59e0b 16%, transparent);
+  --notice-ink:#8a4200;
+  --notice-line:color-mix(in srgb, #f59e0b 40%, transparent);
+  --punish-bg:color-mix(in srgb, #ef4444 10%, transparent);
+  --punish-ink:#b82929;
+  --punish-line:color-mix(in srgb, #ef4444 45%, transparent);
   color-scheme:light;
 }
 *{box-sizing:border-box}
@@ -53,6 +101,11 @@ body{
   font-size:14px; line-height:1.5;
   -webkit-font-smoothing:antialiased;
 }
+a,button,select,summary,[role="button"]{touch-action:manipulation}
+.skip-link{position:absolute;left:-9999px;top:0;z-index:100;
+  background:var(--surface);color:var(--ink);border:1px solid var(--line);
+  border-radius:8px;padding:10px 16px;font-size:14px;font-weight:600;text-decoration:none}
+.skip-link:focus,.skip-link:focus-visible{left:12px;top:12px}
 .num{font-variant-numeric:tabular-nums; font-feature-settings:"tnum" 1}
 .wrap{max-width:1500px;margin:0 auto;padding:20px 22px 60px}
 header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;
@@ -65,26 +118,39 @@ h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
 /* Page tabs: the pages are siblings, so the switch sits above every header
    in the same place, sized like a control rather than a footnote. */
 .tabs{display:flex;gap:4px;margin:0 0 16px;padding:4px;width:max-content;max-width:100%;
-  background:var(--surface);border:1px solid var(--line);border-radius:10px}
+  background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--card-shadow)}
 .tabs a{display:inline-flex;align-items:center;gap:7px;padding:8px 18px;border-radius:7px;
   color:var(--ink-2);text-decoration:none;font-size:14.5px;font-weight:500;white-space:nowrap;
   transition:background .12s,color .12s}
 .tabs a:hover{color:var(--ink);background:var(--surface-2)}
 .tabs a[aria-current="page"]{color:var(--ink);background:var(--surface-2);
   box-shadow:inset 0 0 0 1px var(--line), inset 0 -2px 0 var(--c-up)}
-.tabs a:focus-visible{outline:2px solid var(--ink-3);outline-offset:1px}
 .tabs svg{flex:0 0 auto}
 .controls{display:flex;flex-wrap:wrap;gap:18px;align-items:center}
-.ctrl-label{color:var(--ink-3);font-size:11px;text-transform:uppercase;letter-spacing:.06em;
+.ctrl-label{color:var(--ink-3);font-size:12px;text-transform:uppercase;letter-spacing:.06em;
   display:block;margin-bottom:5px}
+.btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+  padding:5px 10px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit;line-height:1.3;
+  min-height:24px;min-width:24px}
+.btn:hover:not(:disabled){color:var(--ink);border-color:var(--ink-4)}
+.btn:disabled,.seg button:disabled{opacity:.48;cursor:default}
+.btn-sm{padding:3px 10px;font-size:13px;line-height:1.3;min-height:24px;min-width:24px}
+.btn-xs{padding:2px 7px;font-size:12px;border-radius:5px;min-height:24px;min-width:24px}
 .seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:2px}
 .seg button{
   appearance:none;border:0;background:transparent;color:var(--ink-2);
   padding:5px 11px;font-size:13px;border-radius:5px;cursor:pointer;
-  font-variant-numeric:tabular-nums;font-family:inherit;transition:background .12s,color .12s}
+  font-variant-numeric:tabular-nums;font-family:inherit;transition:background .12s,color .12s;
+  min-height:24px;min-width:24px}
 .seg button:hover{color:var(--ink)}
 .seg button[aria-pressed="true"]{background:var(--surface-2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 6px 4px;margin-bottom:20px}
+.seg-sm button{min-height:24px;padding:3px 9px;font-size:12px}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:not([tabindex="-1"]):focus-visible,
+.btn:focus-visible,.seg button:focus-visible,.chip:focus-visible,.pchip:focus-visible,.icon-btn:focus-visible,.tabs a:focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;
+}
+.seg button:focus-visible,th button:focus-visible,tbody tr:focus-visible{outline-offset:-2px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 6px 4px;margin-bottom:20px;box-shadow:var(--card-shadow)}
 .dot{width:9px;height:9px;border-radius:2px;display:inline-block}
 h2{font-size:15px;font-weight:600;margin:0}
 .neg{color:var(--c-down)}
@@ -109,6 +175,15 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;
+    scroll-behavior:auto !important;
+  }
+}
+
 /* ── Phone ─────────────────────────────────────────────────────────
    One layout for every page at 720px and under: page tabs move to a bar
    along the bottom edge (in thumb reach, and off the top of the screen the
@@ -116,6 +191,7 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
    controls get finger-sized targets. Pages add their own rules after this. */
 @media (max-width: 720px){
   :root{--tabbar-h:58px}
+  html{scroll-padding-top:16px;scroll-padding-bottom:calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom))}
   body{font-size:13.5px}
   .wrap{position:relative;padding:14px 12px calc(var(--tabbar-h) + 28px + env(safe-area-inset-bottom))}
 
@@ -126,7 +202,7 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
     -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
   .tabs a{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:3px;
     height:calc(var(--tabbar-h) - 8px);padding:0 2px;border-radius:8px;
-    font-size:11px;font-weight:500;color:var(--ink-3)}
+    font-size:12px;font-weight:500;color:var(--ink-3)}
   .tabs a:hover{background:transparent}
   .tabs svg{display:block;width:20px;height:20px}
   .tabs a[aria-current="page"]{color:var(--ink);background:transparent;box-shadow:none;position:relative}
@@ -135,14 +211,14 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
   .tabs a[aria-current="page"] svg{color:var(--c-up)}
 
   header{gap:10px;padding-bottom:12px;margin-bottom:14px;align-items:stretch}
-  header > div:first-child{padding-right:48px;min-width:0}
+  header > div:first-child{padding-right:56px;min-width:0}
   h1{font-size:18px;line-height:1.35}
-  .sub,.stale{font-size:11.5px}
+  .sub,.stale{font-size:12px}
 
   /* The theme button: a round glyph in the top-right corner of the page */
   .controls > div:has(> #btn-theme){position:absolute;top:12px;right:12px;margin:0}
   .controls > div:has(> #btn-theme) .ctrl-label{display:none}
-  #btn-theme{width:36px;height:36px;padding:0;border-radius:50%;display:inline-flex;
+  #btn-theme{width:44px;height:44px;padding:0;border-radius:50%;display:inline-flex;
     align-items:center;justify-content:center;font-size:15px}
   #btn-theme .lbl{display:none}
 
@@ -150,10 +226,15 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
   /* A segmented control never wraps or overflows the page: it scrolls */
   .seg{max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .seg::-webkit-scrollbar{display:none}
-  .seg button{padding:7px 11px;font-size:13px;white-space:nowrap;flex:0 0 auto;min-height:34px}
-  .seg-sm button{min-height:0}
+  .seg button{padding:7px 11px;font-size:13px;white-space:nowrap;flex:0 0 auto}
 
   .panel{padding:4px 2px 2px;border-radius:12px}
   footer{margin-top:18px}
   details.notes > summary{padding:10px 0}
+}
+
+@media (max-width: 720px), (pointer: coarse){
+  .btn,.btn-sm,.btn-xs,.seg button,.seg-sm button,.chip,.pchip{min-height:44px;min-width:44px}
+  details.notes > summary{min-height:44px;display:inline-flex;align-items:center}
+  .chart-float.seg-sm button{min-width:44px;min-height:44px;padding:4px 6px}
 }

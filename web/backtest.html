@@ -14,14 +14,10 @@
 </script>
 <!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
      hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="css/common.css">
 <style>
   [hidden]{display:none !important}
-
-  .btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
-    padding:5px 10px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit;line-height:1.3}
-  .btn:hover{color:var(--ink);border-color:var(--ink-4)}
 
   .panel-head{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;
     flex-wrap:wrap;padding:6px 10px 10px}
@@ -31,10 +27,10 @@
 
   table{border-collapse:collapse;width:100%;font-size:13px}
   th,td{padding:7px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
-  th{color:var(--ink-3);font-weight:500;font-size:11.5px;background:var(--surface-2)}
+  th{color:var(--ink-3);font-weight:500;font-size:12px;background:var(--surface-2)}
   th:first-child,td:first-child{text-align:left}
   tbody tr:last-child td{border-bottom:0}
-  .tbl{border:1px solid var(--line);border-radius:8px;overflow-x:auto;margin:0 10px 10px}
+  .tbl{border:1px solid var(--line);border-radius:8px;overflow-x:auto;margin:0 10px 10px;box-shadow:var(--card-shadow)}
 
   .muted{color:var(--ink-3)}
 
@@ -59,30 +55,32 @@
   .cond-head h3{margin:0 0 4px;font-size:15px;color:var(--ink)}
   .cond-meta{color:var(--ink-3);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
   .cond-meta .defs{flex-basis:100%;color:var(--ink-3);font-size:12px}
-  .badge{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:11.5px;color:var(--ink-2)}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:12px;color:var(--ink-2)}
   .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 6px}
-  .tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 13px}
-  .tile.dim{opacity:.6}
+  .tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 13px;box-shadow:var(--card-shadow)}
+  .tile.dim{opacity:.72}
   .tile-h{display:flex;justify-content:space-between;color:var(--ink-3);font-size:12px;margin-bottom:6px}
   .tile-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .tile-val{font-size:22px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.2}
-  .tile-base{color:var(--ink-3);font-size:11.5px;margin-top:2px}
+  .tile-base{color:var(--ink-3);font-size:12px;margin-top:2px}
   .tile-foot{border-top:1px solid var(--line-2);margin-top:8px;padding-top:6px;color:var(--ink-3);font-size:12px;line-height:1.7}
   .tile-foot b{font-weight:600}
-  .tt{display:inline-block;border-radius:4px;padding:0 5px;font-size:11.5px;color:var(--ink-3);border:1px solid var(--line-2)}
+  .tt{display:inline-block;border-radius:4px;padding:0 5px;font-size:12px;color:var(--ink-3);border:1px solid var(--line-2)}
   .tt.edge{color:var(--ink-2);border-color:var(--ink-4)}
   .tt.strong{color:var(--ink);border-color:var(--ink-2);font-weight:600}
   .sub-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:14px 0 6px}
   .sub-head h3{margin:0;font-size:13.5px;color:var(--ink-2);font-weight:600}
   #cond .tbl{margin:0 0 6px}
   .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-  .chip.stock span{font-size:11.5px}
-  .chip .new{font-style:normal;font-size:10.5px;color:var(--c-up);border:1px solid var(--c-up);border-radius:4px;padding:0 3px}
+  .chip.stock span{font-size:12px}
+  .chip .new{font-style:normal;font-size:12px;color:var(--c-up);border:1px solid var(--c-up);border-radius:4px;padding:0 3px}
   table.rank tbody tr{cursor:pointer}
-  table.rank th[data-rsort]{cursor:pointer;user-select:none}
-  table.rank th[data-rsort]:hover,table.rank th[aria-sort]{color:var(--ink)}
-  table.rank th[aria-sort="descending"]::after{content:" ▼";font-size:9px}
-  table.rank th[aria-sort="ascending"]::after{content:" ▲";font-size:9px}
+  table.rank th[data-rsort]{padding:0;user-select:none}
+  table.rank th[data-rsort] button{appearance:none;background:transparent;border:0;color:inherit;font:inherit;
+    text-align:inherit;white-space:nowrap;width:100%;min-height:24px;padding:7px 10px;cursor:pointer}
+  table.rank th[data-rsort] button:hover,table.rank th[aria-sort]{color:var(--ink)}
+  table.rank th[aria-sort="descending"] button::after{content:" ▼";font-size:12px}
+  table.rank th[aria-sort="ascending"] button::after{content:" ▲";font-size:12px}
   table.rank tbody tr:hover td,table.rank tr.cur td{background:var(--surface-2)}
   .cond-note{color:var(--ink-3);font-size:12px;line-height:1.7;padding:4px 10px 6px;margin:0}
   .today-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px}
@@ -97,12 +95,12 @@
   .stock-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:0 10px 12px}
   .stock-pick input{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:7px;
     padding:5px 10px;font:inherit;font-size:13px;width:20em;max-width:100%}
-  .stock-pick input:focus{outline:none;border-color:var(--ink-3)}
+  .stock-pick input:focus{border-color:var(--ink-3)}
   .cond-size-off .cond-dim.size .seg{opacity:.45;pointer-events:none}
-  .cond-stock{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0 8px;background:var(--surface)}
+  .cond-stock{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0 8px;background:var(--surface);box-shadow:var(--card-shadow)}
   .cond-stock .sub-head{margin-top:0}
   .cond-stock .tbl{margin:0 0 8px}
-  .cond-stock td small{color:var(--ink-3);font-size:11px;margin-left:4px}
+  .cond-stock td small{color:var(--ink-3);font-size:12px;margin-left:4px}
   .stock-link{color:var(--ink-2);font-size:12.5px;text-decoration:none}
   .stock-link:hover{color:var(--ink);text-decoration:underline}
 
@@ -121,16 +119,22 @@
     .cond-res{padding:12px 8px 4px}
     .cond-rank{padding:0 8px}
     .tile-val{font-size:21px}
+    .stock-pick input{font-size:16px;min-height:44px;width:100%}
     th,td{padding:5px 6px;font-size:12px}
     .tbl{margin:0 4px 8px}
     #cond .tbl{margin:0 0 6px}
+  }
+  @media (max-width: 720px), (pointer: coarse){
+    table.rank th[data-rsort] button{min-height:44px;padding:5px 6px}
   }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <a class="skip-link" href="#main">跳至主要內容</a>
   <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
 
+  <main id="main">
   <header>
     <div>
       <h1>全市場回測 · 籌碼條件與後續報酬</h1>
@@ -200,6 +204,7 @@
   </div>
 
   <div id="error" class="err" hidden></div>
+  </main>
 </div>
 
 <script src="data/market-backtest.js"></script>

@@ -19,7 +19,7 @@
  */
 (function(){
   "use strict";
-  const { alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, segHandler, touchPan } = window.TWF;
+  const { alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, isCoarse, segHandler, touchPan } = window.TWF;
 
   // Individual positions get a margin call below this; the market-wide ratio
   // nearing it is when forced selling shows up.
@@ -250,7 +250,8 @@
 
     function layout(){
       const narrow = isNarrow();
-      const gap    = narrow ? 42  : 34;      // room for each panel's title above the top y-tick
+      const coarse = isCoarse ? isCoarse() : false;
+      const gap    = (narrow || coarse) ? 62 : 34; // room for each panel's title (and 44px float controls on narrow/coarse)
       const top0   = narrow ? 30  : 28;
       const foot   = narrow ? 34  : 44;      // room for the zoom slider
       let mainH = 190, subH = 70;
@@ -272,7 +273,7 @@
         top += h + gap;
       }
       return {
-        grids, narrow,
+        grids, narrow, coarse,
         left:  narrow ? 46 : 70,
         right: narrow ? 12 : 26,
         totalH: top + foot
@@ -465,7 +466,7 @@
           text: panelTitle(i, g.name), left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
           textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}
         })),
-        grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
+        grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height, outerBoundsMode:'none'})),
         ...(showMa() ? {legend: maLegend()} : {}),
         xAxis: NAMES.map((_,i)=>axisCommon(i)),
         yAxis: NAMES.map((_,i)=>valCommon(i)),
@@ -548,12 +549,13 @@
       chart.setOption(opt, {notMerge:true});
 
       // Pin the 法人 control to the right end of the daily-flow panel's title row.
+      const floatOff = (L.narrow || L.coarse) ? 54 : 31;
       const deskSeg = document.getElementById(ids.desk);
-      deskSeg.style.top   = (L.grids[FLOW].top - 31) + 'px';
+      deskSeg.style.top   = (L.grids[FLOW].top - floatOff) + 'px';
       deskSeg.style.right = L.right + 'px';
       // ...and the ETF switch on the first margin panel's, covering all three.
       const etfSeg = document.getElementById(ids.etf);
-      etfSeg.style.top   = (L.grids[MGN_CHG].top - 31) + 'px';
+      etfSeg.style.top   = (L.grids[MGN_CHG].top - floatOff) + 'px';
       etfSeg.style.right = L.right + 'px';
       syncStartInput();
       if(opts.afterRender) opts.afterRender();
@@ -649,12 +651,12 @@
     // the old desktop margins on a phone. On desktop the panel heights follow
     // the window height, so a change there rebuilds too. Debounced because
     // rotation fires a burst.
-    let wasNarrow = isNarrow(), rzTimer = null;
+    let wasNarrow = isNarrow(), wasCoarse = isCoarse ? isCoarse() : false, rzTimer = null;
     window.addEventListener('resize', ()=>{
       clearTimeout(rzTimer);
       rzTimer = setTimeout(()=>{
-        const now = isNarrow();
-        if(now !== wasNarrow){ wasNarrow = now; render(); }
+        const now = isNarrow(), nowCoarse = isCoarse ? isCoarse() : false;
+        if(now !== wasNarrow || nowCoarse !== wasCoarse){ wasNarrow = now; wasCoarse = nowCoarse; render(); }
         else if(layout().totalH !== L.totalH) render();
         else chart.resize();
       }, 150);

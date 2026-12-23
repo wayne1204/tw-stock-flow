@@ -37,7 +37,7 @@ module.exports = {
 
     // 2. wrangler.toml crons stay in lockstep with CRON_TO_RUN
     const toml = fs.readFileSync(path.join(ROOT, "worker", "wrangler.toml"), "utf8");
-    const cronsBlock = (toml.match(/crons\s*=\s*\[([\s\S]*?)\]/) || [, ""])[1];
+    const cronsBlock = (toml.match(/crons\s*=\s*\[([\s\S]*?)\]/) || [null, ""])[1];
     const tomlCrons = [...cronsBlock.matchAll(/"([^"]+)"/g)].map(m => m[1]);
     t.eq(
       "wrangler.toml crons match CRON_TO_RUN keys",

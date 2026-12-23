@@ -1,0 +1,451 @@
+/**
+ * US market proxy backend (server/us-market.mjs, served by functions/api/us-market.js).
+ *
+ * Exercises market-state derivation, Yahoo Finance payload parsing (including
+ * intra-hour live tick folding and never using chartPreviousClose as prevClose),
+ * allowlist validation, failover, partial failures and cache headers — all with
+ * injected mock fetch, zero network access.
+ */
+"use strict";
+
+const path = require("path");
+const { pathToFileURL } = require("url");
+
+const ORIGIN = "https://atlas.example";
+
+function yahooPayload({
+  symbol = "ES=F",
+  isCMEFuture = false,
+  instrumentType = "EQUITY",
+  regularMarketPrice = 100,
+  fulldayPrice = null,
+  fulldayChange = null,
+  fulldayChangePercent = null,
+  regularMarketChangePercent = null,
+  hasPrePostMarketData = null,
+  previousClose = 98,
+  chartPreviousClose = 80,
+  regularMarketTime = 1797950000,
+  currentTradingPeriod = null,
+  timestamps = [1797940800, 1797944400],
+  opens = [98.5, 99.0],
+  highs = [99.5, 100.5],
+  lows = [98.0, 98.8],
+  closes = [99.0, 100.0],
+  volumes = [1000, 2000],
+} = {}) {
+  const finiteHighs = highs.filter(Number.isFinite);
+  const finiteLows = lows.filter(Number.isFinite);
+  const meta = {
+    symbol,
+    currency: "USD",
+    instrumentType,
+    isCMEFuture,
+    regularMarketPrice,
+    previousClose,
+    chartPreviousClose,
+    regularMarketTime,
+    regularMarketDayHigh: finiteHighs.length ? Math.max(...finiteHighs) : regularMarketPrice,
+    regularMarketDayLow: finiteLows.length ? Math.min(...finiteLows) : regularMarketPrice,
+    currentTradingPeriod: currentTradingPeriod || {
+      pre:     { start: 1797930000, end: 1797949800 },
+      regular: { start: 1797949800, end: 1797973200 },
+      post:    { start: 1797973200, end: 1797987600 },
+    },
+  };
+  if (fulldayPrice !== null) meta.fulldayPrice = fulldayPrice;
+  if (fulldayChange !== null) meta.fulldayChange = fulldayChange;
+  if (fulldayChangePercent !== null) meta.fulldayChangePercent = fulldayChangePercent;
+  if (regularMarketChangePercent !== null) meta.regularMarketChangePercent = regularMarketChangePercent;
+  if (hasPrePostMarketData !== null) meta.hasPrePostMarketData = hasPrePostMarketData;
+  return {
+    chart: {
+      result: [{
+        meta,
+        timestamp: timestamps,
+        indicators: {
+          quote: [{ open: opens, high: highs, low: lows, close: closes, volume: volumes }],
+        },
+      }],
+      error: null,
+    },
+  };
+}
+
+function mockRes(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+module.exports = {
+  name: "us-market backend — Yahoo parser, allowlist, failover & cache",
+
+  async run(t) {
+    const mod = await import(pathToFileURL(path.join(__dirname, "..", "..", "server", "us-market.mjs")).href);
+    const { deriveMarketState, parseChartPayload, handleUsMarket, SYMBOLS } = mod;
+
+    t.eq("allowlist covers ES=F, NQ=F, SOXX, TSM",
+      SYMBOLS.map(s => s.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
+
+    // ── Market state derivation ──────────────────────────────────────────
+    const futMeta = {
+      isCMEFuture: true,
+      instrumentType: "FUTURE",
+      regularMarketTime: 1797950000,
+      currentTradingPeriod: { regular: { start: 1797915600, end: 1798001940 } },
+    };
+    t.eq("CME future during session is futures", deriveMarketState(futMeta, 1797950500), "futures");
+    t.eq("CME future inside 24h regular window with >900s stale tick is closed (M3)",
+      deriveMarketState(futMeta, 1797951000), "closed");
+    t.eq("CME future after session with stale tick is closed", deriveMarketState(futMeta, 1798010000), "closed");
+
+    const eqMeta = {
+      isCMEFuture: false,
+      instrumentType: "ETF",
+      currentTradingPeriod: {
+        pre:     { start: 1797930000, end: 1797949800 },
+        regular: { start: 1797949800, end: 1797973200 },
+        post:    { start: 1797973200, end: 1797987600 },
+      },
+    };
+    t.eq("equity pre-market",  deriveMarketState(eqMeta, 1797940000), "pre");
+    t.eq("equity regular",     deriveMarketState(eqMeta, 1797955000), "regular");
+    t.eq("equity post-market", deriveMarketState(eqMeta, 1797980000), "post");
+    t.eq("equity closed",      deriveMarketState(eqMeta, 1797995000), "closed");
+
+    // ── Payload parsing: tick folding & previousClose rules ──────────────
+    {
+      const raw = yahooPayload({
+        symbol: "ES=F",
+        isCMEFuture: true,
+        instrumentType: "FUTURE",
+        regularMarketPrice: 6042.5,
+        fulldayPrice: 6042.5,
+        previousClose: 6018.25,
+        chartPreviousClose: 5800.0,
+        timestamps: [1797944400, 1797948000, 1797950100],
+        opens:  [6010, 6020, 6042.5],
+        highs:  [6025, 6035, 6042.5],
+        lows:   [6008, 6018, 6042.5],
+        closes: [6020, 6030, 6042.5],
+        volumes: [12000, 18000, 0],
+      });
+      const parsed = parseChartPayload(raw, { symbol: "ES=F", interval: "1h", nowSec: 1797950200 });
+      t.eq("1h folds trailing intra-hour zero-volume live tick into current bar", parsed.bars.length, 2);
+      t.eq("folded bar updates close and high",
+        [parsed.bars[1].o, parsed.bars[1].h, parsed.bars[1].l, parsed.bars[1].c],
+        [6020, 6042.5, 6018, 6042.5]);
+      t.eq("change uses previousClose (not chartPreviousClose)", parsed.quote.change, 24.25);
+      t.ok("changePct matches previousClose basis",
+        Math.abs(parsed.quote.changePct - (24.25 / 6018.25) * 100) < 0.001, parsed.quote.changePct);
+    }
+
+    // 1d without meta.previousClose falls back to second-to-last daily bar, never chartPreviousClose
+    {
+      const raw = yahooPayload({
+        symbol: "SOXX",
+        regularMarketPrice: 140,
+        previousClose: null,
+        chartPreviousClose: 220,
+        timestamps: [1797777000, 1797863400, 1797949800],
+        opens:  [150, 148, 141],
+        highs:  [152, 149, 142],
+        lows:   [147, 145, 139],
+        closes: [148, 147.5, 140],
+        volumes: [100, 200, 300],
+      });
+      const parsed = parseChartPayload(raw, { symbol: "SOXX", interval: "1d", nowSec: 1797955000 });
+      t.eq("1d falls back to penultimate bar close when meta.previousClose is null",
+        parsed.quote.previousClose, 147.5);
+      t.eq("1d change is computed from penultimate bar close", parsed.quote.change, -7.5);
+    }
+
+    // Null OHLC bars are skipped cleanly
+    {
+      const raw = yahooPayload({
+        symbol: "TSM",
+        timestamps: [1797940800, 1797944400, 1797948000],
+        opens:  [190, null, 192],
+        highs:  [192, null, 195],
+        lows:   [189, null, 191],
+        closes: [191, null, 194],
+        volumes: [1000, null, 2000],
+      });
+      const parsed = parseChartPayload(raw, { symbol: "TSM", interval: "1h", nowSec: 1797955000 });
+      t.eq("null OHLC bars are dropped", parsed.bars.length, 2);
+    }
+
+    // H1: pre, post, and closed extended-hours quotes use fulldayChange/fulldayChangePercent (or fulldayPrice - regularPrice)
+    // while regularChange/regularChangePct stay anchored to regularPrice - previousClose
+    {
+      const preRaw = yahooPayload({
+        symbol: "TSM",
+        previousClose: 195,
+        regularMarketPrice: 196,
+        fulldayPrice: 199,
+        fulldayChange: 3,
+        fulldayChangePercent: 1.5306,
+        hasPrePostMarketData: true,
+        regularMarketTime: 1797940000,
+      });
+      const pre = parseChartPayload(preRaw, { symbol: "TSM", interval: "1h", nowSec: 1797940000 }).quote;
+      t.eq("H1 pre-market: state, price, change, changePct use extended-hours deltas",
+        [pre.state, pre.price, pre.change, pre.changePct], ["pre", 199, 3, 1.5306]);
+      t.eq("H1 pre-market: regularChange/regularChangePct remain regularPrice - previousClose",
+        [pre.regularPrice, pre.regularChange, pre.regularChangePct], [196, 1, 0.5128]);
+
+      const postRaw = yahooPayload({
+        symbol: "SOXX",
+        previousClose: 230,
+        regularMarketPrice: 228,
+        fulldayPrice: 226.5,
+        fulldayChange: -1.5,
+        fulldayChangePercent: -0.6579,
+        hasPrePostMarketData: true,
+        regularMarketTime: 1797980000,
+      });
+      const post = parseChartPayload(postRaw, { symbol: "SOXX", interval: "1h", nowSec: 1797980000 }).quote;
+      t.eq("H1 post-market: state, price, change, changePct use extended-hours deltas",
+        [post.state, post.price, post.change, post.changePct], ["post", 226.5, -1.5, -0.6579]);
+      t.eq("H1 post-market: regularChange/regularChangePct remain regularPrice - previousClose",
+        [post.regularPrice, post.regularChange, post.regularChangePct], [228, -2, -0.8696]);
+
+      const closedRaw = yahooPayload({
+        symbol: "TSM",
+        previousClose: 195,
+        regularMarketPrice: 200,
+        fulldayPrice: 202,
+        hasPrePostMarketData: true,
+        regularMarketTime: 1797995000,
+      });
+      const closed = parseChartPayload(closedRaw, { symbol: "TSM", interval: "1h", nowSec: 1797995000 }).quote;
+      t.eq("H1 closed fallback: change falls back to fulldayPrice - regularPrice when fulldayChange* absent",
+        [closed.state, closed.price, closed.change, closed.changePct], ["closed", 202, 2, 1]);
+      t.eq("H1 closed fallback: regularChange/regularChangePct remain regularPrice - previousClose",
+        [closed.regularPrice, closed.regularChange, closed.regularChangePct], [200, 5, 2.5641]);
+    }
+
+    // H2: 1d with null close on active session bar & previousClose fallback when last bar is prior session
+    {
+      const activeBarRaw = yahooPayload({
+        symbol: "SOXX",
+        regularMarketPrice: 231.5,
+        previousClose: 229,
+        regularMarketTime: 1797955000, // 2026-12-22
+        timestamps: [1797777000, 1797863400, 1797949800], // 12-20, 12-21, 12-22
+        opens:  [227, 228, 229],
+        highs:  [229, 230, 230],
+        lows:   [226, 227, 228],
+        closes: [228, 229, null],
+        volumes: [10000, 12000, 15000],
+      });
+      const pActive = parseChartPayload(activeBarRaw, { symbol: "SOXX", interval: "1d", nowSec: 1797955000 });
+      t.eq("H2(a): 1d retains active session bar with null close using regularMarketPrice & clamps h/l",
+        [pActive.bars.length, pActive.bars[2].c, pActive.bars[2].h, pActive.bars[2].l],
+        [3, 231.5, 231.5, 228]);
+
+      const priorBarRaw = yahooPayload({
+        symbol: "SOXX",
+        regularMarketPrice: 232,
+        previousClose: null,
+        chartPreviousClose: 200,
+        regularMarketTime: 1797955000, // 2026-12-22
+        timestamps: [1797777000, 1797863400], // 12-20, 12-21 (prior session)
+        opens:  [227, 229],
+        highs:  [229, 231],
+        lows:   [226, 228],
+        closes: [228, 230],
+        volumes: [10000, 12000],
+      });
+      const pPrior = parseChartPayload(priorBarRaw, { symbol: "SOXX", interval: "1d", nowSec: 1797955000 });
+      t.eq("H2(b): 1d picks bars[last].c when meta.previousClose is null and last bar is prior session",
+        [pPrior.quote.previousClose, pPrior.quote.change], [230, 2]);
+    }
+
+    // ── HTTP handler: validation, quotes, bars, failover & partial errors ─
+    const call = (pathAndQuery, { method = "GET", fetchImpl, nowSec = 1797955000 } = {}) =>
+      handleUsMarket(
+        { request: new Request(`${ORIGIN}${pathAndQuery}`, { method }) },
+        { fetchImpl, nowSec, skipCache: true }
+      );
+
+    t.eq("rejects POST with 405", (await call("/api/us-market", { method: "POST" })).status, 405);
+    t.eq("rejects unsupported symbol with 400", (await call("/api/us-market?symbol=AAPL&interval=1d")).status, 400);
+    t.eq("rejects unsupported interval with 400", (await call("/api/us-market?symbol=ES%3DF&interval=5m")).status, 400);
+
+    // Quotes endpoint with 1 partial failure and query1 -> query2 failover
+    {
+      const calls = [];
+      const fetchImpl = async url => {
+        calls.push(url);
+        if (url.includes("TSM")) return mockRes({ error: "boom" }, 500);
+        if (url.includes("query1") && url.includes("ES%3DF")) return mockRes({ error: "rate limited" }, 429);
+        const sym = decodeURIComponent(url.split("/chart/")[1].split("?")[0]);
+        return mockRes(yahooPayload({
+          symbol: sym,
+          isCMEFuture: sym.endsWith("=F"),
+          instrumentType: sym.endsWith("=F") ? "FUTURE" : "ETF",
+          regularMarketPrice: sym === "ES=F" ? 6042.5 : sym === "NQ=F" ? 21580 : 228.4,
+          previousClose: sym === "ES=F" ? 6018.25 : sym === "NQ=F" ? 21411.75 : 230.35,
+        }));
+      };
+      const res = await call("/api/us-market", { fetchImpl });
+      t.eq("quotes succeeds with 200 even when one symbol fails", res.status, 200);
+      t.ok("quotes sets edge cache header",
+        (res.headers.get("Cache-Control") || "").includes("s-maxage=45"),
+        res.headers.get("Cache-Control"));
+      const body = await res.json();
+      t.eq("returns all 4 allowlisted quotes in order", body.quotes.map(q => q.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
+      t.ok("failed over to query2 for ES=F", calls.some(u => u.includes("query2") && u.includes("ES%3DF")));
+      t.eq("ES=F recovered via failover", body.quotes[0].price, 6042.5);
+      t.ok("failed symbol reports error with null price (no fake data)",
+        body.quotes[3].error === true && body.quotes[3].price === null);
+    }
+
+    // All symbols failing returns 502
+    {
+      const res = await call("/api/us-market", { fetchImpl: async () => mockRes({}, 503) });
+      t.eq("returns 502 when all upstream quotes fail", res.status, 502);
+    }
+
+    // Bars endpoint: 1d and 1h
+    {
+      const seen = [];
+      const fetchImpl = async url => {
+        seen.push(url);
+        return mockRes(yahooPayload({
+          symbol: "SOXX",
+          regularMarketPrice: 228.4,
+          previousClose: 230.35,
+          timestamps: [1797777000, 1797863400, 1797949800],
+          opens:  [231, 230, 229],
+          highs:  [233, 232, 230],
+          lows:   [229, 228, 227],
+          closes: [230, 230.35, 228.4],
+          volumes: [10000, 12000, 15000],
+        }));
+      };
+      const r1d = await call("/api/us-market?symbol=SOXX&interval=1d", { fetchImpl });
+      t.eq("1d bars returns 200", r1d.status, 200);
+      t.ok("1d bars uses 1y range and 120s s-maxage",
+        seen[0].includes("interval=1d&range=1y&includePrePost=false") &&
+        (r1d.headers.get("Cache-Control") || "").includes("s-maxage=120"));
+      const b1d = await r1d.json();
+      t.eq("1d response carries symbol, interval, quote and 3 bars",
+        [b1d.symbol, b1d.interval, b1d.bars.length, b1d.quote.price], ["SOXX", "1d", 3, 228.4]);
+
+      const r1h = await call("/api/us-market?symbol=SOXX&interval=1h", { fetchImpl });
+      t.eq("1h bars returns 200", r1h.status, 200);
+      t.ok("1h bars uses 1mo range with pre/post and 45s s-maxage",
+        seen[1].includes("interval=1h&range=1mo&includePrePost=true") &&
+        (r1h.headers.get("Cache-Control") || "").includes("s-maxage=45"));
+    }
+
+    // L4 / L5: Edge cache hit + canonical key normalization + match/put rejection resilience
+    {
+      const prevCachesDesc = Object.getOwnPropertyDescriptor(globalThis, "caches");
+      const restoreCaches = () => {
+        if (prevCachesDesc) Object.defineProperty(globalThis, "caches", prevCachesDesc);
+        else delete globalThis.caches;
+      };
+      try {
+        const store = new Map();
+        const matchKeys = [];
+        const putKeys = [];
+        Object.defineProperty(globalThis, "caches", {
+          configurable: true,
+          value: {
+            default: {
+              async match(req) {
+                matchKeys.push(req.url);
+                const hit = store.get(req.url);
+                return hit ? hit.clone() : undefined;
+              },
+              async put(req, res) {
+                putKeys.push(req.url);
+                store.set(req.url, res.clone());
+              },
+            },
+          },
+        });
+
+        let fetches = 0;
+        const fetchImpl = async () => {
+          fetches++;
+          return mockRes(yahooPayload({
+            symbol: "SOXX",
+            regularMarketPrice: 228.4,
+            previousClose: 230.35,
+            timestamps: [1797777000, 1797863400, 1797949800],
+            opens:  [231, 230, 229],
+            highs:  [233, 232, 230],
+            lows:   [229, 228, 227],
+            closes: [230, 230.35, 228.4],
+            volumes: [10000, 12000, 15000],
+          }));
+        };
+        const rMiss = await handleUsMarket(
+          { request: new Request(`${ORIGIN}/api/us-market?symbol=SOXX&interval=1d&utm=ignored`) },
+          { fetchImpl, nowSec: 1797955000 }
+        );
+        const rHit = await handleUsMarket(
+          { request: new Request(`${ORIGIN}/api/us-market?interval=1d&symbol=SOXX&cb=999`) },
+          { fetchImpl, nowSec: 1797955000 }
+        );
+        t.eq("L4/L5 cache: canonical key strips extra params & reorders to same key for cache hit",
+          [rMiss.status, rHit.status, fetches, putKeys[0], matchKeys[1]],
+          [200, 200, 1, `${ORIGIN}/api/us-market?symbol=SOXX&interval=1d`, `${ORIGIN}/api/us-market?symbol=SOXX&interval=1d`]);
+        const bHit = await rHit.json();
+        t.eq("L4/L5 cache hit returns cached payload", [bHit.symbol, bHit.quote.price], ["SOXX", 228.4]);
+
+        // Non-200 responses (400 / 502) must NOT be written into caches.default
+        const putsBeforeErr = putKeys.length;
+        const r400 = await handleUsMarket(
+          { request: new Request(`${ORIGIN}/api/us-market?symbol=AAPL&interval=1d`) },
+          { fetchImpl, nowSec: 1797955000 }
+        );
+        const r502 = await handleUsMarket(
+          { request: new Request(`${ORIGIN}/api/us-market?symbol=TSM&interval=1h`) },
+          { fetchImpl: async () => mockRes({}, 503), nowSec: 1797955000 }
+        );
+        t.eq("400 and 502 responses are never cached in caches.default",
+          [r400.status, r502.status, putKeys.length], [400, 502, putsBeforeErr]);
+
+        // Rejection on cache.match and cache.put must not fail the HTTP 200 response
+        Object.defineProperty(globalThis, "caches", {
+          configurable: true,
+          value: {
+            default: {
+              async match() { throw new Error("cache read failed"); },
+              async put() { throw new Error("cache write failed"); },
+            },
+          },
+        });
+        const waitTasks = [];
+        const rNoWait = await handleUsMarket(
+          { request: new Request(`${ORIGIN}/api/us-market?symbol=SOXX&interval=1d`) },
+          { fetchImpl, nowSec: 1797955000 }
+        );
+        const rWait = await handleUsMarket(
+          { request: new Request(`${ORIGIN}/api/us-market?symbol=SOXX&interval=1d`), waitUntil: p => waitTasks.push(p) },
+          { fetchImpl, nowSec: 1797955000 }
+        );
+        await Promise.allSettled(waitTasks);
+        t.eq("L4/L5 cache match/put rejection still returns HTTP 200", [rNoWait.status, rWait.status], [200, 200]);
+      } finally {
+        restoreCaches();
+      }
+    }
+
+    // ── Cloudflare Pages Function entrypoint wrapper ─────────────────────
+    {
+      const fn = await import(pathToFileURL(path.join(__dirname, "..", "..", "functions", "api", "us-market.js")).href);
+      const rPost = await fn.onRequest({ request: new Request(`${ORIGIN}/api/us-market`, { method: "POST" }) });
+      const rBad = await fn.onRequest({ request: new Request(`${ORIGIN}/api/us-market?symbol=BAD&interval=1d`) });
+      t.eq("functions/api/us-market.js forwards onRequest to handleUsMarket",
+        [rPost.status, rBad.status], [405, 400]);
+    }
+  },
+};

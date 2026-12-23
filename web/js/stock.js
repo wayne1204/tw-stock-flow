@@ -9,7 +9,7 @@
 
   // Palette (refilled on a theme change; renderers read COLORS at draw time)
   // and formatting come from js/common.js.
-  const { COLORS, alpha, has, nf, sgn, pct, cls, fd, esc, isNarrow,
+  const { COLORS, alpha, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
           segHandler: seg, initTheme, staleNote, touchPan } = window.TWF;
   const colorOf = v => !has(v) ? COLORS.ink2 : v>=0 ? COLORS.up : COLORS.down;
   const gap = v => has(v) ? v : '-';          // '-' renders as a gap in ECharts
@@ -427,7 +427,8 @@
   function layout(){
     const panels = activePanels();
     const narrow = isNarrow();
-    const gapH = narrow ? 42 : 34, top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
+    const coarse = isCoarse ? isCoarse() : false;
+    const gapH = (narrow || coarse) ? 62 : 34, top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
     const mainH = narrow ? 200 : 280, subH = narrow ? 62 : 84;
     const grids = [], idxOf = {}; let top = top0;
     panels.forEach((p, i)=>{
@@ -436,7 +437,7 @@
       grids.push({id:p.id, name:p.name, top, height:h});
       top += h + gapH;
     });
-    return { grids, idxOf, narrow, left: narrow ? 46 : 70, right: narrow ? 12 : 26, totalH: top + foot };
+    return { grids, idxOf, narrow, coarse, left: narrow ? 46 : 70, right: narrow ? 12 : 26, totalH: top + foot };
   }
   let L = layout();
 
@@ -478,8 +479,8 @@
       ${li(kPeriod === 'W' ? '週漲跌' : '漲跌', has(chg) ? `<span style="color:${colorOf(chg)}">${sgn(chg,2)} (${sgn(chg/p.close*100,2)}%)</span>` : '—')}
       ${li('成交量', nf(r.volume)+' 張')}
       ${hasVal ? li('PE / PB / 殖利率', `${has(r.pe) ? nf(r.pe,1) : '—'} / ${has(r.pb) ? nf(r.pb,2) : '—'} / ${has(r.yield) ? nf(r.yield,2)+'%' : '—'}`) : ''}
-      ${pRec ? li('處置中', esc(pIv + pSpan), '#ef4444') : ''}
-      ${nRec ? li('注意股', esc(nCnt), '#f59e0b') : ''}
+      ${pRec ? li('處置中', esc(pIv + pSpan), COLORS.punishInk) : ''}
+      ${nRec ? li('注意股', esc(nCnt), COLORS.noticeInk) : ''}
       ${kPeriod === 'D' && r.raw ? li('實際開 / 收（還原前）', `${nf(r.raw.open,2)} / ${nf(r.raw.close,2)}`) +
                 li('實際成交量', nf(r.raw.volume)+' 張') : ''}
       ${li('外資', fv(r.foreign), COLORS.foreign)}
@@ -553,8 +554,8 @@
       return [{ name, xAxis: rows[m.i0].date }, { xAxis: rows[m.i1].date }];
     });
     return {silent:true, animation:false,
-      itemStyle:{color:alpha('#ef4444', .10), borderColor:alpha('#ef4444', .45), borderWidth:1},
-      label:{position:'insideTop', color:'#ef4444', fontSize:10}, data};
+      itemStyle:{color:alpha(COLORS.punishInk, .10), borderColor:alpha(COLORS.punishInk, .45), borderWidth:1},
+      label:{position:'insideTop', color:COLORS.punishInk, fontSize:10}, data};
   };
 
   // MA legend over the K panel, reading the selected session's values.
@@ -655,7 +656,7 @@
           : g.id==='MAIN' ? mainTitle() : g.name,
         left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
         textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}})),
-      grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height})),
+      grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height, outerBoundsMode:'none'})),
       xAxis: all.map(i=>({
         type:'category', data:dates, gridIndex:i,
         axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false}, splitLine:{show:false},
@@ -703,7 +704,7 @@
     }, {notMerge:true});
 
     const instSeg = document.getElementById('seg-inst');
-    instSeg.style.top   = (L.grids[idx.INST].top - 31) + 'px';
+    instSeg.style.top   = (L.grids[idx.INST].top - ((L.narrow || L.coarse) ? 54 : 31)) + 'px';
     instSeg.style.right = L.right + 'px';
   }
 
@@ -1089,13 +1090,13 @@
     const a = e.target.closest('a'); if(!a) return;
     e.preventDefault();
     const el = document.getElementById(a.getAttribute('href').slice(1));
-    const go = () => el.scrollIntoView({behavior:'smooth', block:'start'});
+    const go = () => el.scrollIntoView(scrollOpts({block:'start'}));
     // A folded panel fills in on its toggle event: scroll once it has height
     if(el.tagName === 'DETAILS' && !el.open){ el.open = true; setTimeout(go, 60); }
     else go();
   });
   document.getElementById('qbar-top').addEventListener('click', ()=>{
-    window.scrollTo({top:0, behavior:'smooth'});
+    window.scrollTo(scrollOpts({top:0}));
     q.focus({preventScroll:true});
     q.select();
   });

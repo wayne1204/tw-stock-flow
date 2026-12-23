@@ -41,13 +41,18 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt ruff==0.17.8
 
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       # package-lock.json is gitignored, so install from package.json.
       - run: npm install --no-audit --no-fund
+
+      - name: Lint & syntax check
+        env:
+          RUFF_REQUIRED: '1'
+        run: npm run lint
 
       # web/data/raw/ is gitignored (it lives in R2); the Python suites read a
       # handful of cached responses from it, kept in tests/fixtures/raw/.

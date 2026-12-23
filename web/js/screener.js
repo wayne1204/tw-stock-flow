@@ -235,9 +235,9 @@
     thead.innerHTML =
       '<tr class="grp"><th class="stk" rowspan="2">股票</th>' +
       GROUPS.map(g => `<th colspan="${g.cols.length}">${g.label}${g.flow ? `（${unit}）` : ''}</th>`).join('') + '</tr><tr>' +
-      COLS.map(c => `<th data-key="${c.key}" class="${c.edge ? 'edge' : ''}${c.key === state.key ? ' sorted' : ''}" tabindex="0"` +
+      COLS.map(c => `<th data-key="${c.key}" class="${c.edge ? 'edge' : ''}${c.key === state.key ? ' sorted' : ''}"` +
         (c.key === state.key ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '') +
-        `>${c.label}</th>`).join('') + '</tr>';
+        `><button type="button">${c.label}</button></th>`).join('') + '</tr>';
   }
 
   function cell(r, c){
@@ -362,20 +362,18 @@
   // A header click sorts by that column over every stock: it leaves the
   // preset (and its buy-side / sell-side restriction) behind.
   function sortBy(key){
+    const wasInHead = thead.contains(document.activeElement);
     if(state.key === key && !state.preset) state.dir = -state.dir;
     else Object.assign(state, { key, dir: -1 });
     state.preset = null; state.shown = PAGE;
     history.replaceState(null, '', location.pathname + location.search);
     render();
     revealSorted();
+    if(wasInHead) thead.querySelector(`th[data-key="${key}"] button`)?.focus({ preventScroll: true });
   }
   thead.addEventListener('click', e => {
     const th = e.target.closest('th[data-key]');
     if(th) sortBy(th.dataset.key);
-  });
-  thead.addEventListener('keydown', e => {
-    const th = e.target.closest('th[data-key]');
-    if(th && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); sortBy(th.dataset.key); }
   });
 
   const refilter = () => { state.shown = PAGE; render(); };

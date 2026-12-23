@@ -4,8 +4,6 @@
  */
 "use strict";
 
-const fs = require("fs");
-const path = require("path");
 const { buildMarketBacktest, splitRanges } = require("../../pipeline/build_market_backtest.js");
 const { conditions } = require("../../pipeline/conditions.js");
 
@@ -235,15 +233,24 @@ module.exports = {
         [[null, "data/market-backtest-late.js"], false, ["data/market-backtest-late.js"]]);
       const files = { "http://localhost/data/market-backtest-late.js":
         `(window.MARKET_BACKTEST_RANGES=window.MARKET_BACKTEST_RANGES||{})["late"]=${JSON.stringify(extra[0].table)};` };
-      const { ResourceLoader } = require("jsdom");
-      class Loader extends ResourceLoader {
-        fetch(url, opts) {
-          if (files[url]) return Promise.resolve(Buffer.from(files[url]));
-          return url.startsWith("http://localhost/data/") ? Promise.reject(new Error("404 " + url)) : super.fetch(url, opts);
-        }
-      }
+      const { requestInterceptor } = require("jsdom");
+      const resources = {
+        interceptors: [
+          requestInterceptor(request => {
+            if (files[request.url]) {
+              return new Response(files[request.url], {
+                status: 200,
+                headers: { "Content-Type": "application/javascript" },
+              });
+            }
+            if (request.url.startsWith("http://localhost/data/")) {
+              return new Response("Not found", { status: 404 });
+            }
+          }),
+        ],
+      };
       const boot = hash => new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: main }),
-        { runScripts: "dangerously", resources: new Loader(), pretendToBeVisual: true, virtualConsole: vc,
+        { runScripts: "dangerously", resources, pretendToBeVisual: true, virtualConsole: vc,
           url: "http://localhost/backtest.html" + hash });
       dom = boot("#c=0.0.1.0.0.0.0");
       ({ window } = dom); doc = window.document;
@@ -311,20 +318,29 @@ module.exports = {
         [`http://localhost/data/stocks/${code}.js`]:
           `(window.STOCK_DATA=window.STOCK_DATA||{})[${JSON.stringify(code)}]=${JSON.stringify(S)};`
       };
-      const { ResourceLoader } = require("jsdom");
-      class Loader extends ResourceLoader {
-        fetch(url, opts) {
-          if (files[url]) return Promise.resolve(Buffer.from(files[url]));
-          return url.startsWith("http://localhost/data/") ? Promise.reject(new Error("404 " + url)) : super.fetch(url, opts);
-        }
-      }
+      const { requestInterceptor } = require("jsdom");
+      const resources = {
+        interceptors: [
+          requestInterceptor(request => {
+            if (files[request.url]) {
+              return new Response(files[request.url], {
+                status: 200,
+                headers: { "Content-Type": "application/javascript" },
+              });
+            }
+            if (request.url.startsWith("http://localhost/data/")) {
+              return new Response("Not found", { status: 404 });
+            }
+          }),
+        ],
+      };
       // what the page should find: the price-up cell's onsets in this stock
       const calIx = new Map(pool.dates.map((d, i) => [d, i]));
       const p = Core.prepare(S, calIx, null), PRICE_UP = Core.cellId([0, 0, 1, 0, 0, 0, 0]);
       const want = [];
       Core.eachEvent(p, (id, i) => { if (id === PRICE_UP) want.push(i); });
       const boot = hash => new JSDOM(buildHtml({ generatedAt: "2026-10-25T20:00:00", ...res, conditions: main }),
-        { runScripts: "dangerously", resources: new Loader(), pretendToBeVisual: true, virtualConsole: vc,
+        { runScripts: "dangerously", resources, pretendToBeVisual: true, virtualConsole: vc,
           url: "http://localhost/backtest.html" + hash });
       dom = boot(`#c=0.0.1.0.0.0.2&s=${code}`);
       ({ window } = dom); doc = window.document;

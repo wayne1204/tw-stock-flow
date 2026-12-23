@@ -15,7 +15,6 @@ The normal pages are unchanged and still the thing to use on a desktop.
 
 import os
 import re
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
@@ -49,7 +48,9 @@ def echarts_source(url):
     if os.path.exists(local):
         return read(local), "node_modules"
 
-    cached = os.path.join(VENDOR, "echarts.min.js")
+    ver = re.search(r"echarts@([^/]+)/", url)
+    cache_name = f"echarts-{ver.group(1)}.min.js" if ver else "echarts.min.js"
+    cached = os.path.join(VENDOR, cache_name)
     if os.path.exists(cached):
         return read(cached), "vendor cache"
 
@@ -61,7 +62,7 @@ def echarts_source(url):
     except Exception as e:  # noqa: BLE001
         raise SystemExit(
             f"ERROR: could not obtain ECharts ({e}).\n"
-            "Either run `npm install`, or place echarts.min.js in vendor/.")
+            f"Either run `npm install`, or place {cache_name} in vendor/.")
     os.makedirs(VENDOR, exist_ok=True)
     with open(cached, "w", encoding="utf-8") as f:
         f.write(r.text)

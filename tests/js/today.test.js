@@ -21,7 +21,7 @@ function liveData() {
 const asJs = (meta, data) =>
   `window.TAIEX_META=${JSON.stringify(meta)};\nwindow.TAIEX_DATA=${JSON.stringify(data)};\n`;
 
-async function boot(dataJs, marginCallJs = "", screenerJs = "") {
+async function boot(dataJs, marginCallJs = "", screenerJs = "", beforeParse = null, waitMs = 1200) {
   const { JSDOM, VirtualConsole } = require("jsdom");
   const errors = [];
   const vc = new VirtualConsole();
@@ -30,9 +30,10 @@ async function boot(dataJs, marginCallJs = "", screenerJs = "") {
   vc.on("warn", (...a) => errors.push("console.warn: " + a.join(" ")));
   const dom = new JSDOM(buildHtml(dataJs, "index.html", marginCallJs, screenerJs), {
     runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
-    url: "http://localhost/index.html"
+    url: "http://localhost/index.html",
+    beforeParse: beforeParse || undefined
   });
-  await sleep(1200);
+  await sleep(waitMs);
   return { dom, doc: dom.window.document, window: dom.window, errors };
 }
 
@@ -204,7 +205,227 @@ module.exports = {
         t.ok("highlights exclude ETFs and link to stock pages",
           !focus.textContent.includes("0050") &&
           doc.querySelector("#focus-grid a.focus-row").getAttribute("href") === "stock.html#2330");
+        t.ok("US market section stays hidden without /api/us-market",
+          doc.getElementById("us-market").hidden);
         t.ok("no errors after interacting", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
+      } finally { dom.window.close(); }
+    }
+
+    // ── US index futures & semiconductors: cards + clickable 1D / 1H K-bar ─
+    {
+      const quotesPayload = {
+        fetchedAt: "2026-12-22T14:46:00.000Z",
+        quotes: [
+          { symbol: "ES=F", name: "標普 500 期指", short: "S&P 500", kind: "future", currency: "USD",
+            price: 6042.5, previousClose: 6018.25, change: 24.25, changePct: 0.4029,
+            dayHigh: 6050, dayLow: 6010, time: 1797950760, state: "futures" },
+          { symbol: "NQ=F", name: "那斯達克 100 期指", short: "Nasdaq 100", kind: "future", currency: "USD",
+            price: 21580.25, previousClose: 21411.75, change: 168.5, changePct: 0.787,
+            dayHigh: 21620, dayLow: 21390, time: 1797950760, state: "futures" },
+          { symbol: "SOXX", name: "費半 ETF", short: "SOXX", kind: "etf", currency: "USD",
+            price: 228.4, previousClose: 231.0, change: -1.95, changePct: -0.8465,
+            regularPrice: 230.35, regularChange: -0.65, regularChangePct: -0.2814, time: 1797950760, state: "pre" },
+          { symbol: "TSM", name: "台積電 ADR", short: "TSM ADR", kind: "adr", currency: "USD",
+            price: 198.6, previousClose: 194.2, change: 2.85, changePct: 1.4559,
+            regularPrice: 195.75, regularChange: 1.55, regularChangePct: 0.7981, time: 1797950760, state: "pre" }
+        ]
+      };
+      const mkBars = (base, stepSec, n) => Array.from({ length: n }, (_, i) => {
+        const o = +(base + i * 0.5).toFixed(2);
+        const c = +(o + (i % 2 === 0 ? 1.2 : -0.8)).toFixed(2);
+        return { t: 1797000000 + i * stepSec, o, h: +(Math.max(o, c) + 0.6).toFixed(2),
+                 l: +(Math.min(o, c) - 0.5).toFixed(2), c, v: 10000 + i * 200 };
+      });
+      const fetchedUrls = [];
+      const { dom, doc, window, errors } = await boot(asJs(META, D), "", "", win => {
+        win.fetch = async url => {
+          fetchedUrls.push(String(url));
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname !== "/api/us-market") return { ok: false, status: 404, json: async () => ({}) };
+          const sym = u.searchParams.get("symbol");
+          const tf = u.searchParams.get("interval");
+          if (!sym) return { ok: true, status: 200, json: async () => quotesPayload };
+          if (sym === "NQ=F") return { ok: false, status: 502, json: async () => ({ error: "upstream down" }) };
+          const q = quotesPayload.quotes.find(x => x.symbol === sym);
+          const chartQuote = tf === "1d" && q.state === "pre"
+            ? { ...q, price: q.regularPrice, change: q.regularChange, changePct: q.regularChangePct, state: "closed" }
+            : q;
+          const bars = tf === "1h" ? mkBars(q.price - 10, 3600, 40) : mkBars(q.price - 30, 86400, 70);
+          return { ok: true, status: 200, json: async () => ({ symbol: sym, interval: tf, quote: chartQuote, bars }) };
+        };
+      });
+      try {
+        t.ok("US market section reveals once /api/us-market resolves", !doc.getElementById("us-market").hidden);
+        const cards = [...doc.querySelectorAll("#t-us button.us-card")];
+        t.eq("renders 4 clickable US cards", cards.map(c => c.dataset.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
+        t.ok("SOXX card shows negative sign class and pre-market badge",
+          cards[2].innerHTML.includes('class="neg"') && cards[2].textContent.includes("盤前"));
+        t.ok("chart panel starts hidden before any card is clicked", doc.getElementById("us-chart-panel").hidden);
+
+        // Click ES=F card -> opens 1D K-bar chart
+        cards[0].click();
+        await sleep(120);
+        t.ok("clicking ES=F opens the K-bar panel and marks card active",
+          !doc.getElementById("us-chart-panel").hidden && cards[0].classList.contains("active") &&
+          cards[0].getAttribute("aria-expanded") === "true");
+        t.ok("fetched 1d K-bars for ES=F",
+          fetchedUrls.some(u => u.includes("symbol=ES%3DF") && u.includes("interval=1d")));
+        const usChart = window.echarts.getInstanceByDom(doc.getElementById("us-chart"));
+        t.ok("US ECharts instance initialized", !!usChart);
+        let usOpt = usChart.getOption();
+        t.eq("US K-bar chart has 2 grids (price + volume) and 5 series (K + 3 MAs + vol)",
+          [usOpt.grid.length, usOpt.series.length, usOpt.series[0].type], [2, 5, "candlestick"]);
+        t.eq("1D chart plots 70 daily K-bars", usOpt.series[0].data.length, 70);
+        // M1 regression (ECharts 6 outerBoundsMode): price and volume grids stay aligned at 390px phone width
+        usChart.resize({ width: 390, height: 320 });
+        const usRect0 = usChart.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+        const usRect1 = usChart.getModel().getComponent("grid", 1).coordinateSystem.getRect();
+        t.ok("M1: US price and volume grids share identical x and width at 390px",
+          Math.abs(usRect0.x - usRect1.x) < 0.01 && Math.abs(usRect0.width - usRect1.width) < 0.01 &&
+          usOpt.grid.every(g => g.outerBoundsMode === "none"),
+          `g0=${usRect0.x}/${usRect0.width}, g1=${usRect1.x}/${usRect1.width}`);
+        usChart.resize({ width: 1400, height: 380 });
+        const tip1d = usOpt.tooltip[0].formatter([{ dataIndex: 69 }]);
+        t.ok("1D tooltip formats YYYY/MM/DD, OHLC, MA5/20/60 and K-scaled volume",
+          /\d{4}\/\d{2}\/\d{2}/.test(tip1d) && !tip1d.includes("TPE") &&
+          tip1d.includes("MA5") && tip1d.includes("MA20") && tip1d.includes("MA60") &&
+          /量 .*K/.test(tip1d) && !tip1d.includes("NaN"),
+          tip1d);
+
+        // Switch to 1H K-bar view
+        doc.querySelector("#seg-us-tf button[data-v='1h']").click();
+        await sleep(120);
+        t.ok("switching to 1H fetches interval=1h for ES=F",
+          fetchedUrls.some(u => u.includes("symbol=ES%3DF") && u.includes("interval=1h")));
+        usOpt = usChart.getOption();
+        t.eq("1H chart plots 40 hourly K-bars", usOpt.series[0].data.length, 40);
+        t.ok("1H x-axis labels include HH:mm time", /\d{2}\/\d{2} \d{2}:\d{2}/.test(usOpt.xAxis[0].data[0]),
+          usOpt.xAxis[0].data[0]);
+        const tip1h = usOpt.tooltip[0].formatter([{ dataIndex: 39 }]);
+        t.ok("1H tooltip formats YYYY/MM/DD HH:mm TPE",
+          /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2} TPE/.test(tip1h) && tip1h.includes("MA5") && !tip1h.includes("NaN"),
+          tip1h);
+
+        // Click SOXX card -> switches symbol while keeping 1H timeframe
+        doc.querySelector("#t-us button.us-card[data-symbol='SOXX']").click();
+        await sleep(120);
+        t.ok("clicking SOXX keeps selected 1H timeframe",
+          fetchedUrls.some(u => u.includes("symbol=SOXX") && u.includes("interval=1h")) &&
+          doc.getElementById("us-chart-title").textContent.includes("SOXX"));
+
+        // Toggle theme while US chart is open and verify ECharts colors update (L5)
+        const darkAxisColor = usChart.getOption().xAxis[1].axisLabel.color;
+        const darkCandleColor = usChart.getOption().series[0].itemStyle.color;
+        doc.getElementById("btn-theme").click();
+        await sleep(60);
+        const lightAxisColor = usChart.getOption().xAxis[1].axisLabel.color;
+        const lightCandleColor = usChart.getOption().series[0].itemStyle.color;
+        t.ok("L5: toggling #btn-theme updates US chart ECharts option colors",
+          lightAxisColor !== darkAxisColor && lightCandleColor !== darkCandleColor,
+          `axis ${darkAxisColor} -> ${lightAxisColor}, candle ${darkCandleColor} -> ${lightCandleColor}`);
+
+        // Switch back to 1D and open TSM: 1d chart quote must NOT overwrite pre-market summary card (H2 frontend)
+        doc.querySelector("#seg-us-tf button[data-v='1d']").click();
+        await sleep(80);
+        const tsmCard = doc.querySelector("#t-us button.us-card[data-symbol='TSM']");
+        tsmCard.click();
+        await sleep(120);
+        const chartTitleText = doc.getElementById("us-chart-title").textContent;
+        const chartQuoteText = doc.getElementById("us-chart-quote").textContent;
+        t.ok("H2 frontend: clicking 1d chart preserves TSM pre-market price, change, and state on card and chart header",
+          tsmCard.querySelector(".v").textContent.trim() === "198.60" &&
+          tsmCard.querySelector(".n").textContent.includes("+2.85") &&
+          tsmCard.querySelector(".us-badge").textContent === "盤前" &&
+          !tsmCard.textContent.includes("休市") &&
+          chartTitleText.includes("盤前") &&
+          !chartTitleText.includes("休市") &&
+          chartQuoteText.includes("198.60") &&
+          chartQuoteText.includes("+2.85"),
+          `${tsmCard.textContent} | ${chartTitleText} | ${chartQuoteText}`);
+
+        // Chart fetch failure (NQ=F -> 502) shows error banner and recovers cleanly on next card
+        const nqCard = doc.querySelector("#t-us button.us-card[data-symbol='NQ=F']");
+        nqCard.click();
+        await sleep(120);
+        const usStatus = doc.getElementById("us-chart-status");
+        t.ok("chart fetch failure shows #us-chart-status.is-err without console errors",
+          !usStatus.hidden && usStatus.classList.contains("is-err") && usStatus.textContent.includes("無法載入"));
+
+        // Clicking a healthy card clears error state, and Escape from inside panel closes + restores focus
+        tsmCard.click();
+        await sleep(120);
+        t.ok("selecting a healthy card clears prior error banner", usStatus.hidden && !usStatus.classList.contains("is-err"));
+        const closeBtn = doc.getElementById("btn-us-close");
+        closeBtn.focus();
+        closeBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        t.ok("Escape key collapses the US K-bar panel and restores focus to active card",
+          doc.getElementById("us-chart-panel").hidden && doc.activeElement === tsmCard);
+
+        // Open again and verify clicking active card collapses panel
+        tsmCard.click();
+        await sleep(80);
+        tsmCard.click();
+        t.ok("clicking active card collapses the K-bar panel", doc.getElementById("us-chart-panel").hidden);
+        t.ok("no errors during US cards + K-bar interaction", errors.length === 0,
+          errors.slice(0, 3).join(" || ") || "clean");
+      } finally { dom.window.close(); }
+    }
+
+    // ── US refresh race at boot: starts 60s timer once & keeps newer quote ─
+    {
+      const pendingFetches = [];
+      const intervalCalls = [];
+      const mkQuotes = esPrice => ({
+        fetchedAt: "2026-12-22T14:46:00.000Z",
+        quotes: [
+          { symbol: "ES=F", name: "標普 500 期指", short: "S&P 500", kind: "future", currency: "USD",
+            price: esPrice, previousClose: 6018.25, change: +(esPrice - 6018.25).toFixed(2),
+            changePct: +(((esPrice - 6018.25) / 6018.25) * 100).toFixed(4),
+            dayHigh: esPrice, dayLow: 6010, time: 1797950760, state: "futures" },
+          { symbol: "NQ=F", name: "那斯達克 100 期指", short: "Nasdaq 100", kind: "future", currency: "USD",
+            price: 21580.25, previousClose: 21411.75, change: 168.5, changePct: 0.787,
+            dayHigh: 21620, dayLow: 21390, time: 1797950760, state: "futures" },
+          { symbol: "SOXX", name: "費半 ETF", short: "SOXX", kind: "etf", currency: "USD",
+            price: 228.4, previousClose: 231.0, change: -1.95, changePct: -0.8465,
+            regularPrice: 230.35, regularChange: -0.65, regularChangePct: -0.2814, time: 1797950760, state: "pre" },
+          { symbol: "TSM", name: "台積電 ADR", short: "TSM ADR", kind: "adr", currency: "USD",
+            price: 198.6, previousClose: 194.2, change: 2.85, changePct: 1.4559,
+            regularPrice: 195.75, regularChange: 1.55, regularChangePct: 0.7981, time: 1797950760, state: "pre" }
+        ]
+      });
+      const { dom, doc, errors } = await boot(asJs(META, D), "", "", win => {
+        const origSetInterval = win.setInterval.bind(win);
+        win.setInterval = (fn, ms, ...args) => {
+          intervalCalls.push(ms);
+          const h = origSetInterval(fn, ms, ...args);
+          if (h && typeof h.unref === "function") h.unref();
+          return h;
+        };
+        win.fetch = url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname !== "/api/us-market") {
+            return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+          }
+          return new Promise(resolve => pendingFetches.push(resolve));
+        };
+      }, 50);
+      try {
+        t.eq("US boot race: initial fetchQuotes is in flight", pendingFetches.length, 1);
+        doc.getElementById("btn-us-refresh").click();
+        t.eq("US boot race: clicking #btn-us-refresh starts 2nd fetch while initial is pending", pendingFetches.length, 2);
+
+        // Resolve newer refresh (2nd) before stale initial (1st)
+        pendingFetches[1]({ ok: true, status: 200, json: async () => mkQuotes(6100.25) });
+        await sleep(30);
+        pendingFetches[0]({ ok: true, status: 200, json: async () => mkQuotes(6042.5) });
+        await sleep(50);
+
+        const esCard = doc.querySelector("#t-us button.us-card[data-symbol='ES=F']");
+        t.eq("US boot race: exactly one 60000ms refresh interval registered",
+          intervalCalls.filter(ms => ms === 60000).length, 1);
+        t.eq("US boot race: newer refresh quote wins over stale initial response",
+          esCard && esCard.querySelector(".v").textContent.trim(), "6,100.25");
+        t.eq("US boot race: zero errors", errors, []);
       } finally { dom.window.close(); }
     }
 

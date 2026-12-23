@@ -430,7 +430,6 @@ def infer_splits(daily, calendar, known=(), reference=None):
     opening auction is within the limit of the reference, so off by one at
     worst). Events already in `known` (dates) are left alone.
     """
-    pos = {d: i for i, d in enumerate(calendar)}
     out = []
     for a, b in zip(daily, daily[1:]):
         if b["date"] in known:

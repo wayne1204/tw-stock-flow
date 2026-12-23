@@ -15,9 +15,6 @@
  */
 "use strict";
 
-const fs = require("fs");
-const path = require("path");
-
 const { read, inlinePage } = require("./page.js");
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -64,7 +61,7 @@ function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html",
     // jsdom has no scrolling; the overlay click handler scrolls its row into view.
     Element.prototype.scrollIntoView = function(){};
 
-    var SIZES = { chart: {w:1400, h:900}, overlay: {w:1400, h:340} };
+    var SIZES = { chart: {w:1400, h:900}, overlay: {w:1400, h:340}, 'us-chart': {w:1400, h:380} };
     var sizeOf = function(el){
       return (SIZES[el.id] && visible(el)) ? SIZES[el.id] : {w:0, h:0};
     };
