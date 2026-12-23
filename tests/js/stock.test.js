@@ -252,7 +252,11 @@ module.exports = {
       t.eq("hiding 集保 drops 2 panels (9 → 7)", chart.getOption().grid.length, 7);
       doc.querySelector('#panel-toggles button[data-pg="holders"]').click();
       t.eq("re-enabling 集保 restores 9 panels", chart.getOption().grid.length, 9);
-      t.ok("close KPI shows PE / PB / yield", /PE /.test(doc.querySelector("#kpis .kpi .n").textContent));
+      const volValKpi = doc.querySelector("#kpis .kpi:nth-child(2)");
+      t.ok("volume & valuation KPI sits next to close and shows volume + PE / PB / yield",
+        volValKpi && /張/.test(volValKpi.querySelector(".v").textContent) &&
+        /PE /.test(volValKpi.querySelector(".n").textContent) &&
+        ![...doc.querySelectorAll("#kpis .kpi .k")].some(k => k.textContent.startsWith("自營商")));
       t.ok("alert badges show active disposition and notice",
         !!doc.querySelector("#alert-badges .alert-bdg.punish") &&
         !!doc.querySelector("#alert-badges .alert-bdg.notice"));
@@ -786,10 +790,15 @@ async function valuationAndAlertFlow(t) {
   const last = D[D.length - 1];
   const prev = D[D.length - 2];
   // M1: single-week disposition ending midweek (Tue..Wed)
-  // M2 & M4: single-session disposition starting on latest day + overlapping older disposition
+  // M2: standalone single-session disposition (D[40]..D[40])
+  // Adjacent same-interval dispositions (D[50]..D[51] + D[52]..D[53]) -> merge into one band
+  // M4: overlapping dispositions at tail (prev.. + last..) -> merge into one 處置5→20分 band
   // L5: quotes & HTML in reason / condition / measure
   fx.stock.punishes = [
     { announced: mon.date, start: tue.date, end: wed.date, measure: "單週處置", condition: "連三", interval: 5 },
+    { announced: D[39].date, start: D[40].date, end: D[40].date, measure: "單日處置", condition: "單日", interval: 2 },
+    { announced: D[49].date, start: D[50].date, end: D[51].date, measure: "連續A", condition: "連A", interval: 2 },
+    { announced: D[51].date, start: D[52].date, end: D[53].date, measure: "連續B", condition: "連B", interval: 2 },
     { announced: D[D.length - 4].date, start: prev.date, end: "2026-12-31", measure: "第一次", condition: "舊", interval: 5 },
     { announced: prev.date, start: last.date, end: "2026-12-31",
       measure: '第二次"處置"<img src=x onerror="window.PWN_P=1">', condition: '條件"A"', interval: 20 }
@@ -816,12 +825,17 @@ async function valuationAndAlertFlow(t) {
       !doc.querySelector("#alert-badges img") && !window.PWN_P && !window.PWN_N &&
       pBdg.getAttribute("title").includes('第二次"處置"') && nBdg.getAttribute("title").includes('漲幅"35%"'));
 
-    // M2: single-session markArea on latest day carries visible border styling
+    // M2 + merged windows: single-session has border styling, adjacent & overlapping windows merge
     const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
     const kDaily = chart.getOption().series.find(s => s.type === "candlestick");
     t.ok("[alerts] markArea has border styling for single-session visibility",
       kDaily.markArea && kDaily.markArea.itemStyle && kDaily.markArea.itemStyle.borderWidth === 1 &&
-      kDaily.markArea.data.some(pair => pair[0].xAxis === last.date && pair[1].xAxis === last.date));
+      kDaily.markArea.data.some(pair => pair[0].xAxis === D[40].date && pair[1].xAxis === D[40].date));
+    t.ok("[alerts] adjacent same-interval dispositions merge into one band",
+      kDaily.markArea.data.some(pair => pair[0].xAxis === D[50].date && pair[1].xAxis === D[53].date && pair[0].name === "處置2分"));
+    t.ok("[alerts] overlapping dispositions merge with combined interval label",
+      kDaily.markArea.data.some(pair => pair[0].xAxis === prev.date && pair[1].xAxis === last.date && pair[0].name === "處置5→20分") &&
+      kDaily.markArea.data.length === 4, JSON.stringify(kDaily.markArea.data));
 
     // M3: PE panel does not bridge null gaps
     doc.querySelector('#panel-toggles button[data-pg="pe"]').click();
@@ -847,7 +861,8 @@ async function valuationAndAlertFlow(t) {
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
     await sleep(200);
     t.eq("[legacy] stock without alert fields has no alert badges", doc.getElementById("alert-badges").innerHTML, "");
-    t.ok("[legacy] close KPI omits PE/PB/yield when absent", !/PE /.test(doc.querySelector("#kpis .kpi .n").textContent));
+    t.ok("[legacy] volume & valuation KPI omits PE/PB/yield when absent",
+      !/PE /.test(doc.querySelector("#kpis .kpi:nth-child(2) .n").textContent));
 
     // Announced-only future disposition renders 即將處置 · MM/DD 起
     window.STOCK_DATA["8888"].punishes = [{ announced: last.date, start: "2026-12-30", end: "2027-01-12",

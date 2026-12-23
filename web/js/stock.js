@@ -386,9 +386,10 @@
 
     document.getElementById('kpis').innerHTML = [
       card(`收盤 · ${fd(last.date)}`, nf(last.close,2),
-        `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · 量 ${nf(last.volume)} 張` +
-        (valBits.length ? ` · ${valBits.join(' · ')}` : ''), cls(chg)),
-      flow('外資', 'foreign'), flow('投信', 'trust'), flow('自營商', 'dealer'),
+        `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span>`, cls(chg)),
+      card('成交量 · 估值', has(last.volume) ? `${nf(last.volume)} 張` : '—',
+        valBits.length ? valBits.join(' · ') : '—'),
+      flow('外資', 'foreign'), flow('投信', 'trust'),
       card(`主力買賣超${mfRow && mfRow!==last ? ' · '+fd(mfRow.date).slice(5) : ''}`,
         fsgn(mf1), `5 日 <span class="${cls(mf5u)}">${fsgn(mf5u)}</span>`, cls(mf1)),
       card('融資餘額', nf(last.marginBalance),
@@ -519,17 +520,38 @@
   };
 
   // Historical disposition (處置) windows shaded gently on the K panel.
+  // Overlapping or back-to-back windows merge into one continuous band so
+  // shading does not stack and labels do not collide.
   const punishAreas = () => {
     const view = V(), rows = view.rows;
     if(!rows.length) return undefined;
-    const data = (S.stock.punishes || []).map(e => {
-      const inRange = rows.filter(r => hitsPunish(e, r));
-      if(!inRange.length) return null;
-      const x0 = inRange[0].date, x1 = inRange[inRange.length - 1].date;
+    const spans = [];
+    for(const e of S.stock.punishes || []){
+      let i0 = -1, i1 = -1;
+      for(let i = 0; i < rows.length; i++){
+        if(hitsPunish(e, rows[i])){ if(i0 < 0) i0 = i; i1 = i; }
+      }
+      if(i0 < 0) continue;
       const iv = Number(e.interval);
-      return [{ name: iv > 0 ? `處置${nf(iv)}分` : '處置', xAxis: x0 }, { xAxis: x1 }];
-    }).filter(Boolean);
-    if(!data.length) return undefined;
+      spans.push({ i0, i1, iv: iv > 0 ? iv : null });
+    }
+    if(!spans.length) return undefined;
+    spans.sort((a, b) => a.i0 - b.i0 || a.i1 - b.i1);
+    const merged = [];
+    for(const sp of spans){
+      const prev = merged[merged.length - 1];
+      if(prev && sp.i0 <= prev.i1 + 1){
+        if(sp.i1 > prev.i1) prev.i1 = sp.i1;
+        if(sp.iv && prev.ivs[prev.ivs.length - 1] !== sp.iv) prev.ivs.push(sp.iv);
+      } else {
+        merged.push({ i0: sp.i0, i1: sp.i1, ivs: sp.iv ? [sp.iv] : [] });
+      }
+    }
+    const data = merged.map(m => {
+      const ivs = [...new Set(m.ivs)];
+      const name = ivs.length ? `處置${ivs.map(v => nf(v)).join('→')}分` : '處置';
+      return [{ name, xAxis: rows[m.i0].date }, { xAxis: rows[m.i1].date }];
+    });
     return {silent:true, animation:false,
       itemStyle:{color:alpha('#ef4444', .10), borderColor:alpha('#ef4444', .45), borderWidth:1},
       label:{position:'insideTop', color:'#ef4444', fontSize:10}, data};

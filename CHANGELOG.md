@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.9.2 — 2026-12-23
+
+- Fetch TWSE and TPEx daily PE / PB / dividend yield and monthly 注意 / 處置 alerts back to 2017 in parallel across two exchange threads, with per-family TPEx circuit breakers
+- Add valuation columns, 低本益比 / 高殖利率 presets, PE < 15 and 注意／處置 / 排除處置 filters, and notice / disposition tags to 籌碼排行
+- Replace the 自營商 KPI card on 個股籌碼 with a 成交量 · 估值 card, add header alert badges, an optional PE panel, and merged disposition bands on daily and weekly K charts
+
 ## v1.9.1 — 2026-12-22
 
 - Adjust backtests and 籌碼排行 for dividends, delisted stocks since 2017 and adaptive Newey-West lags, with rolling quintiles and `--margin-only` rebuilds
