@@ -13,17 +13,14 @@
   (function(){ var t; try { t = localStorage.getItem('atlas-theme'); } catch(e) {}
     document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; })();
 </script>
-<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
-     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
-<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="css/common.css">
 <style>
   :root{
     /* Chart colors — validated against this dark surface with the dataviz
        validator: lightness band / chroma floor / CVD separation /
        normal-vision floor / contrast all PASS. */
-    --c-index:#c3c2b7;      /* Index line: neutral ink, so the red correction mask reads on top */
-    --c-turnover:#3987e5;   /* Turnover value */
+    --c-index:#c3c2b7;      /* The index in the tooltip: neutral ink */
+    --c-turnover:#3987e5;   /* Picked episode, zoom slider */
     --c-cum:#c98500;        /* Cumulative foreign net */
     --c-margin:#9085e9;     /* Margin balance */
     --c-band-on:rgba(230,103,103,.30);   /* correction mask, selected episode */
@@ -34,36 +31,28 @@
     --c-band-on:rgba(184,41,41,.22); --band-label:#9e2222; --band-label-off:#7a5c5c;
   }
 
+  /* hidden must win over any display rule (.ep-sum is flex) */
+  [hidden]{display:none !important}
+
   /* ── Header ─────────────────────────────── */
   .back-link{display:inline-block;color:var(--ink-3);text-decoration:none;font-size:12px;margin-bottom:3px}
   .back-link:hover{color:var(--ink)}
 
-  /* ── KPI cards ──────────────────────────── */
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:12px;margin-bottom:20px}
-  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 15px;box-shadow:var(--card-shadow)}
-  .kpi .k{color:var(--ink-3);font-size:12px;letter-spacing:.02em}
-  .kpi .v{font-size:25px;font-weight:600;margin-top:5px;letter-spacing:-.02em}
-  .kpi .n{color:var(--ink-3);font-size:12px;margin-top:2px}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(178px,1fr))}
 
   /* ── Charts ─────────────────────────────── */
-
-  /* Panel title bar: the chart-style toggle lives with the chart it controls */
-  .panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;
-    flex-wrap:wrap;padding:6px 10px 10px}
-  /* .seg's own background matches the panel, so lift it off with the page color */
-  .panel-head .seg{background:var(--bg)}
   #chart{width:100%;height:900px}
   .ep-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .ep-nav h2{margin-right:6px}
   .ep-label{color:var(--ink-2);font-size:12.5px;min-width:9.5em;text-align:center}
   .ep-sum{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 10px 6px;padding:8px 12px;
-    background:var(--bg);border:1px solid var(--line);border-radius:7px;font-size:12.5px}
+    background:var(--bg);border:1px solid var(--line);border-radius:var(--r-s);font-size:12.5px}
   .ep-sum span{white-space:nowrap}
   .ep-sum b{color:var(--ink-3);font-weight:400;margin-right:5px}
   .panel-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
   .date-pick{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3);font-size:12px}
   .date-pick input{background:var(--bg);color:var(--ink);border:1px solid var(--line);
-    border-radius:7px;padding:4px 8px;font:inherit;font-size:13px}
+    border-radius:var(--r-s);padding:4px 8px;font:inherit;font-size:13px}
   .chart-wrap{position:relative}
   .chart-float{position:absolute;z-index:2;background:var(--bg)}
   #overlay{width:100%;height:340px}
@@ -74,8 +63,8 @@
      One strip per metric: every episode is a dot, the open one is filled. Two
      visual classes, not one per episode — identity comes from the row label and
      the printed value, never from a hue. */
-  .ctx{background:var(--surface);border:1px solid var(--line);border-radius:10px;
-    padding:14px 16px 6px;margin-bottom:20px;box-shadow:var(--card-shadow)}
+  .ctx{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+    padding:14px 16px 6px;margin-bottom:12px;box-shadow:var(--card-shadow)}
   .ctx-head{display:flex;justify-content:space-between;align-items:baseline;
     gap:12px;flex-wrap:wrap;margin-bottom:12px}
   .ctx-sub{color:var(--ink-3);font-size:12px}
@@ -97,10 +86,10 @@
   .table-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;gap:12px;flex-wrap:wrap}
 
   .hint{color:var(--ink-3);font-size:12px}
-  .tbl-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);
-    margin-bottom:22px;box-shadow:var(--card-shadow)}
+  .tbl-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);
+    margin-bottom:12px;box-shadow:var(--card-shadow)}
   table{border-collapse:collapse;width:100%;min-width:1460px;font-size:13px}
-  th,td{padding:9px 11px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+  th,td{padding:6px 11px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
   /* The sort affordance is a real <button> inside the th, so it is reachable by
      keyboard and announced as a control. The th keeps the sticky positioning
      and the sort arrow; the button carries the padding and the hit area. */
@@ -111,7 +100,7 @@
   th button{
     appearance:none;background:transparent;border:0;color:inherit;font:inherit;
     letter-spacing:inherit;text-align:inherit;white-space:nowrap;
-    width:100%;padding:9px 11px;cursor:pointer}
+    width:100%;padding:7px 11px;cursor:pointer}
   th button:hover{color:var(--ink)}
   th.sorted button::after{content:" ▾";opacity:.85}
   th.sorted.asc button::after{content:" ▴"}
@@ -135,32 +124,26 @@
   .sortbar{display:none;gap:8px;align-items:center;margin:2px 0 12px}
   .sortbar select,.sortbar button{
     background:var(--surface-2);color:var(--ink);border:1px solid var(--line);
-    border-radius:7px;padding:7px 10px;font-size:13px;font-family:inherit}
+    border-radius:var(--r-s);padding:7px 10px;font-size:13px;font-family:inherit}
   .sortbar select{flex:1;min-width:0}
-  .desktop-only{display:inline}
 
   /* ── Phones / narrow windows ─────────────────────────────────────────────
      The table becomes a card list. Fifteen columns of financial data cannot be
      read by scrolling sideways on a 390px screen; each episode gets its own
      block with the column name beside every value (via td[data-label]). */
   @media (max-width: 720px){
-    .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
-    .kpi{padding:10px 12px;border-radius:12px}
-    .kpi .v{font-size:20px;margin-top:3px}
-    .kpi .k,.kpi .n{font-size:12px}
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 
-    .ctx{padding:12px 12px 4px;margin-bottom:14px;border-radius:12px}
+    .ctx{padding:12px 12px 4px}
     .ctx-row{grid-template-columns:1fr auto auto;gap:4px 10px;padding:8px 0}
     .ctx-strip{grid-column:1 / -1;grid-row:2;margin-top:2px}
     .ctx-v{font-size:12.5px}
 
-    .panel-head{padding:8px 8px 8px;gap:8px}
     .panel-tools{gap:8px;width:100%}
     .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
     .date-pick input{min-width:0;width:100%;padding:6px 6px;font-size:16px;min-height:44px}
     .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
 
-    .desktop-only{display:none}
     .sortbar{display:flex}
     .sortbar select{font-size:16px;min-height:44px}
     .sortbar button{min-height:44px}
@@ -172,7 +155,7 @@
        then the other figures three to a row with the label above the value. */
     tr{
       display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px 8px;
-      background:var(--surface);border:1px solid var(--line);border-radius:10px;
+      background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
       padding:8px 12px 10px;margin-bottom:8px;box-shadow:var(--card-shadow)}
     tr[aria-selected="true"]{box-shadow:var(--card-shadow), inset 3px 0 0 var(--c-up);background:var(--row-sel)}
     td{
@@ -196,7 +179,11 @@
 <div class="wrap">
   <a class="skip-link" href="#main">跳至主要內容</a>
 
-  <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+  <div class="appbar">
+    <span class="brand"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8L11 14L14 12L18 25" stroke="var(--c-down)"/><path d="M18 25L23 16L28 7" stroke="var(--c-up)"/></svg><span>TW Stock Flow</span></span>
+    <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+    <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
+  </div>
 
   <main id="main">
   <header>
@@ -235,10 +222,6 @@
         <span class="ctrl-label">&nbsp;</span>
         <button class="btn" id="btn-csv">匯出 CSV</button>
       </div>
-      <div>
-        <span class="ctrl-label">&nbsp;</span>
-        <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
-      </div>
     </div>
   </header>
 
@@ -250,7 +233,7 @@
 
     <div class="table-head">
       <h2>修正波段明細</h2>
-      <span class="hint"><span class="desktop-only">點欄位標題排序 · </span>點任一列將圖表縮放至該區間前後 40 個交易日 · 再點一次取消</span>
+      <span class="hint">點任一列縮放圖表，再點一次取消</span>
     </div>
     <div class="sortbar">
       <select id="sort-field" aria-label="排序欄位"></select>
@@ -277,10 +260,6 @@
         <div class="panel-tools">
           <label class="date-pick">起始日
             <input type="date" id="zoom-start" aria-label="圖表起始日"></label>
-          <div class="seg" id="seg-chart" role="group" aria-label="主圖樣式">
-            <button data-v="line">線圖</button>
-            <button data-v="candle" aria-pressed="true">K 線</button>
-          </div>
         </div>
       </div>
       <!-- The selected episode's table row, restated beside the chart it zooms. -->
@@ -301,8 +280,8 @@
         </div>
       </div>
       <div class="legend">
-        <span><i class="dot" id="lg-index" style="background:var(--c-index)"></i>加權指數</span>
-        <span><i class="dot" style="background:var(--c-turnover)"></i>成交金額</span>
+        <span><i class="dot" style="background:linear-gradient(135deg,var(--c-up) 50%,var(--c-down) 50%)"></i>加權指數</span>
+        <span><i class="dot" style="background:linear-gradient(135deg,var(--c-up) 50%,var(--c-down) 50%)"></i>成交金額</span>
         <span><i class="dot" style="background:var(--c-up)"></i>買超</span>
         <span><i class="dot" style="background:var(--c-down)"></i>賣超</span>
         <span><i class="dot" style="background:var(--c-cum)"></i>累計買賣超</span>
@@ -325,12 +304,12 @@
         <span><i class="dot" style="background:var(--ink-4)"></i>已收復波段</span>
         <span><i class="dot" style="background:var(--c-cum)"></i>進行中</span>
         <span><i class="dot" style="background:var(--c-turnover)"></i>表格選取中</span>
-        <span class="ctx-sub">游標移到線上可看是哪一波，點擊可將上方圖表縮放至該波</span>
+        <span class="ctx-sub">點線可將上方圖表縮放至該波</span>
       </div>
     </div>
 
     <footer>
-      <details class="notes" open>
+      <details class="notes">
         <summary>說明與資料來源</summary>
         <p><strong>融資殺盤幅度</strong> = 區間融資餘額減幅(%) ÷ 指數跌幅(%)。比值愈高代表散戶去槓桿愈徹底，
         一般認為 <strong>&gt; 1.5</strong> 時融資籌碼已清洗得較乾淨；色階愈深代表比值愈高，數值本身一律顯示，
@@ -352,10 +331,14 @@
   </main>
 </div>
 
+<script src="js/pack.js"></script>
 <script src="data/taiex-daily.js"></script>
 <script src="js/detect.js"></script>
 <script src="js/common.js"></script>
 <script src="js/market-chart.js"></script>
+<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
+     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous" fetchpriority="low"></script>
 <script src="js/drawdown.js"></script>
 </body>
 </html>

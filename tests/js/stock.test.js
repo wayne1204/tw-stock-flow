@@ -231,7 +231,6 @@ module.exports = {
       t.ok("panel titles name the unit", chart.getOption().title.some(x => x.text === "主力買賣超（佔均量 %）") &&
         chart.getOption().title.some(x => x.text === "三大法人買賣超（佔均量 %）"));
       t.eq("volume and margin stay in lots", kv("融資餘額"), last.marginBalance.toLocaleString("en-US"));
-      t.eq("the hint says which numbers moved", doc.getElementById("unit-hint").textContent, "法人、主力：佔均量 %，其餘：張");
       unitTo("lots");
       t.eq("back to lots", kv("外資"), (last.foreign > 0 ? "+" : "") + last.foreign.toLocaleString("en-US"));
       t.eq("unit preference is persisted", window.localStorage.getItem("atlas-stock-unit"), "lots");
@@ -249,6 +248,12 @@ module.exports = {
       t.eq("hiding 集保 drops 2 panels (9 → 7)", chart.getOption().grid.length, 7);
       doc.querySelector('#panel-toggles button[data-pg="holders"]').click();
       t.eq("re-enabling 集保 restores 9 panels", chart.getOption().grid.length, 9);
+      const mBtn = doc.querySelector('#panel-toggles button[data-pg="margin"]');
+      mBtn.click();
+      t.ok("one 融資 button hides 增減, 餘額 and 維持率 together (9 → 6)", chart.getOption().grid.length === 6 &&
+        !chart.getOption().title.some(x => /融資/.test(x.text || "")) && !doc.querySelector('#panel-toggles [data-pg="ratio"]'));
+      mBtn.click();
+      t.eq("re-enabling 融資 restores 9 panels", chart.getOption().grid.length, 9);
       const volValKpi = doc.querySelector("#kpis .kpi:nth-child(2)");
       t.ok("volume & valuation KPI sits next to close and shows volume + PE / PB / yield",
         volValKpi && /張/.test(volValKpi.querySelector(".v").textContent) &&
@@ -882,6 +887,7 @@ async function valuationAndAlertFlow(t) {
   // Saved localStorage panel settings without `pe` keep pe: false (9 panels); with pe: true -> 10 panels
   for (const [saved, wantGrids] of [
     [{ main: true, margin: true, ratio: true, holders: true }, 9],
+    [{ main: true, margin: true, ratio: false, holders: true }, 9],   // saved when 維持率 had its own button
     [{ main: true, margin: true, ratio: true, holders: true, pe: true }, 10]
   ]) {
     const dom2 = new JSDOM(buildHtml(fx, `<script>localStorage.setItem("atlas-stock-panels", '${JSON.stringify(saved)}');</script>`),

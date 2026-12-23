@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { has, nf, sgn, yi, sgnYi, fd, esc, segHandler } = window.TWF;
+  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   const rows = window.TAIEX_DATA;
@@ -17,8 +17,8 @@
   // The newest session with a value for `key` (or for f(row)). Chip data is
   // published hours after the close and on its own schedule, so each tile
   // reads its own latest figure and says so when it lags the index.
-  // Tiles read as of session `at`: the newest one, or the one clicked on the
-  // chart, so every "latest" below means latest on or before it.
+  // Tiles read as of session `at`: the newest one, or the one picked in the
+  // date box or on the chart, so every "latest" below means latest on or before it.
   let at = N-1;
   function lastOf(f){
     if(typeof f === 'string'){ const k = f; f = r => r[k]; }
@@ -48,9 +48,9 @@
     const v = f(rows[hit.i-1]);
     return has(v) ? v : null;
   };
-  const tile = (k, v, n, c='', small=false) =>
+  const tile = (k, v, n, c='') =>
     `<div class="kpi"><div class="k">${k}</div>` +
-    `<div class="v num ${small?'sm ':''}${c}">${v}</div><div class="n num">${n||''}</div></div>`;
+    `<div class="v num ${c}">${v}</div><div class="n num">${n||''}</div></div>`;
 
   const desks = [
     ['外資', r=>r.foreignNetYi], ['投信', r=>r.trustNetYi], ['自營商', r=>r.dealerNetYi],
@@ -91,6 +91,11 @@
     document.getElementById('t-index').innerHTML = [
       tile('加權指數', c ? nf(c.v,2) : '—',
         chg===null ? '' : `<span class="${cls(chg)}">${sgn(chg,2)}（${sgn(chgPct,2)}%）</span>`),
+      // Red above the previous close, green below it, as quote screens do
+      ...[['開盤','open'],['最高','high'],['最低','low']].map(([label, k])=>{
+        const v = c ? c.r[k] : null;
+        return tile(label, has(v) ? nf(v,2) : '—', '', has(v) && pc!==null ? cls(v-pc) : '');
+      }),
       tile('成交金額', t ? yi(t.v,0) : '—',
         (avg5 ? `前 5 日均 ${nf(avg5,0)} 億 · <span class="${cls(t.v-avg5)}">${sgn((t.v/avg5-1)*100,1)}%</span>` : '') + lag(t)),
       tile('距收盤歷史高點', dd===null ? '—' : (dd===0 ? '創新高' : sgn(dd,2)+'%'),
@@ -103,7 +108,7 @@
       const s5 = h ? sumBack(f, h.i, 5) : null;
       return tile(label, h ? sgnYi(h.v,1) : '—',
         (s5===null ? '' : `近 5 日 <span class="${cls(s5)}">${sgnYi(s5,0)}</span>`) + lag(h),
-        h ? cls(h.v) : '', true);
+        h ? cls(h.v) : '');
     }).join('');
 
     // ── 融資
@@ -120,15 +125,15 @@
       tile('融資餘額（排除 ETF）',
         m ? yi(m.v,0) + (mx ? paren(nf(mx.v,0)) : '') : '—',
         (mChg===null ? '' : `較前日 <span class="${cls(mChg)}">${sgnYi(mChg,1)}</span>`) +
-        (mxChg===null ? '' : paren(`<span class="${cls(mxChg)}">${sgn(mxChg,1)}</span>`)) + lag(m), '', true),
+        (mxChg===null ? '' : paren(`<span class="${cls(mxChg)}">${sgn(mxChg,1)}</span>`)) + lag(m), ''),
       tile('融資維持率',
         ra ? `${nf(ra.v,1)}%` : '—',
         (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` + lag(ra),
-        ra && ra.v < MARGIN_CALL ? 'neg' : '', true),
+        ra && ra.v < MARGIN_CALL ? 'neg' : ''),
       tile(`維持率低於 ${MARGIN_CALL}% 檔數`,
         tally ? nf(tally.below,0) + ` <span class="paren">/ ${nf(tally.n,0)}</span>` : '—',
         (tally && tally.chg!==null ? `較前日 <span class="${cls(tally.chg)}">${sgn(tally.chg,0)}</span>` : '') +
-        mcLag, '', true)
+        mcLag, '')
     ].join('');
 
     // ── 期貨
@@ -140,58 +145,44 @@
     document.getElementById('t-fut').innerHTML = [
       tile('外資台指期淨未平倉', fu ? nf(fu.v,0)+' 口' : '—',
         (fChg===null ? '' : `較前日 <span class="${cls(fChg)}">${sgn(fChg,0)} 口</span>`) + lag(fu),
-        fu ? cls(fu.v) : '', true),
+        fu ? cls(fu.v) : ''),
       tile('近 20 日增減', f20===null ? '—' : sgn(f20,0)+' 口',
-        back ? `自 ${fd(back.date)}` : '', cls(f20), true)
+        back ? `自 ${fd(back.date)}` : '', cls(f20))
     ].join('');
   }
 
-  const backBtn = document.getElementById('btn-latest');
+  const [dPick, dPrev, dNext, dLatest] = ['d-pick', 'd-prev', 'd-next', 'd-latest'].map(id => document.getElementById(id));
+  dPick.min = rows[0].date; dPick.max = rows[newest].date;
   function renderMeta(){
     document.getElementById('meta').textContent =
-      `${fd(latestDate)} 收盤` + (at !== newest ? '（點選的交易日）' : '') + ' · ' +
-      (META.generatedAt ? `更新於 ${META.generatedAt.replace('T',' ')}` : `${N} 個交易日`);
-    backBtn.hidden = at === newest;
+      `${fd(latestDate)} 收盤` +
+      (META.generatedAt ? ` · ${updatedAt(META.generatedAt)}` : '');
+    dPick.value = rows[at].date;
+    dPrev.disabled = at === 0;
+    dNext.disabled = dLatest.disabled = at === newest;
   }
   renderMeta();
 
-  // Daily chip highlights from optional data/screener.js (stocks only, non-ETF).
+  // Daily chip highlights (stocks only, no ETFs): picked at deploy time
+  // (data/focus.js), or here from the optional data/screener.js.
   function renderFocus(){
-    const S = window.SCREENER;
+    const F = window.SCREENER_FOCUS || window.ScreenerFocus.pick(window.SCREENER);
     const box = document.getElementById('focus');
-    if(!box || !S || !Array.isArray(S.rows) || !S.rows.length) return;
-    const idx = Object.fromEntries(S.cols.map((c, i) => [c, i]));
-    const stocks = [];
-    let up = 0, down = 0, flat = 0;
-    for(const a of S.rows){
-      const code = a[idx.code];
-      if(!code || /^00/.test(code)) continue;
-      const close = a[idx.close], chgPct = a[idx.chgPct], f1 = a[idx.f1], t1 = a[idx.t1];
-      if(has(chgPct)){ if(chgPct > 0) up++; else if(chgPct < 0) down++; else flat++; }
-      stocks.push({
-        code, name: a[idx.name] || '', chgPct,
-        fAmt: has(close) && has(f1) ? f1 * close / 1e5 : null,
-        tAmt: has(close) && has(t1) ? t1 * close / 1e5 : null
-      });
-    }
-    if(!stocks.length) return;
+    if(!box || !F) return;
     document.getElementById('focus-breadth').textContent =
-      `${fd(S.date)} 上市櫃股票 · 上漲 ${nf(up)} · 下跌 ${nf(down)} · 平盤 ${nf(flat)} 檔`;
+      `${fd(F.date)} 上市櫃股票 · 上漲 ${nf(F.up)} · 下跌 ${nf(F.down)} · 平盤 ${nf(F.flat)} 檔`;
     const lists = [
-      { title:'外資買超金額', href:'screener.html#f-buy-amt',  key:'fAmt', dir:-1, keep:v => v > 0 },
-      { title:'外資賣超金額', href:'screener.html#f-sell-amt', key:'fAmt', dir: 1, keep:v => v < 0 },
-      { title:'投信買超金額', href:'screener.html#t-buy-amt',  key:'tAmt', dir:-1, keep:v => v > 0 },
-      { title:'投信賣超金額', href:'screener.html#t-sell-amt', key:'tAmt', dir: 1, keep:v => v < 0 }
+      { title:'外資買超金額', href:'screener.html#f-buy-amt',  top:F.lists.fBuy },
+      { title:'外資賣超金額', href:'screener.html#f-sell-amt', top:F.lists.fSell },
+      { title:'投信買超金額', href:'screener.html#t-buy-amt',  top:F.lists.tBuy },
+      { title:'投信賣超金額', href:'screener.html#t-sell-amt', top:F.lists.tSell }
     ];
     document.getElementById('focus-grid').innerHTML = lists.map(l => {
-      const top = stocks.filter(r => has(r[l.key]) && l.keep(r[l.key]))
-        .sort((a, b) => (a[l.key] - b[l.key]) * l.dir)
-        .slice(0, 5);
-      const body = top.length ? top.map(r =>
+      const body = l.top.length ? l.top.map(r =>
         `<a class="focus-row" href="stock.html#${encodeURIComponent(r.code)}">` +
         `<span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
         `<span class="chg ${cls(r.chgPct)}">${has(r.chgPct) ? sgn(r.chgPct, 1) + '%' : ''}</span>` +
-        `<span class="amt ${cls(r[l.key])}">${sgn(r[l.key], 1)} 億</span></a>`).join('')
+        `<span class="amt ${cls(r.amt)}">${sgn(r.amt, 1)} 億</span></a>`).join('')
         : '<div class="muted" style="font-size:12px;padding:4px">—</div>';
       return `<div class="focus-card"><h3><span>${l.title}</span><a href="${l.href}">更多 →</a></h3>` +
         `<div class="focus-list">${body}</div></div>`;
@@ -205,47 +196,60 @@
   renderTiles();
   renderFocus();
 
-  // Clicking a session on the chart reads the tiles as of that day; the
-  // button (or clicking the newest bar) goes back.
+  // Picking a session (date box, its buttons, or a click on the chart) reads
+  // the tiles as of that day.
+  let mc = null;                 // the chart, once ECharts is there (whenCharts)
   function show(i){
     setAt(i);
     renderMeta();
     renderTiles();
-    mc.mark(at === newest ? null : at);
+    if(mc) mc.mark(at === newest ? null : at);
   }
-  const mc = window.MarketChart.create({
-    el: document.getElementById('chart'), rows, futures: true, ma: true, periods: true,
-    onPick: i => {
-      show(i);
-      // Bring the tiles back into view only when they have scrolled off.
-      const g = document.querySelector('.groups');
-      if(g.getBoundingClientRect().bottom < 0) g.scrollIntoView(window.TWF.scrollOpts());
-    }
+  // From the header the chart follows; a click on it leaves the view alone.
+  const go = i => { show(i); if(mc) mc.reveal(at); };
+  dPick.addEventListener('change', ()=>{
+    if(!dPick.value) return renderMeta();
+    // A day without trading snaps back to the session on or before it.
+    let i = newest;
+    while(i > 0 && rows[i].date > dPick.value) i--;
+    go(i);
   });
-  backBtn.addEventListener('click', ()=>show(newest));
+  dPrev.addEventListener('click', ()=>go(Math.max(0, at-1)));
+  dNext.addEventListener('click', ()=>go(Math.min(newest, at+1)));
+  dLatest.addEventListener('click', ()=>go(newest));
   window.TWF.staleNote(rows[rows.length-1].date);
 
   // Quick range buttons: keep pressed state in sync with initial view and clear
   // when the user picks a custom window by dragging or via the start-date box.
-  const initMonths = window.TWF.isNarrow() ? 3 : 6;
-  const setRangeBtn = m => document.querySelectorAll('#seg-range button').forEach(b =>
-    b.setAttribute('aria-pressed', String(m !== null && +b.dataset.v === m)));
-  segHandler('seg-range', v => {
-    const m = +v;
-    mc.setView(m > 0 ? mc.latest(m) : null);
-  }, () => mc.render());
-  mc.chart.on('dataZoom', () => setRangeBtn(null));
-  setRangeBtn(initMonths);
   // Opens on the last six months: recent enough to read the day's bars,
   // long enough to see the trend they sit in. A phone gets three, so the
   // candles stay wide enough to read; a sideways swipe pans back from there.
-  mc.setView(mc.latest(initMonths));
-  mc.render();
+  let months = window.TWF.isNarrow() ? 3 : 6;
+  const setRangeBtn = m => document.querySelectorAll('#seg-range button').forEach(b =>
+    b.setAttribute('aria-pressed', String(m !== null && +b.dataset.v === m)));
+  const setMonths = () => mc.setView(months > 0 ? mc.latest(months) : null);
+  segHandler('seg-range', v => { months = +v; if(mc) setMonths(); }, () => { if(mc) mc.render(); });
+  setRangeBtn(months);
+
+  window.TWF.whenCharts(()=>{
+    mc = window.MarketChart.create({
+      el: document.getElementById('chart'), rows, futures: true, ma: true, periods: true,
+      onPick: i => {
+        show(i);
+        // Bring the tiles back into view only when they have scrolled off.
+        const g = document.querySelector('.groups'), q = document.querySelector('.quote');
+        if(g.getBoundingClientRect().bottom < 0) q.scrollIntoView(window.TWF.scrollOpts());
+      }
+    });
+    mc.chart.on('dataZoom', () => setRangeBtn(null));
+    setMonths();
+    mc.render();
+    requestAnimationFrame(()=>mc.chart.resize());
+  });
 
   window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{
     renderTiles();
-    mc.render();
+    if(mc) mc.render();
     if(window.USMarket) window.USMarket.redraw();
   });
-  requestAnimationFrame(()=>mc.chart.resize());
 })();

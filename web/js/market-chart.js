@@ -1,6 +1,6 @@
 /**
  * The TAIEX chart stack shared by index.html (大盤今日) and drawdown.html
- * (大盤修正波段): the index (K or line), turnover, the selected 法人 desk's daily
+ * (大盤修正波段): the index (K bars), turnover, the selected 法人 desk's daily
  * and cumulative net, margin change / balance / maintenance ratio and,
  * optionally, foreign net open interest in TAIEX futures - all on one x-axis.
  *
@@ -10,16 +10,17 @@
  *
  *   const mc = MarketChart.create({el, rows, futures, ma, periods, bands, onEtf, afterRender});
  *   mc.setView(range|null); mc.render();
+ *   mc.mark(i|null); mc.reveal(i);
  *
  * opts.periods adds a 日 / 週 switch (#seg-period) that redraws every panel
  * from weekly bars (toWeekly). Only for a page without bands: episodes are
- * placed by daily index. Indices crossing the API (onPick, mark) stay daily.
+ * placed by daily index. Indices crossing the API (onPick, mark, reveal) stay daily.
  *
  * Needs common.js (window.TWF) and ECharts loaded first.
  */
 (function(){
   "use strict";
-  const { alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, isCoarse, segHandler, touchPan } = window.TWF;
+  const { barWidth, alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, isCoarse, segHandler, touchPan } = window.TWF;
 
   // Individual positions get a margin call below this; the market-wide ratio
   // nearing it is when forced selling shows up.
@@ -64,8 +65,8 @@
 
   function create(opts){
     const daily = opts.rows;
-    const ids = Object.assign({desk:'seg-desk', etf:'seg-etf', chartType:'seg-chart',
-                               period:'seg-period', start:'zoom-start', legendIndex:'lg-index'},
+    const ids = Object.assign({desk:'seg-desk', etf:'seg-etf',
+                               period:'seg-period', start:'zoom-start'},
                               opts.ids || {});
     const bands = opts.bands || (() => null);
     const gap    = v => (v===null||v===undefined) ? '-' : v;   // '-' renders as a gap in ECharts
@@ -73,13 +74,12 @@
     // series below is derived from `rows` in derive(), so a period switch
     // rebuilds them all. viewOf maps a daily index to the bar holding it.
     let period = 'D';
-    let rows, dates, N, viewOf, closes, turn;
+    let rows, dates, N, viewOf, turn;
     let desk = 'foreign';          // which desk the two flow panels show
     let marked = null;             // session picked via opts.onPick, drawn as a rule
     const markedLine = () => marked === null ? {data:[]} : {silent:true, symbol:'none',
       data:[{xAxis: dates[marked]}], lineStyle:{color:COLORS.pointer, width:1.5, type:'solid'},
       label:{show:false}};
-    let chartType = 'candle';
 
     // TWSE publishes three institutional desks. Only one is plotted at a time:
     // three overlapping bar series across 1,800 sessions is unreadable, and the
@@ -195,7 +195,6 @@
         const a = period === 'W' ? r.first : v, b = period === 'W' ? r.last : v;
         for(let i=a;i<=b;i++) viewOf[i] = v;
       });
-      closes = rows.map(r=>gap(r.close));
       turn   = rows.map(r=>gap(r.turnoverYi));
       fgn    = deskFlow();
       rowsExEtf = rows.map(r=>({...r,
@@ -283,7 +282,7 @@
     const LAST = NAMES.length - 1;
 
     const axisCommon = i => ({
-      type:'category', data:dates, gridIndex:i, boundaryGap:false,
+      type:'category', data:dates, gridIndex:i, boundaryGap:true,
       axisLine:{lineStyle:{color:COLORS.line}},
       axisTick:{show:false},
       splitLine:{show:false},
@@ -376,7 +375,7 @@
         ${li('收盤', nf(r.close,2), COLORS.index)}
         ${li(period === 'W' ? '週漲跌' : '漲跌', chg===null?'—':`<span style="color:${chgColor}">${sgn(chg,2)} (${sgn(chgPct,2)}%)</span>`)}
         ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
-        ${li('成交金額', yi(r.turnoverYi), COLORS.turnover)}
+        ${li('成交金額', yi(r.turnoverYi), dayColor(r))}
         ${Object.values(DESKS).map(dk=>{
             const v = dk.val(r);
             const c = v===null||v===undefined ? null : (v>=0?COLORS.up:COLORS.down);
@@ -397,30 +396,17 @@
       ? {startValue: zoomRange.s, endValue: zoomRange.e}
       : {start: 0, end: 100};
 
-    function mainSeries(){
-      const common = { name:'加權指數', xAxisIndex:0, yAxisIndex:0, markArea: markAreaFor(true),
-                       markLine: markedLine() };
-      if(chartType === 'candle'){
-        return { ...common, type:'candlestick', data:ohlc,
-          itemStyle:{                       // 台股慣例：紅漲綠跌
-            color:COLORS.up,       borderColor:COLORS.up,      // 收 >= 開
-            color0:COLORS.down,    borderColor0:COLORS.down    // 收 <  開
-          },
-          // At full zoom the candles are sub-pixel; barMaxWidth keeps them from
-          // fusing into a solid block once zoomed in.
-          barMaxWidth:9
-        };
-      }
-      return { ...common, type:'line', data:closes,
-        showSymbol:false, symbol:'circle', symbolSize:8, connectNulls:false,
-        lineStyle:{width:2, color:COLORS.index},
-        areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[
-          {offset:0,color:alpha(COLORS.index,.14)},{offset:1,color:alpha(COLORS.index,0)}])} };
-    }
+    const mainSeries = () => ({
+      name:'加權指數', type:'candlestick', data:ohlc, xAxisIndex:0, yAxisIndex:0,
+      markArea: markAreaFor(true), markLine: markedLine(),
+      itemStyle:{                       // 台股慣例：紅漲綠跌
+        color:COLORS.up,       borderColor:COLORS.up,      // 收 >= 開
+        color0:COLORS.down,    borderColor0:COLORS.down    // 收 <  開
+      },
+      barWidth:barWidth(N)
+    });
 
-    // MAs ride on the candles only: over the line chart they would read as
-    // more index lines.
-    const maSeries = () => chartType !== 'candle' ? [] : MA_N.map(n => ({
+    const maSeries = () => MA_N.map(n => ({
       name:'MA'+n, type:'line', data:maData[n], xAxisIndex:0, yAxisIndex:0,
       silent:true, showSymbol:false, symbol:'none', connectNulls:false,
       lineStyle:{width:1, color:COLORS['ma'+n]}, itemStyle:{color:COLORS['ma'+n]} }));
@@ -436,13 +422,14 @@
         const v = maData[+name.slice(2)][marked ?? N-1];
         return typeof v === 'number' ? `${name} ${nf(v,0)}` : name;
       }});
-    const showMa = () => MA_N.length > 0 && chartType === 'candle';
+    const showMa = () => MA_N.length > 0;
 
     const zeroLine = () => ({silent:true, symbol:'none', data:[{yAxis:0}],
       lineStyle:{color:COLORS.ink4, width:1}, label:{show:false}});
+    // Turnover takes its K bar's colour, like the volume on the stock page.
+    const dayColor = r => has(r.close) && has(r.open) && r.close < r.open ? COLORS.down : COLORS.up;
     const signBars = (name, data, i) => ({ name, type:'bar', data, xAxisIndex:i, yAxisIndex:i,
-      itemStyle:{ borderRadius:[2,2,0,0], color:p => (p.value>=0 ? COLORS.up : COLORS.down) },
-      barMaxWidth:6, markLine:zeroLine() });
+      itemStyle:{color:p => (p.value>=0 ? COLORS.up : COLORS.down)}, barWidth:barWidth(N), markLine:zeroLine() });
 
     const startInput = document.getElementById(ids.start);
     function syncStartInput(){
@@ -502,12 +489,12 @@
           mainSeries(),
 
           { name:'成交金額', type:'bar', data:turn, xAxisIndex:1, yAxisIndex:1,
-            itemStyle:{color:COLORS.turnover, borderRadius:[2,2,0,0]}, barMaxWidth:6 },
+            itemStyle:{color:p => dayColor(rows[p.dataIndex])}, barWidth:barWidth(N) },
 
           signBars(deskName()+'買賣超', fgn, FLOW),
 
           { name:deskName()+'累計買賣超', type:'line', data:cumView, xAxisIndex:CUM, yAxisIndex:CUM,
-            showSymbol:false, symbolSize:8, lineStyle:{width:2, color:COLORS.cum},
+            showSymbol:false, symbolSize:8, lineStyle:{width:2, color:COLORS.cum}, itemStyle:{color:COLORS.cum},
             areaStyle:{color:alpha(COLORS.cum,.10)},
             markLine:zeroLine(), markArea: markAreaFor(false) },
 
@@ -517,7 +504,7 @@
 
           { name:'融資餘額', type:'line', data:mgn, xAxisIndex:MGN, yAxisIndex:MGN,
             showSymbol:false, symbolSize:8, connectNulls:false,
-            lineStyle:{width:2, color:COLORS.margin},
+            lineStyle:{width:2, color:COLORS.margin}, itemStyle:{color:COLORS.margin},
             areaStyle:{color:alpha(COLORS.margin,.10)},
             markArea: markAreaFor(false) },
 
@@ -525,7 +512,7 @@
           // view so the distance to it reads at a glance.
           { name:'融資維持率', type:'line', data:mRatio, xAxisIndex:MGN_RATIO, yAxisIndex:MGN_RATIO,
             showSymbol:false, symbolSize:8, connectNulls:false,
-            lineStyle:{width:2, color:COLORS.margin},
+            lineStyle:{width:2, color:COLORS.margin}, itemStyle:{color:COLORS.margin},
             markLine:{silent:true, symbol:'none', data:[{yAxis:MARGIN_CALL}],
               lineStyle:{color:COLORS.down, width:1, type:'dashed'}, label:{show:false}},
             markArea: markAreaFor(false) },
@@ -559,13 +546,6 @@
       etfSeg.style.right = L.right + 'px';
       syncStartInput();
       if(opts.afterRender) opts.afterRender();
-
-      // Keep the legend swatch honest: in candlestick mode the index is drawn
-      // in the red/green up-down pair, not the neutral line colour.
-      const lg = document.getElementById(ids.legendIndex);
-      if(lg) lg.style.background = chartType === 'candle'
-        ? `linear-gradient(135deg, ${COLORS.up} 50%, ${COLORS.down} 50%)`
-        : COLORS.index;
     }
 
     // Re-anchor the cumulative line to the left edge of the view.
@@ -586,8 +566,6 @@
     // The page may own figures that read the margin view (KPIs, episode
     // metrics); it redraws everything itself through onEtf.
     segHandler(ids.etf, v=>{ etf = v; buildMargin(); }, opts.onEtf || render);
-    // Line/candlestick changes nothing but the chart; the zoom stays put.
-    segHandler(ids.chartType, v=>{ chartType = v; }, render);
     // 日 / 週: rebuild every series from the other bars and keep the same
     // stretch of calendar in view, and the picked session picked.
     if(opts.periods && document.getElementById(ids.period)){
@@ -619,7 +597,7 @@
     }
 
     // Keep zoomRange in step with pans and wheel-zooms, so a later rebuild
-    // (e.g. toggling to candlesticks) doesn't throw away where the user is looking.
+    // (e.g. switching to weekly) doesn't throw away where the user is looking.
     let cumTimer = null;
     chart.on('dataZoom', ()=>{
       const dz = (chart.getOption().dataZoom || [])[0];
@@ -695,8 +673,18 @@
         ...(showMa() ? {legend: maLegend()} : {})});
     }
 
+    // Slide the view, at the width it has, to a daily index outside it, with
+    // some of what came after to its right.
+    function reveal(i){
+      const v = viewOf[i];
+      if(!zoomRange || (v >= zoomRange.s && v <= zoomRange.e)) return;
+      const w = zoomRange.e - zoomRange.s;
+      const e = Math.max(w, Math.min(N-1, v + Math.round(w/6)));
+      chart.dispatchAction({type:'dataZoom', startValue:e-w, endValue:e});
+    }
+
     return {
-      chart, render, setView, latest, mark,
+      chart, render, setView, latest, mark, reveal,
       get rows(){ return rows; }, get dates(){ return dates; }, get N(){ return N; },
       period: () => period,
       view: () => zoomRange,

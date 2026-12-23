@@ -76,7 +76,7 @@ module.exports = {
       /rebuild_backtest\(\)[\s\S]*?build_market_backtest\.js/.test(cronSh));
     const updateYml = read(".github/workflows/update.yml");
     t.ok("update.yml skips backtest on weekday auto full runs and passes --margin on margin push",
-      updateYml.includes("flags='--no-backtest --bundle --deploy'") &&
+      updateYml.includes("flags='--no-backtest --bundle'") &&
       updateYml.includes("push_flags='--margin'") &&
       updateYml.includes("scripts/r2_sync.sh push $PUSH_FLAGS"));
     const r2Sh = read("scripts/r2_sync.sh");
@@ -104,6 +104,8 @@ module.exports = {
       run.includes("package.json") && run.includes("${version:+v$version · }"));
     for (const page of PAGES) {
       const tabs = (read(path.join("web", page)).match(/<nav class="tabs"[\s\S]*?<\/nav>/) || [""])[0];
+      t.ok(`${page} has the app bar: brand, tabs, theme button`,
+        /<div class="appbar">\s*<span class="brand">[\s\S]*?<\/nav>\s*<button class="btn" id="btn-theme"/.test(read(path.join("web", page))));
       t.eq(`${page} links every top-level tab`, [...tabs.matchAll(/href="([^"]+)"/g)].map(m => m[1]), TABS);
       if (TABS.includes(page)) {
         t.ok(`${page} marks itself current`, tabs.includes(`<a href="${page}" aria-current="page">`));

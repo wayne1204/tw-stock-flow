@@ -17,7 +17,7 @@
     return;
   }
 
-  const { has, nf, sgn, cls, fd, esc, segHandler, initTheme, staleNote, TIERS, capRanks } = window.TWF;
+  const { has, nf, sgn, cls, fd, updatedAt, esc, segHandler, initTheme, staleNote, TIERS, capRanks } = window.TWF;
 
   // Rows arrive as arrays under a shared header; name the fields once.
   const ROWS = D.rows.map(a => {
@@ -147,15 +147,19 @@
   const DEFAULT_PRESET = 'f-buy';
 
   const presetBox = document.getElementById('presets');
-  // A phone shows one group's presets at a time, picked from a row of group
-  // tabs (.preset-tabs, hidden on wide screens where every group fits).
-  presetBox.innerHTML =
-    '<div class="preset-tabs" role="tablist" aria-label="排行類別">' +
-    PRESETS.map(g => `<button type="button" role="tab" data-group="${g.group}">${g.group}</button>`).join('') + '</div>' +
-    PRESETS.map(g =>
-    `<div class="preset-grp" data-group="${g.group}"><span class="ctrl-label">${g.group}</span><div class="seg" role="group" aria-label="${g.group}排行">` +
+  // Wide screens show every group in aligned columns, 估值 and 量 sharing a cell
+  // (two short ones). Narrower ones show one group at a time, picked from a row
+  // of group tabs (.preset-tabs).
+  const grpHtml = g =>
+    `<div class="f preset-grp" data-group="${g.group}"><span>${g.group}</span><div class="seg" role="group" aria-label="${g.group}排行">` +
     g.items.map(p => `<button data-preset="${p.id}" aria-pressed="false">${p.label}</button>`).join('') +
-    '</div></div>').join('');
+    '</div></div>';
+  const paired = PRESETS.filter(g => g.group === '估值' || g.group === '量');
+  presetBox.innerHTML =
+    '<div class="preset-tabs" role="group" aria-label="排行類別">' +
+    PRESETS.map(g => `<button type="button" data-tab data-group="${g.group}">${g.group}</button>`).join('') + '</div>' +
+    PRESETS.filter(g => !paired.includes(g)).map(grpHtml).join('') +
+    `<div class="f-pair">${paired.map(grpHtml).join('')}</div>`;
   const groupOf = id => PRESETS.find(g => g.items.some(p => p.id === id)).group;
   let shownGroup = null;
   function showGroup(name){
@@ -163,7 +167,7 @@
     presetBox.querySelectorAll('[data-group]').forEach(el => {
       const on = el.dataset.group === name;
       el.classList.toggle('on', on);
-      if(el.getAttribute('role') === 'tab') el.setAttribute('aria-selected', String(on));
+      if('tab' in el.dataset) el.setAttribute('aria-pressed', String(on));
     });
   }
 
@@ -172,7 +176,7 @@
   const xfilterBox = document.getElementById('xfilters');
   function renderExtraFilters(){
     const hasAny = state.extras.size > 0 || !!state.codes;
-    xfilterBox.innerHTML = '<span class="ctrl-label">進階</span>' +
+    xfilterBox.innerHTML =
       (state.codes ? `<button type="button" class="chip codes" data-clear-codes="1">限定名單 ${nf(state.codes.size)} 檔 ✕</button>` : '') +
       EXTRA_FILTERS.map(f =>
         `<button type="button" class="chip" data-xf="${f.id}" aria-pressed="${state.extras.has(f.id)}">${f.label}</button>`).join('') +
@@ -218,11 +222,14 @@
       extras.every(f => f.test(r)) &&
       (q || state.codes || has(val(r, state.key))));
     const tie = p && p.tie;
-    return rows.sort((a, b) =>
-      (has(val(b, state.key)) - has(val(a, state.key))) ||
-      (val(a, state.key) - val(b, state.key)) * state.dir ||
-      (tie ? (val(a, tie) - val(b, tie)) * state.dir : 0) ||
-      (a.code < b.code ? -1 : 1));
+    // Work each row's keys out once, not at every comparison
+    return rows.map(r => ({ r, v: val(r, state.key), t: tie ? val(r, tie) : 0 }))
+      .sort((a, b) =>
+        (has(b.v) - has(a.v)) ||
+        (a.v - b.v) * state.dir ||
+        (a.t - b.t) * state.dir ||
+        (a.r.code < b.r.code ? -1 : 1))
+      .map(x => x.r);
   }
 
   // ── Render ────────────────────────────────────────────────
@@ -286,7 +293,7 @@
     const why = [
       p && p.keep && hides(p.keep) && `「${groupOf(state.preset)}${p.label}」排行`,
       state.market !== 'all' && hides(r => (state.market === 'tpex') === !!r.otc) && '市場篩選',
-      state.size !== 'all' && hides(r => r.tier === state.size) && '市值規模篩選',
+      state.size !== 'all' && hides(r => r.tier === state.size) && '市值篩選',
       state.minValue && hides(r => has(r.value) && r.value >= state.minValue) && `成交值 ≥ ${state.minValue} 億`,
       state.codes && hides(r => state.codes.has(r.code)) && '限定名單',
       ...[...state.extras].map(id => EXTRA_MAP[id]).filter(f => f && hides(f.test)).map(f => `「${f.label}」`)
@@ -355,7 +362,7 @@
   presetBox.addEventListener('click', e => {
     const b = e.target.closest('button[data-preset]');
     if(b) return applyPreset(b.dataset.preset, true);
-    const tab = e.target.closest('button[role="tab"]');
+    const tab = e.target.closest('button[data-tab]');
     if(tab) showGroup(tab.dataset.group);
   });
 
@@ -421,7 +428,7 @@
   });
 
   document.getElementById('meta').textContent =
-    `${fd(D.date)} 收盤 · ${nf(ROWS.length)} 檔上市櫃股票與 ETF · 更新於 ${D.generatedAt.replace('T', ' ')}`;
+    `${fd(D.date)} 收盤 · ${updatedAt(D.generatedAt)}`;
   document.getElementById('app').hidden = false;
   initTheme(document.getElementById('btn-theme'), () => {});
   staleNote(D.date);

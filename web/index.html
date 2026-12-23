@@ -13,17 +13,14 @@
   (function(){ var t; try { t = localStorage.getItem('atlas-theme'); } catch(e) {}
     document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; })();
 </script>
-<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
-     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
-<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="css/common.css">
 <style>
   :root{
     /* Chart colors — validated against this dark surface with the dataviz
        validator: lightness band / chroma floor / CVD separation /
        normal-vision floor / contrast all PASS. */
-    --c-index:#c3c2b7;      /* Index line: neutral ink, so the red correction mask reads on top */
-    --c-turnover:#3987e5;   /* Turnover value */
+    --c-index:#c3c2b7;      /* The index in the tooltip: neutral ink */
+    --c-turnover:#3987e5;   /* Zoom slider */
     --c-cum:#c98500;        /* Cumulative foreign net */
     --c-margin:#9085e9;     /* Margin balance */
     --c-band-on:rgba(230,103,103,.30);   /* correction mask, selected episode */
@@ -34,75 +31,81 @@
     --c-band-on:rgba(184,41,41,.22); --band-label:#9e2222; --band-label-off:#7a5c5c;
   }
 
-  /* ── KPI cards ──────────────────────────── */
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:12px;margin-bottom:20px}
-  .kpi,.us-skel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 15px;box-shadow:var(--card-shadow)}
-  .kpi .k,.us-skel .k{color:var(--ink-3);font-size:12px;letter-spacing:.02em}
-  .kpi .v,.us-skel .v{font-size:25px;font-weight:600;margin-top:5px;letter-spacing:-.02em}
-  .kpi .n,.us-skel .n{color:var(--ink-3);font-size:12px;margin-top:2px}
-
   /* ── Charts ─────────────────────────────── */
-
-  /* Panel title bar: the chart-style toggle lives with the chart it controls */
-  .panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;
-    flex-wrap:wrap;padding:6px 10px 10px}
-  /* .seg's own background matches the panel, so lift it off with the page color */
-  .panel-head .seg{background:var(--bg)}
   #chart{width:100%;height:900px}
   .panel-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
   .date-pick{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3);font-size:12px}
   .date-pick input{background:var(--bg);color:var(--ink);border:1px solid var(--line);
-    border-radius:7px;padding:4px 8px;font:inherit;font-size:13px}
+    border-radius:var(--r-s);padding:4px 8px;font:inherit;font-size:13px}
   .chart-wrap{position:relative}
   .chart-float{position:absolute;z-index:2;background:var(--bg)}
-  .legend{display:flex;flex-wrap:wrap;gap:16px;padding:6px 14px 10px;color:var(--ink-3);font-size:12px}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;padding:6px 14px 8px;color:var(--ink-3);font-size:12px}
   .legend span{display:inline-flex;align-items:center;gap:6px}
 
-  /* ── Tile groups ────────────────────────────
-     The day's figures, grouped by what moves them: the index itself, the
-     spot desks, margin, and futures positioning. */
-  .groups{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;margin-bottom:20px}
-  .group{grid-column:span 6;min-width:0}
-  .group.g-flow{grid-column:span 12}
-  .group h2{font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.04em;margin:0 0 7px 2px}
-  .group .kpis{margin-bottom:0;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
-  .kpi .v.sm,.us-skel .v.sm{font-size:20px}
-  .kpi .v .paren{font-size:.65em;font-weight:500;color:var(--ink-3);letter-spacing:0}
+  /* ── Quote bar: the index, its day, and what it traded ── */
+  .quote .kpis{grid-template-columns:minmax(250px,2fr) repeat(3,minmax(0,1fr)) minmax(0,1.5fr) minmax(0,1.5fr)}
+  .quote .kpi:first-child{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}
+  .quote .kpi:first-child .k{flex:1 0 100%}
+  .quote .kpi:first-child .v{font-size:28px;line-height:1.15}
+  .quote .kpi:first-child .n{font-size:15px;font-weight:600;color:var(--ink)}
+  .kpi .v .paren{font-size:.72em;font-weight:500;color:var(--ink-3);letter-spacing:0}
   .kpi .lag{color:var(--tag-ink)}
   .kpi a{color:var(--ink-2)}
   .kpi a:hover{color:var(--ink)}
 
+  /* ── Tile groups ────────────────────────────
+     The day's figures, grouped by what moves them: the spot desks, margin and
+     futures positioning. Beside the chart where there is room (below). */
+  .groups{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;margin-bottom:12px}
+  .group{min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--line);
+    border-radius:var(--r);box-shadow:var(--card-shadow)}
+  .group.g-flow{grid-column:span 12}
+  .group.g-margin{grid-column:span 7}
+  .group.g-fut{grid-column:span 5}
+  .group h2{font-size:13px;padding:7px 14px;border-bottom:1px solid var(--line-2)}
+  .group .kpis{margin:0;border:0;border-radius:0;box-shadow:none;
+    grid-template-columns:repeat(4,minmax(0,1fr))}
+  .g-margin .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g-fut .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .group .kpi .v{font-size:18px}
+
   /* ── US index futures & semiconductors (live, Plan B tile group) ── */
-  .us-market{margin-bottom:20px}
+  .us-market{margin-bottom:12px}
   .us-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px 12px;
-    flex-wrap:wrap;margin:0 0 7px 2px}
-  .us-head h2{font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:.04em;margin:0;
+    flex-wrap:wrap;margin:0 0 5px 2px}
+  .us-head h2{font-size:13px;margin:0;
     display:inline-flex;align-items:center;gap:7px}
   .us-head-right{display:inline-flex;align-items:center;gap:10px;font-size:12px;color:var(--ink-3)}
   .us-refresh{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-3);
     border-radius:6px;min-height:24px;padding:3px 10px;font-size:12px;font-family:inherit;cursor:pointer}
   .us-refresh:hover:not(:disabled):not([aria-disabled="true"]){color:var(--ink);border-color:var(--ink-4)}
   .us-refresh:disabled,.us-refresh[aria-disabled="true"]{opacity:.5;cursor:default}
-  .us-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:0}
-  .us-kpis .us-card{min-height:124px}
+  /* One card each: name and day, price and change, the 20-day line at the right */
+  .us-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+  .us-card{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-content:start;
+    grid-template-areas:"k when" "v spark" "n spark";min-height:92px;padding:10px 14px;
+    background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--card-shadow)}
   button.us-card{appearance:none;font-family:inherit;color:inherit;text-align:left;width:100%;
-    cursor:pointer;transition:border-color .12s,background .12s;display:flex;flex-direction:column}
-  button.us-card:hover{border-color:var(--ink-4);background:var(--row-hover)}
-  button.us-card.active{border-color:var(--c-up);background:var(--surface-2);
-    box-shadow:var(--card-shadow), inset 0 -2px 0 var(--c-up)}
-  .us-skel{display:flex;flex-direction:column;pointer-events:none}
+    cursor:pointer;transition:background .12s,border-color .12s}
+  button.us-card:hover{background:var(--row-hover);border-color:var(--ink-4)}
+  button.us-card.active{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+  .us-card .k{grid-area:k;color:var(--ink-2);font-size:13px;line-height:1.5}
+  .us-card .v{grid-area:v;font-size:20px;font-weight:600;line-height:1.3;letter-spacing:-.01em}
+  .us-card .n{grid-area:n;font-size:13px;line-height:1.45;white-space:nowrap}
+  .us-card .n span + span{margin-left:5px}
+  .us-when{grid-area:when;justify-self:end;color:var(--ink-3);font-size:12px;line-height:1.65;white-space:nowrap}
+  .us-spark{grid-area:spark;place-self:end;width:96px;height:32px;margin-bottom:3px;overflow:visible}
+  .us-spark polyline{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;
+    vector-effect:non-scaling-stroke}
+  .us-skel{pointer-events:none}
   .us-card.us-skel .k,.us-card.us-skel .v,.us-card.us-skel .n{border-radius:4px;
     background:linear-gradient(90deg,var(--surface-2) 25%,var(--line-2) 50%,var(--surface-2) 75%);
     background-size:200% 100%;animation:us-shimmer 1.4s ease-in-out infinite}
-  .us-card.us-skel .k{width:62%}
-  .us-card.us-skel .v{width:54%}
-  .us-card.us-skel .n{width:72%}
-  .us-card.us-skel .n.us-sub{width:88%}
+  .us-card.us-skel .v{width:60%}
   @keyframes us-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
   @media (prefers-reduced-motion:reduce){
     .us-card.us-skel .k,.us-card.us-skel .v,.us-card.us-skel .n{animation:none;background:var(--surface-2)}
   }
-  .us-card .k{display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%}
   .us-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .us-sym{color:var(--ink-3);font-size:12px;font-weight:400}
   .us-badge{display:inline-flex;align-items:center;font-size:12px;font-weight:500;
@@ -110,11 +113,8 @@
   .us-badge.live{background:var(--tag2-bg);color:var(--tag2-ink);border:1px solid var(--tag2-line)}
   .us-badge.ext{background:var(--tag-bg);color:var(--tag-ink);border:1px solid var(--tag-line)}
   .us-badge.off{background:var(--surface-2);color:var(--ink-3);border:1px solid var(--line)}
-  .us-sub{display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:4px;width:100%}
-  .us-hint{color:var(--ink-3);font-size:12px;white-space:nowrap;flex:0 0 auto}
-  button.us-card.active .us-hint{color:var(--ink-2)}
-  .us-muted{color:var(--ink-3)}
-  .us-chart-panel{margin-top:12px;margin-bottom:0;padding:10px 10px 8px}
+  .us-range{color:var(--ink-3);font-size:12px;margin-left:4px}
+  .us-chart-panel{margin-top:8px;margin-bottom:0;padding:8px 10px}
   .us-chart-head{display:flex;justify-content:space-between;align-items:center;gap:10px;
     flex-wrap:wrap;padding:2px 6px 8px}
   .us-chart-meta{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
@@ -131,14 +131,17 @@
   .us-chart-status.is-err{color:var(--err-ink)}
 
   /* ── Daily chip highlights (optional, from data/screener.js) ── */
-  .focus{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px 14px;margin-bottom:20px;box-shadow:var(--card-shadow)}
-  .focus-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px 14px;flex-wrap:wrap;margin-bottom:10px}
+  .focus{overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+    margin-bottom:12px;box-shadow:var(--card-shadow)}
+  .focus-head{display:flex;justify-content:space-between;align-items:baseline;gap:4px 14px;flex-wrap:wrap;
+    padding:7px 14px;border-bottom:1px solid var(--line-2)}
+  .focus-head > div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
   .focus-head .breadth{color:var(--ink-3);font-size:12px}
   .focus-head a{color:var(--ink-2);font-size:12.5px;text-decoration:none}
   .focus-head a:hover{color:var(--ink);text-decoration:underline}
-  .focus-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-  .focus-card{background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px}
-  .focus-card h3{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 6px;
+  .focus-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .focus-card{padding:8px 10px;box-shadow:1px 0 0 var(--line-2),0 1px 0 var(--line-2)}
+  .focus-card h3{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 4px;
     font-size:12px;font-weight:500;color:var(--ink-3)}
   .focus-card h3 a{color:var(--ink-3);text-decoration:none;font-size:12px}
   .focus-card h3 a:hover{color:var(--ink)}
@@ -150,31 +153,39 @@
   .focus-row .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .focus-row .chg{font-size:12px;flex:0 0 auto}
   .focus-row .amt{font-weight:600;flex:0 0 auto;min-width:4.4em;text-align:right}
-  @media (max-width: 1100px){ .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))} .us-kpis{grid-template-columns:repeat(2,minmax(0,1fr))} }
-  @media (min-width: 1100px){
-    .group.g-index{grid-column:span 5}
-    .group.g-flow{grid-column:span 7}
-    .group.g-margin{grid-column:span 7}
-    .group.g-fut{grid-column:span 5}
+  @media (max-width: 1100px){ .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))} .us-cards{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media (max-width: 1000px){ .group.g-margin,.group.g-fut{grid-column:span 12} }
+  @media (max-width: 1100px){
+    .quote .kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
+    .quote .kpi{grid-column:span 2}
+    .quote .kpi:first-child{grid-column:1 / -1}
+    .quote .kpi:nth-child(n+5){grid-column:span 3}
+  }
+  /* Room for a side column: the chart left, the day's figures beside it as a
+     list that stays in view while the chart scrolls. */
+  @media (min-width: 1180px){
+    .desk{display:grid;grid-template-columns:minmax(0,1fr) 344px;gap:12px;align-items:start}
+    .desk > .panel{grid-area:1 / 1}
+    .desk > .groups{grid-area:1 / 2;display:flex;flex-direction:column}
+    .desk .group{width:100%}
+    .desk .group .kpis{display:block}
+    .desk .kpi{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;padding:8px 14px}
+    .desk .group h2{font-size:15px}
+    .desk .kpi .v{grid-area:1 / 2;font-size:19px;margin:0;line-height:1.3}
+    .desk .kpi .k{font-size:14px;line-height:1.75}
+    .desk .kpi .n{grid-column:1 / -1;font-size:14px}
+  }
+  @media (min-width: 1180px) and (min-height: 790px){
+    .desk > .groups{position:sticky;top:calc(var(--appbar-h) + 12px)}
   }
 
   @media (max-width: 720px){
-    /* 回到最新交易日 only appears with a past session picked: full width, easy to hit */
-    #btn-latest{width:100%;border-color:var(--ink-4);color:var(--ink)}
-    .controls > div:has(> #btn-latest[hidden]){display:none}
-    .groups{gap:16px;margin-bottom:16px}
-    .group,.group.g-flow{grid-column:span 12}
-    .group h2{font-size:12.5px;color:var(--ink-2);font-weight:600;margin-bottom:8px}
-    .group .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .group,.group.g-flow,.group.g-margin,.group.g-fut{grid-column:span 12}
+    .group .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
     /* A group with an odd number of tiles leads with a full-width one, so no
        row is left half empty and the headline figure reads first. */
     .group .kpis > .kpi:first-child:nth-last-child(odd){grid-column:1 / -1}
-    .group .kpis > .kpi:first-child:nth-last-child(odd) .v{font-size:26px}
-    .kpi,.us-skel{padding:10px 12px;border-radius:12px}
-    .kpi .v,.kpi .v.sm,.us-skel .v,.us-skel .v.sm{font-size:20px;margin-top:3px}
-    .kpi .k,.us-skel .k{font-size:12px}
-    .kpi .n,.us-skel .n{font-size:12px;line-height:1.45}
-    .panel-head{padding:8px 8px 8px;gap:8px}
+    .quote .kpi:nth-child(n+2):nth-child(-n+4) .v{font-size:15px}
     .panel-head h2{width:100%}
     .panel-tools{gap:8px;width:100%;flex-wrap:wrap}
     .panel-tools #seg-range{width:100%;display:flex}
@@ -183,13 +194,15 @@
     .date-pick input{min-width:0;width:100%;padding:6px 6px;font-size:16px;min-height:44px}
     .panel-tools .seg{flex:0 0 auto}
     .panel-tools .seg button{padding:6px 9px}
-    .focus{padding:10px 12px 12px;margin-bottom:14px;border-radius:12px}
-    .focus-grid{grid-template-columns:1fr;gap:8px}
-    .us-market{margin-bottom:16px}
-    .us-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-    .us-kpis .us-card{min-height:152px}
-    .us-sub{flex-direction:column;gap:2px}
-    .us-chart-panel{padding:8px 6px 6px;border-radius:12px}
+    .focus-grid{grid-template-columns:1fr}
+    /* Two to a row: the day moves under the name, the line beside the price */
+    .us-cards{gap:8px}
+    .us-card{min-height:109px;padding:9px 12px;column-gap:8px;grid-template-columns:auto minmax(0,1fr);
+      grid-template-areas:"k k" "when when" "v spark" "n n"}
+    .us-card .v{font-size:18px}
+    .us-when{justify-self:start}
+    .us-spark{width:100%;max-width:58px;height:24px;margin-bottom:1px}
+    .us-chart-panel{padding:8px 6px 6px}
     #us-chart{height:320px}
     .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
   }
@@ -202,7 +215,11 @@
 <div class="wrap">
   <a class="skip-link" href="#main">跳至主要內容</a>
 
-  <nav class="tabs" aria-label="頁面"><a href="index.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+  <div class="appbar">
+    <span class="brand"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8L11 14L14 12L18 25" stroke="var(--c-down)"/><path d="M18 25L23 16L28 7" stroke="var(--c-up)"/></svg><span>TW Stock Flow</span></span>
+    <nav class="tabs" aria-label="頁面"><a href="index.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+    <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
+  </div>
 
   <main id="main">
   <header>
@@ -211,21 +228,27 @@
       <div class="sub" id="meta">載入中…</div>
     </div>
     <div class="controls">
-      <div><button class="btn" id="btn-latest" hidden>回到最新交易日</button></div>
-      <div><button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button></div>
+      <div>
+        <div class="date-nav">
+          <button type="button" class="btn" id="d-prev" aria-label="前一交易日">‹</button>
+          <input type="date" id="d-pick" aria-label="檢視日期">
+          <button type="button" class="btn" id="d-next" aria-label="後一交易日">›</button>
+          <button type="button" class="btn" id="d-latest">最新</button>
+        </div>
+      </div>
     </div>
   </header>
 
   <div id="app" hidden>
     <section class="us-market" id="us-market" hidden aria-labelledby="h-us">
       <div class="us-head">
-        <h2 id="h-us">美股期指與半導體（即時）<span class="us-badge live">23H</span></h2>
+        <h2 id="h-us">美股期指與半導體</h2>
         <div class="us-head-right">
           <span class="num" id="us-meta"></span>
           <button type="button" class="us-refresh" id="btn-us-refresh">重新整理</button>
         </div>
       </div>
-      <div class="kpis us-kpis" id="t-us"></div>
+      <div class="us-cards" id="t-us"></div>
       <div class="panel us-chart-panel" id="us-chart-panel" hidden>
         <div class="us-chart-head">
           <div class="us-chart-meta">
@@ -247,11 +270,13 @@
       </div>
     </section>
 
+    <section class="quote" aria-labelledby="h-index">
+      <h2 id="h-index" class="sr-only">指數與量能</h2>
+      <div class="kpis" id="t-index"></div>
+    </section>
+
+    <div class="desk">
     <div class="groups">
-      <section class="group g-index" aria-labelledby="h-index">
-        <h2 id="h-index">指數與量能</h2>
-        <div class="kpis" id="t-index"></div>
-      </section>
       <section class="group g-flow" aria-labelledby="h-flow">
         <h2 id="h-flow">三大法人買賣超（現貨）</h2>
         <div class="kpis" id="t-flow"></div>
@@ -283,10 +308,6 @@
             <button data-v="D" aria-pressed="true">日</button>
             <button data-v="W">週</button>
           </div>
-          <div class="seg" id="seg-chart" role="group" aria-label="主圖樣式">
-            <button data-v="line">線圖</button>
-            <button data-v="candle" aria-pressed="true">K 線</button>
-          </div>
         </div>
       </div>
       <!-- The 法人 and ETF controls float over the panels they switch,
@@ -305,13 +326,14 @@
         </div>
       </div>
       <div class="legend">
-        <span><i class="dot" id="lg-index" style="background:var(--c-index)"></i>加權指數</span>
-        <span><i class="dot" style="background:var(--c-turnover)"></i>成交金額</span>
+        <span><i class="dot" style="background:linear-gradient(135deg,var(--c-up) 50%,var(--c-down) 50%)"></i>加權指數</span>
+        <span><i class="dot" style="background:linear-gradient(135deg,var(--c-up) 50%,var(--c-down) 50%)"></i>成交金額</span>
         <span><i class="dot" style="background:var(--c-up)"></i>買超 / 淨多單</span>
         <span><i class="dot" style="background:var(--c-down)"></i>賣超 / 淨空單</span>
         <span><i class="dot" style="background:var(--c-cum)"></i>累計買賣超</span>
         <span><i class="dot" style="background:var(--c-margin)"></i>融資餘額 / 維持率</span>
       </div>
+    </div>
     </div>
 
     <section class="focus" id="focus" hidden aria-labelledby="h-focus">
@@ -326,7 +348,7 @@
     </section>
 
     <footer>
-      <details class="notes" open>
+      <details class="notes">
         <summary>說明與資料來源</summary>
         <p><strong>大盤融資維持率</strong> = Σ（上市個股融資餘額張數 × 1000 × 當日收盤價）÷ 上市融資金額。
         個股維持率低於 130% 會被追繳，大盤跌近此線時常伴隨斷頭賣壓；圖上虛線即為 130%。
@@ -336,7 +358,7 @@
         <p><strong>維持率低於 130% 檔數</strong>：上市櫃個股與 ETF 中，估算融資維持率低於 130% 的檔數，
         分母為當日有估算值的檔數。個股融資金額未公開，依每日融資增減與收盤價推估，
         與 <a href="stock.html">個股籌碼</a> 頁的維持率相同，僅供參考。</p>
-        <p><strong>美股期指與半導體</strong>：透過站台即時代理顯示標普 500 期指（<code>ES=F</code>）、那斯達克 100 期指（<code>NQ=F</code>，CME 近 23 小時交易）、費半 ETF（<code>SOXX</code>）與台積電 ADR（<code>TSM</code>）；點任一卡片可展開日 K（1 年）與 1 小時 K（近 1 個月，含盤前／盤後）走勢，時間以台北時間顯示，漲跌顏色依台股慣例（紅漲綠跌），不隨下方歷史交易日切換。離線單檔版自動隱藏。</p>
+        <p><strong>美股期指與半導體</strong>：透過站台代理顯示標普 500 期指（<code>ES=F</code>）、那斯達克 100 期指（<code>NQ=F</code>，CME 近 23 小時交易）、費半 ETF（<code>SOXX</code>）與台積電 ADR（<code>TSM</code>）；卡片右側小圖為近 20 個交易日收盤走勢，期末高於期初為紅、低於為綠；點任一卡片可展開日 K（1 年）與 1 小時 K（近 1 個月，含盤前／盤後）走勢，報價每 15 秒更新；SOXX 與 TSM 接近即時，期指為 CME 延遲報價，約慢 10 分鐘；時間以台北時間顯示，漲跌顏色依台股慣例（紅漲綠跌），不隨下方歷史交易日切換。離線單檔版自動隱藏。</p>
         <p>本頁僅描述已發生的籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
         <p>資料來源：臺灣證券交易所（加權指數日 K、市場成交資訊、三大法人買賣金額、信用交易統計）、
         臺灣期貨交易所（三大法人區分各期貨契約）。金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
@@ -349,13 +371,19 @@
   </main>
 </div>
 
+<script src="js/pack.js"></script>
 <script src="data/taiex-daily.js"></script>
 <!-- Optional: written by fetch_stocks.py / screener.py; hidden without them. -->
 <script src="data/margin-call.js"></script>
 <script src="data/screener.js"></script>
 <script src="js/common.js"></script>
+<script src="js/focus.js"></script>
 <script src="js/market-chart.js"></script>
 <script src="js/us-market.js"></script>
 <script src="js/today.js"></script>
+<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
+     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous" fetchpriority="low"></script>
+<script>TWF.chartsReady()</script>
 </body>
 </html>

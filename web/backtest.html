@@ -12,15 +12,10 @@
   (function(){ var t; try { t = localStorage.getItem('atlas-theme'); } catch(e) {}
     document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; })();
 </script>
-<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
-     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
-<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="css/common.css">
 <style>
   [hidden]{display:none !important}
 
-  .panel-head{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;
-    flex-wrap:wrap;padding:6px 10px 10px}
 
   .hint{color:var(--ink-3);font-size:12px}
   .chart{width:100%}
@@ -30,19 +25,19 @@
   th{color:var(--ink-3);font-weight:500;font-size:12px;background:var(--surface-2)}
   th:first-child,td:first-child{text-align:left}
   tbody tr:last-child td{border-bottom:0}
-  .tbl{border:1px solid var(--line);border-radius:8px;overflow-x:auto;margin:0 10px 10px;box-shadow:var(--card-shadow)}
+  .tbl{border:1px solid var(--line);border-radius:var(--r-s);overflow-x:auto;margin:0 10px 10px;box-shadow:var(--card-shadow)}
 
   .muted{color:var(--ink-3)}
 
   /* 條件回測 */
-  #cond{margin-bottom:22px}
-  .cond-ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 18px;padding:2px 10px 10px}
-  .cond-dim .ctrl-label{display:block;margin-bottom:4px}
-  .cond-dim.size{grid-column:1 / -1;padding-bottom:10px;border-bottom:1px solid var(--line-2)}
+  #cond{margin-bottom:16px}
+  /* A condition in force stands out from the 不限 beside it */
+  .f-row:first-child{padding-top:2px}
+  .f-row:last-child{border-bottom:0}
+  .cond-dim:not(.size) button[aria-pressed="true"]:not([data-v="0"]){box-shadow:inset 0 0 0 1px var(--c-up)}
   /* Not .wrap: that is the page container's class, padding and all */
   .seg.seg-wrap{flex-wrap:wrap}
-  .presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 10px 12px}
-  .presets .ctrl-label{margin-right:4px}
+  .presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:30px}
   .chip{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:999px;
     padding:3px 10px;font-size:12.5px;cursor:pointer;font-family:inherit;text-decoration:none;
     display:inline-flex;align-items:center;gap:6px;line-height:1.5}
@@ -57,7 +52,7 @@
   .cond-meta .defs{flex-basis:100%;color:var(--ink-3);font-size:12px}
   .badge{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:12px;color:var(--ink-2)}
   .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 6px}
-  .tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 13px;box-shadow:var(--card-shadow)}
+  .tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px 13px;box-shadow:var(--card-shadow)}
   .tile.dim{opacity:.72}
   .tile-h{display:flex;justify-content:space-between;color:var(--ink-3);font-size:12px;margin-bottom:6px}
   .tile-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -92,12 +87,12 @@
   .rank-more{display:flex;justify-content:center;padding:4px 0 8px}
 
   /* 個股 */
-  .stock-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:0 10px 12px}
-  .stock-pick input{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:7px;
-    padding:5px 10px;font:inherit;font-size:13px;width:20em;max-width:100%}
+  .stock-pick{flex-wrap:wrap}
+  .stock-pick input{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-s);
+    padding:5px 10px;font:inherit;font-size:13px;flex:0 1 20em;min-width:0}
   .stock-pick input:focus{border-color:var(--ink-3)}
   .cond-size-off .cond-dim.size .seg{opacity:.45;pointer-events:none}
-  .cond-stock{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0 8px;background:var(--surface);box-shadow:var(--card-shadow)}
+  .cond-stock{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin:12px 0 8px;background:var(--surface);box-shadow:var(--card-shadow)}
   .cond-stock .sub-head{margin-top:0}
   .cond-stock .tbl{margin:0 0 8px}
   .cond-stock td small{color:var(--ink-3);font-size:12px;margin-left:4px}
@@ -106,20 +101,15 @@
 
   @media (max-width: 900px){ .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
-    header{margin-bottom:12px}
-    /* A header with nothing but the theme button needs no rule under it */
-    header .controls:has(> div:only-child > #btn-theme){display:contents}
-    .panel-head{padding:8px 8px 8px}
-    .cond-ctl{grid-template-columns:minmax(0,1fr);gap:10px;padding:2px 8px 10px}
+    header .controls:not(:has(> div:not([hidden]))){display:none}
     .seg.seg-wrap{overflow:visible}
     .seg.seg-wrap button{padding:6px 10px}
-    .presets{padding:0 8px 12px;gap:6px}
-    .presets .ctrl-label{flex-basis:100%;margin:0}
     .chip{padding:5px 11px;font-size:13px}
     .cond-res{padding:12px 8px 4px}
     .cond-rank{padding:0 8px}
     .tile-val{font-size:21px}
-    .stock-pick input{font-size:16px;min-height:44px;width:100%}
+    .stock-pick input{font-size:16px;min-height:44px;flex:1 1 0}
+    .stock-pick .hint:not(:empty){flex-basis:100%}
     th,td{padding:5px 6px;font-size:12px}
     .tbl{margin:0 4px 8px}
     #cond .tbl{margin:0 0 6px}
@@ -132,7 +122,11 @@
 <body>
 <div class="wrap">
   <a class="skip-link" href="#main">跳至主要內容</a>
-  <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+  <div class="appbar">
+    <span class="brand"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8L11 14L14 12L18 25" stroke="var(--c-down)"/><path d="M18 25L23 16L28 7" stroke="var(--c-up)"/></svg><span>TW Stock Flow</span></span>
+    <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+    <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
+  </div>
 
   <main id="main">
   <header>
@@ -143,8 +137,6 @@
     <div class="controls">
       <div data-range-ctl hidden><span class="ctrl-label">回測期間</span>
         <div class="seg" role="group" aria-label="回測期間" id="range-seg"></div></div>
-      <div><span class="ctrl-label">&nbsp;</span>
-        <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button></div>
     </div>
   </header>
 
@@ -152,18 +144,26 @@
     <section class="panel" id="cond" aria-labelledby="cond-h">
       <div class="panel-head">
         <h2 id="cond-h">條件回測</h2>
-        <span class="hint">選幾個籌碼條件，看過去符合之後 5 / 20 / 60 日的上漲機率與報酬</span>
       </div>
-      <div class="stock-pick">
-        <label class="ctrl-label" for="cond-stock-q">個股・篩選</label>
-        <input id="cond-stock-q" type="search" list="cond-stock-list" autocomplete="off" spellcheck="false"
-          placeholder="輸入代號或名稱，只看這檔股票的事件">
-        <datalist id="cond-stock-list"></datalist>
-        <button type="button" class="btn" id="cond-stock-clear" hidden>清除</button>
-        <span class="hint" id="cond-stock-msg" role="status" aria-live="polite"></span>
+      <!-- One row per kind of filter; js/conditions-page.js fills in the buttons -->
+      <div class="cond-ctl" id="cond-ctl">
+        <div class="f-row">
+          <span class="f-name">範圍</span>
+          <div class="f-set">
+            <div class="f stock-pick">
+              <label for="cond-stock-q">個股</label>
+              <input id="cond-stock-q" type="search" list="cond-stock-list" autocomplete="off" spellcheck="false"
+                placeholder="代號或名稱，只看這檔">
+              <datalist id="cond-stock-list"></datalist>
+              <button type="button" class="btn" id="cond-stock-clear" hidden>清除</button>
+              <span class="hint" id="cond-stock-msg" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+        <div class="f-row"><span class="f-name">常用組合</span><div class="presets" id="cond-presets"></div></div>
+        <div class="f-row"><span class="f-name">每日條件</span><div class="f-set" id="cond-daily"></div></div>
+        <div class="f-row"><span class="f-name">每週條件</span><div class="f-set" id="cond-weekly"></div></div>
       </div>
-      <div class="cond-ctl" id="cond-ctl"></div>
-      <div class="presets" id="cond-presets"></div>
 
       <div class="cond-res">
         <div class="cond-head">
@@ -174,9 +174,9 @@
         <p class="muted" id="cond-empty" hidden>這個組合的事件太少（少於 20 次），換個條件試試。</p>
         <div id="cond-body">
           <div class="tiles" id="cond-tiles"></div>
-          <div class="sub-head"><h3>之後報酬分布</h3><span class="hint">箱為 25–75%，鬚為 10–90%，線為中位數，點為平均 · 紅框：符合條件 · 灰框：基準</span></div>
+          <div class="sub-head"><h3>之後報酬分布</h3><span class="hint">箱 25–75% · 鬚 10–90% · 線為中位數 · 點為平均</span></div>
           <div class="chart" id="c-cond" style="height:260px"></div>
-          <div class="sub-head"><h3>逐年</h3><span class="hint">依訊號日所在年度 · 事件少於 20 次只列次數</span></div>
+          <div class="sub-head"><h3>逐年</h3><span class="hint">事件少於 20 次只列次數</span></div>
           <div class="tbl"><table id="t-cond-years" class="num"></table></div>
         </div>
         <div class="sub-head"><h3>最新符合的股票</h3><a class="today-link" id="cond-screener-link" hidden>在籌碼排行檢視 →</a></div>
@@ -193,7 +193,7 @@
     </section>
 
     <footer>
-      <details class="notes" open>
+      <details class="notes">
         <summary>說明與資料來源</summary>
         <p><strong>樣本與報酬規則</strong>：涵蓋資料期間內所有曾於上市櫃交易的普通股（含目前已下市者，避免存活者偏差）；
         報酬為還原權息總報酬，<strong>已還原分割、減資與除權息</strong>。開盤一字漲停無法買進者略過；到期遇停牌或一字跌停鎖死則順延至恢復交易日結算（期間下市則以最後交易日結算）。</p>
@@ -207,10 +207,15 @@
   </main>
 </div>
 
+<script src="js/pack.js"></script>
 <script src="data/market-backtest.js"></script>
 <script src="js/common.js"></script>
 <script src="js/backtest.js"></script>
 <script src="js/conditions-core.js"></script>
 <script src="js/conditions-page.js"></script>
+<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
+     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous" fetchpriority="low"></script>
+<script>TWF.chartsReady()</script>
 </body>
 </html>

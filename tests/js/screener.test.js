@@ -70,7 +70,7 @@ module.exports = {
     try {
       await sleep(100);
       t.ok("page is shown, no error banner", !doc.getElementById("app").hidden && doc.getElementById("error").hidden);
-      t.ok("meta names the session", doc.getElementById("meta").textContent.includes("8 檔"), doc.getElementById("meta").textContent);
+      t.ok("meta names the session", doc.getElementById("meta").textContent.startsWith(DATA.date.replace(/-/g, "/")), doc.getElementById("meta").textContent);
       t.ok("a current session shows no stale note", !doc.getElementById("stale"));
 
       // Default: 外資連買, stocks only, at least 0.5 億 traded
@@ -149,7 +149,7 @@ module.exports = {
         doc.querySelector("#t tr.empty").textContent);
       doc.getElementById("btn-reveal").click();
       t.eq("one tap shows it", codes(), ["0050"]);
-      t.ok("…by leaving the preset", !doc.querySelector('#presets button[aria-pressed="true"]'));
+      t.ok("…by leaving the preset", !doc.querySelector('#presets button[data-preset][aria-pressed="true"]'));
       q.value = ""; q.dispatchEvent(new window.Event("input", { bubbles: true }));
       t.eq("rows link to the stock page", doc.querySelector("#t tbody a").getAttribute("href"),
         "stock.html#" + codes()[0]);

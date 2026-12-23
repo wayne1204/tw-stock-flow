@@ -83,8 +83,8 @@ module.exports = {
         errors.slice(0, 3).join(" || ") || "clean");
       t.ok("its tab is the current one",
         doc.querySelector('.tabs a[aria-current="page"]').getAttribute("href") === "backtest.html");
-      t.ok("meta names the universe and span", /40 檔/.test(doc.getElementById("meta").textContent) &&
-        /2024\/01\/01/.test(doc.getElementById("meta").textContent), doc.getElementById("meta").textContent);
+      t.eq("meta names the universe and the update, nothing more", doc.getElementById("meta").textContent, "40 檔股票（不含 ETF） · 更新於 10/25 20:00");
+      t.ok("notes start folded", !doc.querySelector("details.notes").open, doc.getElementById("meta").textContent);
       t.ok("single-factor analysis section is removed",
         !doc.getElementById("single-factor") && !doc.getElementById("c-ic") &&
         !doc.getElementById("c-q") && !doc.getElementById("c-xs") && !doc.getElementById("t-sum"));
@@ -97,6 +97,8 @@ module.exports = {
       // 條件回測: defaults to the first preset (融資增＋法人買)
       t.ok("condition panel is shown", !doc.getElementById("cond").hidden);
       t.eq("six condition groups and the size filter", doc.querySelectorAll("#cond-ctl [data-dim]").length, 7);
+      t.eq("buttons drop the words their row already says",
+        [0, 1, 4, 6].map(d => doc.querySelector(`#cond-ctl [data-dim="${d}"] button[data-v="1"]`).textContent), ["合計買超", "增加", "增加", "大型"]);
       t.eq("the size filter comes first", doc.querySelector("#cond-ctl .cond-dim").classList.contains("size"), true);
       t.eq("the first preset is pressed, size 全部",
         [...doc.querySelectorAll("#cond-ctl [data-dim]")].map(g => g.querySelector('[aria-pressed="true"]').dataset.v),
@@ -262,13 +264,13 @@ module.exports = {
           [...seg.querySelectorAll("button")].map(b => b.getAttribute("aria-pressed")).join() === "true,false");
         const events = () => doc.getElementById("cond-meta").textContent.match(/事件 ([\d,]+) 次/)[1];
         const all = events();
-        t.ok("the first window spans the history", /2024\/01\/01/.test(doc.getElementById("meta").textContent));
+        const from = () => doc.getElementById("cond-meta").textContent.match(/次 · ([\d/]+) –/)[1].replace(/\//g, "-");
+        t.ok("the first window's events start before the late one", from() < D150[100], from());
         seg.querySelector('[data-range="late"]').click();
         await sleep(300);
         t.ok("picking a window loads its file and redraws on its table",
           +events().replace(/,/g, "") < +all.replace(/,/g, "") &&
-          doc.getElementById("meta").textContent.includes(D150[100].replace(/-/g, "/")),
-          `${all} → ${events()} · ${doc.getElementById("meta").textContent}`);
+          from() >= D150[100], `${all} → ${events()} · from ${from()}`);
         t.ok("the URL carries the window", /&r=late$/.test(window.location.hash), window.location.hash);
         t.ok("the note says signals are cut at the window's start", /目前只計 .* 之後的訊號/.test(doc.getElementById("cond-note").textContent));
         seg.querySelector('[data-range="10y"]').click();
@@ -285,7 +287,7 @@ module.exports = {
         await sleep(400);
         t.ok("an r= link opens on its window",
           doc.querySelector('#range-seg [data-range="late"]').getAttribute("aria-pressed") === "true" &&
-          doc.getElementById("meta").textContent.includes(D150[100].replace(/-/g, "/")));
+          doc.getElementById("cond-meta").textContent.match(/次 · ([\d/]+) –/)[1].replace(/\//g, "-") >= D150[100]);
       } finally {
         window.close();
       }

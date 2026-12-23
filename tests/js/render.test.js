@@ -340,38 +340,28 @@ module.exports = {
               JSON.stringify(ser[0].markArea.data.map(d => [d[0].xAxis, d[1].xAxis]))));
         }
 
-        // ── 9. Chart-type toggle ──────────────────────────────────────────
-        const typeOfMain = () => (chart.getOption().series || [])[0].type;
-        t.eq("main series starts as candlesticks (K 線 is the default)", typeOfMain(), "candlestick");
-        t.eq("default chart-type button is K 線",
-          doc.querySelector("#seg-chart button[aria-pressed='true']").dataset.v, "candle");
-        doc.querySelector("#seg-chart button[data-v='line']").click();
-        t.eq("chart-type toggle flips the main series to a line", typeOfMain(), "line");
-
-        doc.querySelector("#seg-chart button[data-v='candle']").click();
-        t.eq("chart-type toggle flips the main series to candlestick", typeOfMain(), "candlestick");
+        // ── 9. K bars ─────────────────────────────────────────────────────
+        t.eq("the index is drawn as candlesticks, with no line option",
+          [chart.getOption().series[0].type, doc.querySelector("#seg-chart")], ["candlestick", null]);
 
         const candles = (chart.getOption().series[0].data || []).filter(d => Array.isArray(d));
         t.ok("candlestick series carries OHLC array data for > 1300 sessions",
           candles.length > 1300, `${candles.length} candles`);
         // 6 data series + 3 empty line series hosting the bar panels' bands
-        t.eq("all 10 series survive the chart-type toggle",
+        t.eq("the chart has all 10 series",
           (chart.getOption().series || []).length, 10);
-        t.ok("no errors after toggling chart type", errors.length === 0,
-          errors.slice(0, 3).join(" || "));
 
-        // ── 11. Zoom survives a chart-type rebuild ─────────────────────────
+        // ── 11. Zoom survives a rebuild ─────────────────────────
         rowAt(0).click();
         const zoomedCandle = zoomOf(chart);
-        t.ok("row click still zooms while in candlestick mode",
+        t.ok("row click zooms the chart",
           spanOf(zoomedCandle) < spanOf(full) * 0.9, `span ${spanOf(zoomedCandle).toFixed(0)}`);
 
-        doc.querySelector("#seg-chart button[data-v='line']").click();
-        const zoomedLine = zoomOf(chart);
-        t.ok("zoom span is unchanged across a candle -> line rebuild",
-          Math.abs(spanOf(zoomedCandle) - spanOf(zoomedLine)) < 2,
-          `candle span ${spanOf(zoomedCandle).toFixed(0)} → line span ${spanOf(zoomedLine).toFixed(0)}`);
-        t.eq("chart-type toggle flips back to line", typeOfMain(), "line");
+        doc.querySelector("#seg-desk button[data-v='trust']").click();
+        t.ok("zoom span is unchanged across a rebuild",
+          Math.abs(spanOf(zoomedCandle) - spanOf(zoomOf(chart))) < 2,
+          `${spanOf(zoomedCandle).toFixed(0)} → ${spanOf(zoomOf(chart)).toFixed(0)}`);
+        doc.querySelector("#seg-desk button[data-v='foreign']").click();
 
         // ── Episode overlay ─────────────────────────────────────────────────
         // Colour here encodes class (recovered / open / selected), never the
@@ -615,9 +605,9 @@ module.exports = {
         }
 
       } else {
-        t.skip("chart-type toggle", "no chart instance reachable");
+        t.skip("chart title", "no chart instance reachable");
         t.skip("row click zoom", "no chart instance reachable");
-        t.skip("zoom survives chart-type rebuild", "no chart instance reachable");
+        t.skip("zoom survives a rebuild", "no chart instance reachable");
       }
 
       // ── Responsive layout at phone width ────────────────────────────────

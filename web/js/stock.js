@@ -9,8 +9,8 @@
 
   // Palette (refilled on a theme change; renderers read COLORS at draw time)
   // and formatting come from js/common.js.
-  const { COLORS, alpha, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
-          segHandler: seg, initTheme, staleNote, touchPan } = window.TWF;
+  const { barWidth, COLORS, alpha, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
+          segHandler: seg, initTheme, staleNote, touchPan, updatedAt } = window.TWF;
   const colorOf = v => !has(v) ? COLORS.ink2 : v>=0 ? COLORS.up : COLORS.down;
   const gap = v => has(v) ? v : '-';          // '-' renders as a gap in ECharts
   const sumOf = vs => { const xs = vs.filter(has); return xs.length ? xs.reduce((a,b)=>a+b,0) : null; };
@@ -46,7 +46,7 @@
   const DEFAULT_CODE = '2330';
   const UNIT_KEY = 'atlas-stock-unit';
   const PANEL_KEY = 'atlas-stock-panels';
-  const panelOn = { main:true, margin:true, ratio:true, holders:true, pe:false };
+  const panelOn = { main:true, margin:true, holders:true, pe:false };
   try {
     const savedPanels = JSON.parse(localStorage.getItem(PANEL_KEY) || 'null');
     if(savedPanels && typeof savedPanels === 'object'){
@@ -239,10 +239,14 @@
   }
   function buildSeries(rows, holders, isWeekly){
     const dates = rows.map(r=>r.date);
+    // Each window is summed afresh, oldest first, over a flat array: a running
+    // sum would be shorter still but drifts, and can flip a rounded last digit.
+    const closes = Float64Array.from(rows, r => has(r.close) ? r.close : NaN);
     const ma = n => rows.map((_,i)=>{
       if(i < n-1) return '-';
-      const xs = rows.slice(i-n+1, i+1).map(r=>r.close);
-      return xs.every(has) ? +(xs.reduce((a,b)=>a+b,0)/n).toFixed(2) : '-';
+      let s = 0;
+      for(let j = i-n+1; j <= i; j++) s += closes[j];
+      return Number.isNaN(s) ? '-' : +(s/n).toFixed(2);
     });
     const weekAt = new Array(rows.length).fill(null);
     let j = 0;
@@ -412,7 +416,7 @@
     { id:'MAIN',   name:'主力買賣超（張）',           grp:'main' },
     { id:'MCHG',   name:'融資增減（張）',             grp:'margin' },
     { id:'MBAL',   name:'融資餘額（張）',             grp:'margin' },
-    { id:'MRATIO', name:'融資維持率（%）',            grp:'ratio' },
+    { id:'MRATIO', name:'融資維持率（%）',            grp:'margin' },
     { id:'HOLD',   name:'股東人數',                   grp:'holders' },
     { id:'BIG',    name:'大戶持有佔比（>400 張，%）', grp:'holders' },
     { id:'PE',     name:'本益比（PE）',               grp:'pe' }
@@ -422,7 +426,9 @@
   const activePanels = () => ALL_PANELS.filter(p => !p.grp || panelOn[p.grp]);
 
   document.getElementById('app').hidden = false;      // measure a visible box
-  const chart = echarts.init(document.getElementById('chart'), null, {renderer:'canvas'});
+  // Set once ECharts has arrived (whenCharts, below); until then the figures
+  // and tables are drawn without it.
+  let chart = null;
 
   function layout(){
     const panels = activePanels();
@@ -499,8 +505,8 @@
   }
 
   const signBars = (name, data, i) => ({
-    name, type:'bar', data, xAxisIndex:i, yAxisIndex:i, barMaxWidth:8,
-    itemStyle:{borderRadius:[2,2,0,0], color:p => p.value>=0 ? COLORS.up : COLORS.down},
+    name, type:'bar', data, xAxisIndex:i, yAxisIndex:i, barWidth:barWidth(data.length),
+    itemStyle:{color:p => p.value>=0 ? COLORS.up : COLORS.down},
     markLine:{silent:true, symbol:'none', data:[{yAxis:0}], lineStyle:{color:COLORS.ink4, width:1}, label:{show:false}}
   });
   const line = (name, data, i, color, extra={}) => ({
@@ -589,7 +595,7 @@
     if(on.length === 1) return [signBars(INST[on[0]]+'買賣超', val(on[0]), instIdx)];
     return [
       ...on.filter(k=>k!=='total').map(k=>({
-        name:INST[k], type:'bar', stack:'inst', data:val(k), barMaxWidth:8,
+        name:INST[k], type:'bar', stack:'inst', data:val(k), barWidth:barWidth(R.length),
         xAxisIndex:instIdx, yAxisIndex:instIdx, itemStyle:{color:COLORS[k]} })),
       ...(instOn.total ? [line('三大法人合計', val('total'), instIdx, COLORS.ink, {
         lineStyle:{width:1, color:COLORS.ink, opacity:.7}})] : []),
@@ -607,7 +613,9 @@
   function renderChart(){
     L = layout();
     const el = document.getElementById('chart');
-    if(parseInt(el.style.height,10) !== L.totalH){ el.style.height = L.totalH+'px'; chart.resize(); }
+    // The height is set even without the chart, so nothing below it jumps later
+    if(parseInt(el.style.height,10) !== L.totalH){ el.style.height = L.totalH+'px'; if(chart) chart.resize(); }
+    if(!chart) return;
     const view = V(), R = view.rows, dates = view.dates, idx = L.idxOf;
     const lastIdx = L.grids.length - 1;
     const weekly = k => view.weekAt.map(h => h && has(h[k]) ? h[k] : '-');
@@ -617,14 +625,14 @@
 
     const pArea = punishAreas();
     const series = [
-      { name: kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barMaxWidth:10,
+      { name: kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barWidth:barWidth(R.length),
         markLine: adjMarks(), ...(pArea ? { markArea: pArea } : {}),
         itemStyle:{color:COLORS.up, borderColor:COLORS.up, color0:COLORS.down, borderColor0:COLORS.down} },
       line('MA5',  view.ma5,  0, COLORS.ma5,  {width:1}),
       line('MA20', view.ma20, 0, COLORS.ma20, {width:1}),
       line('MA60', view.ma60, 0, COLORS.ma60, {width:1}),
       line('MA240', view.ma240, 0, COLORS.ma240, {width:1}),
-      { name:'成交量', type:'bar', xAxisIndex:idx.VOL, yAxisIndex:idx.VOL, barMaxWidth:8,
+      { name:'成交量', type:'bar', xAxisIndex:idx.VOL, yAxisIndex:idx.VOL, barWidth:barWidth(R.length),
         data: R.map(r=>({value:gap(r.volume),
           itemStyle:{color: has(r.close) && has(r.open) && r.close < r.open ? COLORS.down : COLORS.up}})) },
       ...instSeries(idx.INST)
@@ -724,7 +732,7 @@
   function renderBrokerTrack(){
     const box = document.getElementById('br-track');
     const daily = S && S.stock.brokerDaily;
-    if(!box || !trackedBroker || !daily || !Object.keys(daily).length){
+    if(!box || !trackedBroker || !daily || !window.echarts || !Object.keys(daily).length){
       if(box) box.hidden = true;
       return;
     }
@@ -781,8 +789,8 @@
           splitLine:{show:false}, axisLabel:{color:COLORS.trust, fontSize:10}}
       ],
       series:[
-        {name:'當日淨買賣', type:'bar', yAxisIndex:0, barMaxWidth:8,
-          data:nets.map(v => ({value:v, itemStyle:{color:v >= 0 ? COLORS.up : COLORS.down, borderRadius:[2,2,0,0]}})),
+        {name:'當日淨買賣', type:'bar', yAxisIndex:0, barWidth:barWidth(nets.length),
+          data:nets.map(v => ({value:v, itemStyle:{color:v >= 0 ? COLORS.up : COLORS.down}})),
           markLine:{silent:true, symbol:'none', data:[{yAxis:0}], lineStyle:{color:COLORS.ink4, width:1}, label:{show:false}}},
         {name:'累計淨買賣', type:'line', yAxisIndex:1, showSymbol:false, data:cum,
           lineStyle:{width:2, color:COLORS.trust}, itemStyle:{color:COLORS.trust}}
@@ -864,8 +872,8 @@
     }
     if(mopsHint){
       mopsHint.textContent = (m && m.ns)
-        ? `近 2 個月營收 · 重訊自 ${m.ns.replace(/-/g, '/')} 起 · 公開資訊觀測站`
-        : '近 2 個月營收與近期重訊 · 公開資訊觀測站';
+        ? `重訊自 ${m.ns.replace(/-/g, '/')} 起`
+        : '';
     }
     mopsPanel.hidden = false;
     const parts = [];
@@ -908,7 +916,7 @@
       document.getElementById('title').textContent = `${stock.code} ${stock.name}`;
       document.title = `${stock.code} ${stock.name} · 個股籌碼監控`;
       document.getElementById('meta').textContent =
-        `${mkt(stock)}${capNote(entry)} · ${fd(stock.start)} – ${fd(stock.end)} · ${S.rows.length} 個交易日 · 更新於 ${stock.generatedAt.replace('T',' ')}` +
+        `${mkt(stock)}${capNote(entry)} · ${updatedAt(stock.generatedAt)}` +
         (stock.adjustments || []).map(e=>` · 已還原 ${fd(e.date)} ${e.kind}（${nf(e.before,2)} → 參考價 ${nf(e.ref,2)}` +
           `${e.estimated ? '，依價格推算' : ''}）`).join('');
       // A code that left the listing keeps its history but is no longer
@@ -940,8 +948,6 @@
     unit = v;
     document.querySelectorAll('#seg-unit button').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
-    document.getElementById('unit-hint').textContent = unit === 'lots' ? '單位：張'
-      : `法人、主力：${UNITS[unit].name}，其餘：張`;
     if(persist){ try { localStorage.setItem(UNIT_KEY, v); } catch {} }
   }
   try {
@@ -949,7 +955,7 @@
     if(savedUnit && UNITS[savedUnit]) setUnit(savedUnit, false);
   } catch {}
 
-  seg('seg-range', v=>{ range = +v; if(S) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
+  seg('seg-range', v=>{ range = +v; if(S && chart) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
   seg('seg-period', v=>{ period = v; if(S) renderBrokers(); });
   seg('seg-kperiod', v=>{ kPeriod = v; }, ()=>{ if(S) renderChart(); });
   seg('seg-unit', v=>{ setUnit(v, true); }, ()=>{ if(S){ renderKpis(); redrawChart(); } });
@@ -986,6 +992,7 @@
     if(!S) return;
     sel = Math.max(0, Math.min(S.rows.length-1, i));
     syncDate(); renderKpis(); renderBrokers();
+    if(!chart) return;
     if(rezoom) chart.dispatchAction({type:'dataZoom', ...zoomOpt()});
     chart.setOption({series: selMarks(), legend: maLegend()});
   }
@@ -1000,6 +1007,8 @@
   document.getElementById('d-prev').addEventListener('click', ()=>setSel(sel-1, true));
   document.getElementById('d-next').addEventListener('click', ()=>setSel(sel+1, true));
   document.getElementById('d-latest').addEventListener('click', ()=>setSel(S.rows.length-1, true));
+  window.TWF.whenCharts(()=>{
+  chart = echarts.init(document.getElementById('chart'), null, {renderer:'canvas'});
   const pan = touchPan({
     el: document.getElementById('chart'), chart,
     getState: () => {
@@ -1025,6 +1034,8 @@
     if(!Number.isFinite(i)) return;
     const idx = Math.max(0, Math.min(V().rows.length - 1, Math.round(i)));
     setSel(kPeriod === 'W' ? V().rows[idx].last : idx, false);
+  });
+  if(S){ renderChart(); renderBrokerTrack(); }
   });
 
   // Keyboard shortcuts when not typing in a field:
@@ -1064,6 +1075,7 @@
   });
   // Rebuild the chart, but keep the window the user is looking at.
   function redrawChart(){
+    if(!chart) return renderChart();
     const dz = (chart.getOption().dataZoom || [])[0];
     renderChart();
     if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
@@ -1075,7 +1087,7 @@
   let resizeT;
   window.addEventListener('resize', ()=>{
     clearTimeout(resizeT);
-    resizeT = setTimeout(()=>{ if(S){ chart.resize(); renderChart(); if(brChart && trackedBroker) brChart.resize(); } }, 150);
+    resizeT = setTimeout(()=>{ if(S){ if(chart) chart.resize(); renderChart(); if(brChart && trackedBroker) brChart.resize(); } }, 150);
   });
 
   // ── Quick bar (phones) ────────────────────────────────────
@@ -1106,9 +1118,7 @@
   initTheme(document.getElementById('btn-theme'), ()=>{
     if(!S) return;
     // Redraw in the new palette, keeping the window the user is looking at.
-    const dz = (chart.getOption().dataZoom || [])[0];
-    renderKpis(); renderChart(); renderBrokers();
-    if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
+    renderKpis(); redrawChart(); renderBrokers();
   });
 
   // ── Account: Google sign-in + 自選 list (with groups) ───────

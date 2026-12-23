@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { alpha, COLORS, nf, sgn, sgnYi, fd, isNarrow, segHandler } = window.TWF;
+  const { alpha, COLORS, nf, sgn, sgnYi, fd, updatedAt, isNarrow, segHandler } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   // ── Data loading ──────────────────────────────────────────
@@ -273,8 +273,7 @@
 
     box.innerHTML = `<div class="ctx-head">
         <h2>目前波段定位</h2>
-        <span class="ctx-sub">自 ${fd(cur.peakDate)} 高點起算，已 ${nf(cur.declineDays,0)} 個交易日 ·
-          數值仍在累積中，與已收復波段並非等長比較</span>
+        <span class="ctx-sub">自 ${fd(cur.peakDate)} 高點起算 · 數值仍在累積中</span>
       </div>${rowsHtml}`;
   }
 
@@ -531,11 +530,8 @@
     renderKpis(); renderContext(); mc.render(); renderOverlay(); renderTable();
   }
 
-  const cov = META.coverage || {};
   document.getElementById('meta').textContent =
-    `${META.start||dates[0]} ~ ${META.end||dates[N-1]} · ${N} 個交易日 · ` +
-    `籌碼覆蓋 成交${cov.turnover??'?'} / 外資${cov.foreign??'?'} / 融資${cov.margin??'?'} / 維持率${cov.marginRatio??'?'}` +
-    (META.generatedAt ? ` · 更新於 ${META.generatedAt.replace('T',' ')}` : '');
+    `${fd(dates[N-1])} 收盤` + (META.generatedAt ? ` · ${updatedAt(META.generatedAt)}` : '');
 
   recompute();
 

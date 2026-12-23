@@ -1,5 +1,5 @@
 /*
- * Shared by all four pages: the base palette (both themes), page chrome
+ * Shared by every page: the base palette (both themes), page chrome
  * (tabs, header, segmented controls, panels, footer) and the error banner.
  * Each page's own <style> follows this file and adds its page-specific
  * variables and rules. pipeline/bundle.py inlines it into the standalone build.
@@ -50,6 +50,9 @@
   --punish-bg:color-mix(in srgb, #ef4444 18%, transparent);
   --punish-ink:#f87171;
   --punish-line:color-mix(in srgb, #ef4444 45%, transparent);
+  --r:6px;              /* panels */
+  --r-s:4px;            /* controls */
+  --appbar-h:46px;
   color-scheme:dark;
 }
 :root[data-theme="light"]{
@@ -95,6 +98,7 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
+html{scroll-padding-top:calc(var(--appbar-h) + 12px)}
 body{
   background:var(--bg); color:var(--ink);
   font-family:"Inter","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
@@ -107,39 +111,53 @@ a,button,select,summary,[role="button"]{touch-action:manipulation}
   border-radius:8px;padding:10px 16px;font-size:14px;font-weight:600;text-decoration:none}
 .skip-link:focus,.skip-link:focus-visible{left:12px;top:12px}
 .num{font-variant-numeric:tabular-nums; font-feature-settings:"tnum" 1}
-.wrap{max-width:1500px;margin:0 auto;padding:20px 22px 60px}
-header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;
-  padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:20px}
-h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
-.sub{color:var(--ink-3);font-size:12.5px;margin-top:4px}
+.wrap{max-width:1640px;margin:0 auto;padding:0 20px 48px}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;justify-content:space-between;margin-bottom:12px}
+h1{font-size:18px;font-weight:600;margin:0;letter-spacing:-.01em}
+.sub{color:var(--ink-3);font-size:12.5px;margin-top:2px}
 /* js/common.js staleNote(): the newest session is days behind, or the stock
    has left the listing. */
 .stale{color:var(--err-ink);font-size:12.5px;margin-top:4px}
-/* Page tabs: the pages are siblings, so the switch sits above every header
-   in the same place, sized like a control rather than a footnote. */
-.tabs{display:flex;gap:4px;margin:0 0 16px;padding:4px;width:max-content;max-width:100%;
-  background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--card-shadow)}
-.tabs a{display:inline-flex;align-items:center;gap:7px;padding:8px 18px;border-radius:7px;
-  color:var(--ink-2);text-decoration:none;font-size:14.5px;font-weight:500;white-space:nowrap;
-  transition:background .12s,color .12s}
-.tabs a:hover{color:var(--ink);background:var(--surface-2)}
-.tabs a[aria-current="page"]{color:var(--ink);background:var(--surface-2);
-  box-shadow:inset 0 0 0 1px var(--line), inset 0 -2px 0 var(--c-up)}
+/* App bar: brand, page tabs and the theme button, pinned to the top of every
+   page. The border-image paints its background and bottom rule out to the
+   window's edges without widening the page. */
+.appbar{position:sticky;top:0;z-index:40;height:var(--appbar-h);margin-bottom:14px;
+  display:flex;align-items:stretch;gap:20px;
+  border-image:linear-gradient(to top,var(--line) 1px,var(--surface) 1px) fill 0 / 0 / 0 100vw}
+.brand{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:700;white-space:nowrap}
+.brand svg{flex:0 0 auto}
+.tabs{display:flex;align-items:stretch;min-width:0}
+.tabs a{display:inline-flex;align-items:center;gap:7px;padding:0 14px;
+  color:var(--ink-3);text-decoration:none;font-size:14px;font-weight:500;white-space:nowrap;
+  transition:color .12s}
+.tabs a:hover{color:var(--ink)}
+.tabs a[aria-current="page"]{color:var(--ink);box-shadow:inset 0 -2px 0 var(--c-up)}
+.tabs a:focus-visible{outline-offset:-3px}
 .tabs svg{flex:0 0 auto}
+#btn-theme{margin-left:auto;align-self:center}
+@media (max-width: 900px){
+  .brand span{display:none}
+  .appbar{gap:8px}
+  .tabs a{padding:0 10px}
+}
 .controls{display:flex;flex-wrap:wrap;gap:18px;align-items:center}
+/* The day a page shows: ‹ date › 最新 (index.html, stock.html) */
+.date-nav{display:inline-flex;align-items:center;gap:6px}
+.date-nav input{background:var(--surface);color:var(--ink);border:1px solid var(--line);
+  border-radius:var(--r-s);padding:5px 8px;font:inherit;font-size:13px}
 .ctrl-label{color:var(--ink-3);font-size:12px;text-transform:uppercase;letter-spacing:.06em;
   display:block;margin-bottom:5px}
 .btn{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
-  padding:5px 10px;border-radius:7px;font-size:13px;cursor:pointer;font-family:inherit;line-height:1.3;
+  padding:5px 10px;border-radius:var(--r-s);font-size:13px;cursor:pointer;font-family:inherit;line-height:1.3;
   min-height:24px;min-width:24px}
 .btn:hover:not(:disabled){color:var(--ink);border-color:var(--ink-4)}
 .btn:disabled,.seg button:disabled{opacity:.48;cursor:default}
 .btn-sm{padding:3px 10px;font-size:13px;line-height:1.3;min-height:24px;min-width:24px}
-.btn-xs{padding:2px 7px;font-size:12px;border-radius:5px;min-height:24px;min-width:24px}
-.seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:2px}
+.btn-xs{padding:2px 7px;font-size:12px;border-radius:var(--r-s);min-height:24px;min-width:24px}
+.seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-s);padding:2px}
 .seg button{
   appearance:none;border:0;background:transparent;color:var(--ink-2);
-  padding:5px 11px;font-size:13px;border-radius:5px;cursor:pointer;
+  padding:4px 11px;font-size:13px;border-radius:3px;cursor:pointer;white-space:nowrap;
   font-variant-numeric:tabular-nums;font-family:inherit;transition:background .12s,color .12s;
   min-height:24px;min-width:24px}
 .seg button:hover{color:var(--ink)}
@@ -149,22 +167,48 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
 .btn:focus-visible,.seg button:focus-visible,.chip:focus-visible,.pchip:focus-visible,.icon-btn:focus-visible,.tabs a:focus-visible{
   outline:2px solid var(--focus-ring);outline-offset:2px;
 }
-.seg button:focus-visible,th button:focus-visible,tbody tr:focus-visible{outline-offset:-2px}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 6px 4px;margin-bottom:20px;box-shadow:var(--card-shadow)}
+.seg button:focus-visible,.preset-tabs button:focus-visible,th button:focus-visible,tbody tr:focus-visible{outline-offset:-2px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:0 0 4px;margin-bottom:12px;box-shadow:var(--card-shadow)}
+/* A panel's title bar: heading left, the controls of what it holds right */
+.panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;
+  padding:7px 12px;border-bottom:1px solid var(--line-2);margin-bottom:8px}
+/* Filter rows (screener.html, backtest.html): what the row holds at the left,
+   then aligned columns of name + buttons */
+.f-row{display:grid;grid-template-columns:84px minmax(0,1fr);align-items:start;padding:9px 12px;
+  border-bottom:1px solid var(--line-2)}
+.f-name{color:var(--ink-2);font-size:13px;font-weight:600;line-height:30px}
+.f-set{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px}
+.f{display:flex;align-items:center;gap:6px 10px;min-width:0}
+.f > :first-child{flex:0 0 58px;color:var(--ink-3);font-size:12.5px}
+@media (max-width: 1100px){ .f-set{grid-template-columns:minmax(0,1fr)} }
+@media (max-width: 720px){
+  .f-row{grid-template-columns:minmax(0,1fr);padding:8px 10px 10px}
+  .f-name{line-height:1.5;margin-bottom:6px}
+  .f > :first-child{flex-basis:52px}
+}
+/* .seg's own background matches the panel, so lift it off with the page color */
+.panel-head .seg{background:var(--bg)}
+/* Figures: one panel split by hairlines, not a card each */
+.kpis{display:grid;margin-bottom:12px;overflow:hidden;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--card-shadow)}
+.kpi{border:0;background:transparent;min-width:0;padding:9px 14px 10px;
+  box-shadow:1px 0 0 var(--line-2),0 1px 0 var(--line-2)}
+.kpi .k{color:var(--ink-3);font-size:12px}
+.kpi .v{font-size:20px;font-weight:600;line-height:1.3;margin-top:2px;letter-spacing:-.01em}
+.kpi .n{color:var(--ink-3);font-size:12px;margin-top:1px;line-height:1.45}
 .dot{width:9px;height:9px;border-radius:2px;display:inline-block}
-h2{font-size:15px;font-weight:600;margin:0}
+h2{font-size:14px;font-weight:600;margin:0}
 .neg{color:var(--c-down)}
 .pos{color:var(--c-up)}
 footer{color:var(--ink-3);font-size:12px;margin-top:26px;line-height:1.7}
 footer .deployed:empty{display:none}
 code{background:var(--surface-2);padding:1.5px 5px;border-radius:4px;font-size:12px}
 .err{background:var(--err-bg);border:1px solid var(--err-line);color:var(--err-ink);padding:18px 20px;
-  border-radius:10px;line-height:1.7}
+  border-radius:var(--r);line-height:1.7}
 /* The theme button: a glyph and a word; phones keep the glyph only. */
 #btn-theme .ico{display:inline-block;width:1em;text-align:center}
 
-/* Notes and sources under each page. Open on wide screens (js/common.js folds
-   it on a phone, where a dozen paragraphs would bury the page's end). */
+/* Notes and sources under each page, folded until asked for */
 details.notes > summary{cursor:pointer;color:var(--ink-2);font-weight:500;list-style:none;
   display:inline-flex;align-items:center;gap:7px;padding:4px 0;margin-bottom:6px}
 details.notes > summary::-webkit-details-marker{display:none}
@@ -190,11 +234,13 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
    data needs), the theme button shrinks to a glyph in the corner, and
    controls get finger-sized targets. Pages add their own rules after this. */
 @media (max-width: 720px){
-  :root{--tabbar-h:58px}
+  :root{--tabbar-h:58px;--r:8px;--r-s:6px}
   html{scroll-padding-top:16px;scroll-padding-bottom:calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom))}
   body{font-size:13.5px}
   .wrap{position:relative;padding:14px 12px calc(var(--tabbar-h) + 28px + env(safe-area-inset-bottom))}
 
+  .appbar{position:static;display:block;height:0;margin:0;border-image:none}
+  .brand{display:none}
   .tabs{position:fixed;z-index:50;left:0;right:0;bottom:0;margin:0;width:auto;max-width:none;
     display:flex;gap:0;padding:4px 6px env(safe-area-inset-bottom);border-radius:0;
     border:0;border-top:1px solid var(--line);
@@ -210,25 +256,31 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
     height:2px;border-radius:0 0 2px 2px;background:var(--c-up)}
   .tabs a[aria-current="page"] svg{color:var(--c-up)}
 
-  header{gap:10px;padding-bottom:12px;margin-bottom:14px;align-items:stretch}
+  header{gap:10px;align-items:stretch}
   header > div:first-child{padding-right:56px;min-width:0}
   h1{font-size:18px;line-height:1.35}
   .sub,.stale{font-size:12px}
 
   /* The theme button: a round glyph in the top-right corner of the page */
-  .controls > div:has(> #btn-theme){position:absolute;top:12px;right:12px;margin:0}
-  .controls > div:has(> #btn-theme) .ctrl-label{display:none}
-  #btn-theme{width:44px;height:44px;padding:0;border-radius:50%;display:inline-flex;
+  #btn-theme{position:absolute;top:12px;right:12px;z-index:1;margin:0;width:44px;height:44px;padding:0;border-radius:50%;display:inline-flex;
     align-items:center;justify-content:center;font-size:15px}
   #btn-theme .lbl{display:none}
 
   .controls{gap:10px 12px;width:100%}
+  .controls > div:has(> .date-nav){flex:1 1 100%}
+  .date-nav{display:flex;width:100%}
+  .date-nav input{flex:1 1 auto;min-width:0;font-size:16px;min-height:44px;padding:6px 8px;text-align:center}
+  .date-nav .btn{min-width:44px;min-height:44px;font-size:15px}
+  #d-latest{font-size:13px}
   /* A segmented control never wraps or overflows the page: it scrolls */
   .seg{max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .seg::-webkit-scrollbar{display:none}
   .seg button{padding:7px 11px;font-size:13px;white-space:nowrap;flex:0 0 auto}
 
-  .panel{padding:4px 2px 2px;border-radius:12px}
+  .panel{padding:0 0 2px}
+  .panel-head{padding:8px 10px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpi{padding:9px 12px 10px}
   footer{margin-top:18px}
   details.notes > summary{padding:10px 0}
 }
@@ -238,3 +290,7 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
   details.notes > summary{min-height:44px;display:inline-flex;align-items:center}
   .chart-float.seg-sm button{min-width:44px;min-height:44px;padding:4px 6px}
 }
+/* The controls that float over the chart wait for it: ECharts loads last. */
+#chart:empty ~ .chart-float{visibility:hidden}
+/* 條件回測 while a tier's table is on its way */
+#cond-body[aria-busy="true"]{opacity:.45}

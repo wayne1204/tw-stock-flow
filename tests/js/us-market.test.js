@@ -294,7 +294,7 @@ module.exports = {
       const res = await call("/api/us-market", { fetchImpl });
       t.eq("quotes succeeds with 200 even when one symbol fails", res.status, 200);
       t.ok("quotes sets edge cache header",
-        (res.headers.get("Cache-Control") || "").includes("s-maxage=45"),
+        (res.headers.get("Cache-Control") || "").includes("s-maxage=10"),
         res.headers.get("Cache-Control"));
       const body = await res.json();
       t.eq("returns all 4 allowlisted quotes in order", body.quotes.map(q => q.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
@@ -302,6 +302,57 @@ module.exports = {
       t.eq("ES=F recovered via failover", body.quotes[0].price, 6042.5);
       t.ok("failed symbol reports error with null price (no fake data)",
         body.quotes[3].error === true && body.quotes[3].price === null);
+    }
+
+    // Trend lines: 20 closes ending on the live price, cached apart, never blocking the quotes
+    {
+      const DAY = 86400, today = 1797949800;
+      const daily = Array.from({ length: 30 }, (_, i) => ({ t: today - (29 - i) * DAY, c: 200 + i }));
+      const answer = (url, dailyRes) => {
+        const sym = decodeURIComponent(url.split("/chart/")[1].split("?")[0]);
+        return url.includes("interval=1d") ? dailyRes(sym) : mockRes(yahooPayload({ symbol: sym, regularMarketPrice: 500 }));
+      };
+      const bars = sym => mockRes(yahooPayload({ symbol: sym, timestamps: daily.map(d => d.t),
+        opens: daily.map(d => d.c), highs: daily.map(d => d.c), lows: daily.map(d => d.c), closes: daily.map(d => d.c), volumes: [] }));
+      const quotes = async fetchImpl => (await (await call("/api/us-market", { fetchImpl })).json()).quotes;
+
+      const spark = (await quotes(async url => answer(url, bars)))[0].spark;
+      t.eq("spark: 20 closes, today's replaced by the live price",
+        [spark.length, spark[0], spark[18], spark[19]], [20, 210, 228, 500]);
+      const noDaily = await quotes(async url => answer(url, () => mockRes({}, 503)));
+      t.eq("spark: failed daily bars leave the quotes intact, without a line",
+        noDaily.map(q => [q.price, q.spark]), Array(4).fill([500, null]));
+      const t0 = Date.now();
+      const hung = await quotes(async url => answer(url, () => new Promise(() => {})));
+      t.ok("spark: daily bars that never arrive do not hold the quotes up",
+        hung[0].price === 500 && hung[0].spark === null && Date.now() - t0 < 6000);
+
+      const prev = Object.getOwnPropertyDescriptor(globalThis, "caches");
+      const store = new Map();
+      Object.defineProperty(globalThis, "caches", { configurable: true, value: { default: {
+        async match(req) { const hit = store.get(req.url); return hit ? hit.clone() : undefined; },
+        async put(req, res) { store.set(req.url, res.clone()); }
+      } } });
+      try {
+        let dailyCalls = 0;
+        const get = () => handleUsMarket({ request: new Request(`${ORIGIN}/api/us-market`) },
+          { nowSec: 1797955000, fetchImpl: async url => answer(url, sym => { dailyCalls++; return bars(sym); }) });
+        await get();
+        store.delete(`${ORIGIN}/api/us-market`);           // the quotes expire, the closes do not
+        const again = (await (await get()).json()).quotes;
+        // Closes slower than the quotes wait for still reach the cache for the next answer
+        store.clear();
+        const tasks = [];
+        const late = (await (await handleUsMarket({ request: new Request(`${ORIGIN}/api/us-market`), waitUntil: p => tasks.push(p) },
+          { nowSec: 1797955000, fetchImpl: async url => answer(url, async sym => { await new Promise(r => setTimeout(r, 2700)); return bars(sym); }) })).json()).quotes;
+        const before = [...store.keys()].filter(k => k.includes("?spark=")).length;
+        await Promise.all(tasks);
+        t.eq("spark: slow daily bars are cached for the next answer", [late[3].spark, before,
+          [...store.keys()].filter(k => k.includes("?spark=")).length], [null, 0, 4]);
+        t.eq("spark: daily bars are fetched once while quotes refresh", [dailyCalls, again[3].spark.length], [4, 20]);
+      } finally {
+        if (prev) Object.defineProperty(globalThis, "caches", prev); else delete globalThis.caches;
+      }
     }
 
     // All symbols failing returns 502
@@ -338,9 +389,9 @@ module.exports = {
 
       const r1h = await call("/api/us-market?symbol=SOXX&interval=1h", { fetchImpl });
       t.eq("1h bars returns 200", r1h.status, 200);
-      t.ok("1h bars uses 1mo range with pre/post and 45s s-maxage",
+      t.ok("1h bars uses 1mo range with pre/post and 10s s-maxage",
         seen[1].includes("interval=1h&range=1mo&includePrePost=true") &&
-        (r1h.headers.get("Cache-Control") || "").includes("s-maxage=45"));
+        (r1h.headers.get("Cache-Control") || "").includes("s-maxage=10"));
     }
 
     // L4 / L5: Edge cache hit + canonical key normalization + match/put rejection resilience

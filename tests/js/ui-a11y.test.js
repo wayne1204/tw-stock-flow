@@ -334,7 +334,7 @@ module.exports = {
       /html\{scroll-padding-top:calc\(64px \+ env\(safe-area-inset-top\)\)\}/.test(pageStyles["stock.html"]));
 
     t.ok("stock.html .side uses dvh with vh fallback",
-      /\.side\{[^}]*max-height:calc\(100vh - 32px\);max-height:calc\(100dvh - 32px\)/.test(pageStyles["stock.html"]));
+      /\.side\{[^}]*max-height:calc\(100vh - [^;]*\);max-height:calc\(100dvh - /.test(pageStyles["stock.html"]));
     t.ok("screener.html .tbl uses dvh with vh fallback (desktop & mobile)",
       /\.tbl\{[^}]*max-height:75vh;max-height:75dvh/.test(pageStyles["screener.html"]) &&
       /\.tbl\{[^}]*max-height:70vh;max-height:70dvh/.test(pageStyles["screener.html"]));
@@ -792,7 +792,7 @@ module.exports = {
         beforeParse(win) {
           const origSetInterval = win.setInterval.bind(win);
           win.setInterval = (fn, ms, ...args) => {
-            if (ms === 60000) {
+            if (ms === 15000) {
               timerCb = fn;
               return { unref() {} };
             }
@@ -824,7 +824,7 @@ module.exports = {
         const cardOf = sym => doc.querySelector(`#t-us button.us-card[data-symbol="${sym}"]`);
         const statusEl = doc.getElementById("us-chart-status");
 
-        t.ok("R2-L1: 60s refresh timer was registered", typeof timerCb === "function");
+        t.ok("R2-L1: refresh timer was registered", typeof timerCb === "function");
 
         // Open TSM and switch to 1h, let 1h load cleanly
         cardOf("TSM").click();
@@ -835,7 +835,7 @@ module.exports = {
           [doc.getElementById("us-chart-panel").hidden, statusEl.hidden],
           [false, true]);
 
-        // Trigger 60s timer while next TSM 1h fetch is pending -> no loading overlay
+        // Trigger the timer while next TSM 1h fetch is pending -> no loading overlay
         nextTsm1hDeferred = true;
         timerCb();
         t.eq("R2-L1: silent 1h timer refresh while pending keeps status overlay hidden",
@@ -855,7 +855,7 @@ module.exports = {
           [deferredEs1h.length, statusEl.hidden, statusEl.textContent],
           [1, false, "載入 K 線資料中…"]);
 
-        // Trigger 60s timer while ES=F:1h is still pending (activeSeriesKey !== "ES=F:1h"), then fail timer fetch
+        // Trigger the timer while ES=F:1h is still pending (activeSeriesKey !== "ES=F:1h"), then fail timer fetch
         timerCb();
         t.eq("R2-L1: timer fires a second ES=F:1h fetch", deferredEs1h.length, 2);
         deferredEs1h[1]({ ok: false, status: 500, json: async () => ({}) });

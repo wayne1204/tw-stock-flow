@@ -4,6 +4,9 @@
  * precomputed for every combination (MARKET_BACKTEST.conditions), over the
  * look-back window picked (conditions.ranges): the first is inline, the
  * others are loaded from data/market-backtest-<key>.js when first picked.
+ * The deployed site cuts each window's table further, by size tier
+ * (scripts/optimize_site.js): the page opens on the cells it shows first plus
+ * the ranking's figures, and loads a tier's full table when it is needed.
  * 個股・篩選 narrows it to one stock: its own events, found in the page by
  * web/js/conditions-core.js (the pipeline's rules) on data/stocks/<code>.js,
  * against the pool's daily means (data/market-backtest-pool.js).
@@ -28,31 +31,35 @@
     return;
   }
 
-  const { COLORS, has, nf, sgn, pct, cls, esc, fd, initTheme, staleNote, scrollOpts } = window.TWF;
+  const { COLORS, has, nf, sgn, pct, cls, esc, fd, updatedAt, initTheme, staleNote, scrollOpts } = window.TWF;
   // The table in use: one look-back window's cells and baselines. Ranges
   // without inline cells (the built page) come from their own file.
   const RANGES = D.ranges && D.ranges.length ? D.ranges
     : [{ key: 'all', label: '全部', span: D.span }];
   const tables = {};
-  tables[RANGES[0].key] = { span: D.span, cells: D.cells, weeklyBase: D.weeklyBase, weeklyBases: D.weeklyBases };
+  if(D.cells) tables[RANGES[0].key] = { span: D.span, cells: D.cells, weeklyBase: D.weeklyBase, weeklyBases: D.weeklyBases };
+  // A window cut by tier: `tiers` its files, `have` the tiers loaded whole
+  RANGES.forEach(r => {
+    if(r.tiers) tables[r.key] = { span: r.span, cells: [], weeklyBase: r.weeklyBase, weeklyBases: r.weeklyBases, tiers: r.tiers,
+      have: r.tiers.map(f => f === null) };      // null: a tier without a single event
+  });
+  if(D.brief){                       // the first window's opening set
+    const t0 = tables[RANGES[0].key];
+    window.TWPack.brief(D.brief).forEach(([id, c]) => { t0.cells[id] = c; });
+    window.TWPack.cells(D.opening).forEach(([id, c]) => { t0.cells[id] = c; });
+    t0.ranked = true;                // tier 0 can be ranked before it is whole
+  }
   RANGES.forEach(r => { if(r.cells) tables[r.key] = { span: r.span, cells: r.cells, weeklyBase: r.weeklyBase, weeklyBases: r.weeklyBases }; });
   let range = RANGES[0].key, T = tables[range];
 
   const metaEl = document.getElementById('meta');
-  const drawMeta = () => {
-    if(!metaEl) return;
-    const parts = [];
-    if(has(M.stocks)) parts.push(`${nf(M.stocks)} 檔上市櫃股票（不含 ETF）`);
-    if(T.span) parts.push(`${fd(T.span[0])} – ${fd(T.span[1])}`);
-    if(M.generatedAt) parts.push(`更新於 ${M.generatedAt.replace('T', ' ')}`);
-    metaEl.textContent = parts.join(' · ');
-  };
-  drawMeta();
+  if(metaEl) metaEl.textContent = [has(M.stocks) && `${nf(M.stocks)} 檔股票（不含 ETF）`, updatedAt(M.generatedAt)].filter(Boolean).join(' · ');
   document.getElementById('app').hidden = false;
   const DIMS = D.dims, SIZES = DIMS.map(d => d.states.length), HS = D.horizons;
   const DAILY = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
   const WEEKLY = DIMS.map((d, i) => d.weekly ? i : -1).filter(i => i >= 0);
-  const MIN_N = 20, THIN_N = 100;          // below MIN_N nothing is shown; below THIN_N it is dimmed
+  const Core = window.CondCore;
+  const MIN_N = Core.MIN_N, THIN_N = 100;  // below MIN_N nothing is shown; below THIN_N it is dimmed
   const RANK_MIN_N = 300;
 
   // Same mixed-radix id as pipeline/conditions.js cellId()
@@ -74,15 +81,7 @@
     ? `${tierName(st)} · ${chipLabel(st) || '不設條件'}`
     : chipLabel(st) || '全部股票（不設條件）';
 
-  const PRESETS = [
-    ['融資增＋法人買', {inst:1, margin:1}],
-    ['融資減＋法人買', {inst:1, margin:2}],
-    ['融資增＋法人賣', {inst:2, margin:1}],
-    ['散戶增＋大戶減', {holders:1, big:2}],
-    ['散戶減＋大戶增', {holders:2, big:1}],
-    ['投信連買', {inst:4}],
-    ['外資投信同買', {inst:3}]
-  ];
+  const PRESETS = Core.PRESETS;
   // A preset sets the chip conditions and keeps the size filter
   const fromObj = o => DIMS.map((d, i) => i === SZ ? (st ? st[i] : 0) : o[d.key] || 0);
 
@@ -115,16 +114,19 @@
   if(rangeWrap) rangeWrap.hidden = RANGES.length < 2;
   if(rangeSeg) rangeSeg.innerHTML = RANGES.map(r =>
     `<button type="button" data-range="${esc(r.key)}" title="${r.span ? esc(`${fd(r.span[0])} – ${fd(r.span[1])}`) : ''}">${esc(r.label)}</button>`).join('');
-  const drawRangeSeg = loading => {
+  let rangeSeq = 0, rangeBusy = false;      // a window on its way; the last one asked for wins
+  const drawRangeSeg = () => {
     if(!rangeSeg) return;
     rangeSeg.querySelectorAll('button').forEach(b => {
       b.setAttribute('aria-pressed', String(b.dataset.range === range));
-      b.disabled = !!loading;
+      b.disabled = rangeBusy;
     });
   };
   // Calls back with the window's table, loading its file the first time
   function loadRange(key, done){
-    if(tables[key]) return done(tables[key]);
+    const cut = tables[key];
+    if(cut && cut.tiers) return loadTiers(cut, tiersNeeded()).then(() => done(cut), () => done(null));
+    if(cut) return done(cut);
     const r = RANGES.find(x => x.key === key);
     const fail = () => done(null);
     if(!r || !r.file) return fail();
@@ -138,23 +140,53 @@
     el.onerror = fail;
     document.head.appendChild(el);
   }
+  // ── tables cut by size tier ───────────────────────────
+  // What the view reads: its own tier, and 不限 for the 個股 comparison row
+  const tiersNeeded = () => stock.code ? [...new Set([tierOf(st), 0])] : [tierOf(st)];
+  function loadTier(t, k){
+    if(!t.tiers || t.have[k] === true) return Promise.resolve();
+    return t.have[k] || (t.have[k] = loadScript(t.tiers[k]).then(() => {
+      const packed = (window.MARKET_BACKTEST_TIERS || {})[t.tiers[k]];
+      // Not the file asked for: Pages answers a path that is gone (this tab is
+      // older than the last deploy) with index.html. Do not remember it as loaded.
+      if(!packed){ delete scriptCache[t.tiers[k]]; throw new Error(t.tiers[k]); }
+      window.TWPack.cells(packed).forEach(([id, c]) => { t.cells[id] = c; });
+      t.have[k] = true;
+    }).catch(e => { t.have[k] = null; throw e; }));
+  }
+  const loadTiers = (t, ks) => Promise.all(ks.map(k => loadTier(t, k)));
+  // A cell is whole once its quantiles are there; one missing from a ranked
+  // table had no events, which is an answer too
+  const whole = (t, id) => { const c = t.cells[id]; return c ? !!c.span : t.ranked && id % SIZES[SZ] === 0; };
+  function ready(){
+    if(!T.tiers || tiersNeeded().every(k => T.have[k] === true)) return true;
+    return tierOf(st) === 0 && whole(T, idOf(st)) && whole(T, 0);
+  }
+
+  // The ranking needs every cell of the tier, if only its brief
+  const rankable = () => !T.tiers || T.have[tierOf(st)] === true || (!!T.ranked && tierOf(st) === 0);
+
   function setRange(key){
-    if(key === range && T) return;
-    drawRangeSeg(true);
+    const seq = ++rangeSeq, wasBusy = rangeBusy;     // whatever was on its way is off
+    rangeBusy = key !== range;
+    drawRangeSeg();
+    if(!rangeBusy){ if(wasBusy) render(); return; }  // a render may have waited for it
     loadRange(key, t => {
+      if(seq !== rangeSeq) return;
+      rangeBusy = false;
       if(t){ range = key; T = t; }
-      else showRangeError(key);
-      drawRangeSeg(false);
-      drawMeta(); drawNote();
+      drawNote();
       apply();
+      if(!t) showRangeError(key);           // apply() clears an older one
     });
   }
+  const errorBox = document.getElementById('error');
   const showRangeError = key => {
-    const e = document.getElementById('error');
-    if(!e) return;
-    e.innerHTML = `<strong>載入回測期間「${esc((RANGES.find(r => r.key === key) || {}).label || key)}」失敗。</strong>` +
-      '請重新執行 <code>node pipeline/build_market_backtest.js</code>。';
-    e.hidden = false;
+    if(!errorBox) return;
+    errorBox.innerHTML = `<strong>載入回測期間「${esc((RANGES.find(r => r.key === key) || {}).label || key)}」失敗。</strong>` +
+      (tables[key] && tables[key].tiers ? '請重新整理頁面再試一次。'
+        : '請重新執行 <code>node pipeline/build_market_backtest.js</code>。');
+    errorBox.hidden = false;
   };
   if(rangeSeg) rangeSeg.addEventListener('click', ev => {
     const b = ev.target.closest('button[data-range]'); if(!b || b.disabled) return;
@@ -163,21 +195,25 @@
 
   // ── controls ──────────────────────────────────────────
   const ctl = document.getElementById('cond-ctl');
-  const order = DIMS.map((_, i) => i).sort((a, b) => (b === SZ) - (a === SZ));   // the size filter first
-  ctl.innerHTML = order.map(i => [DIMS[i], i]).map(([d, i]) =>
-    `<div class="cond-dim${i === SZ ? ' size' : ''}"><span class="ctrl-label">${esc(d.label)}${i === SZ ? '・篩選' : d.weekly ? '・週' : '・日'}</span>` +
-    `<div class="seg seg-wrap" role="group" aria-label="${esc(d.label)}" data-dim="${i}">` +
-    d.states.map((s, k) => `<button type="button" data-v="${k}" title="${esc(s.def || '')}">${esc(s.label)}</button>`).join('') +
-    `</div></div>`).join('');
+  const dimHtml = i => {
+    const d = DIMS[i];
+    return `<div class="f cond-dim${i === SZ ? ' size' : ''}"><span>${esc(i === SZ ? '市值' : d.label.replace(/（.*/, ''))}</span>` +
+      `<div class="seg seg-wrap" role="group" aria-label="${esc(d.label)}" data-dim="${i}">` +
+      d.states.map((s, k) => `<button type="button" data-v="${k}" title="${esc(s.def || '')}">${esc(Core.SHORT[s.label] || s.label)}</button>`).join('') +
+      `</div></div>`;
+  };
+  const dimsOf = weekly => DIMS.map((_, i) => i).filter(i => i !== SZ && DIMS[i].weekly === weekly).map(dimHtml).join('');
+  if(SZ >= 0) ctl.querySelector('.f-set').insertAdjacentHTML('beforeend', dimHtml(SZ));
+  document.getElementById('cond-daily').innerHTML = dimsOf(false);
+  document.getElementById('cond-weekly').innerHTML = dimsOf(true);
   ctl.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if(!b) return;
-    const g = b.closest('[data-dim]');
+    const g = b.closest('[data-dim]'); if(!g) return;   // the stock and preset buttons have their own
     st[+g.dataset.dim] = +b.dataset.v;
     apply();
   });
   const pre = document.getElementById('cond-presets');
-  pre.innerHTML = '<span class="ctrl-label">常用組合</span>' +
-    PRESETS.map(([n], i) => `<button type="button" class="chip" data-i="${i}" aria-pressed="false">${esc(n)}</button>`).join('') +
+  pre.innerHTML = PRESETS.map(([n], i) => `<button type="button" class="chip" data-i="${i}" aria-pressed="false">${esc(n)}</button>`).join('') +
     '<button type="button" class="chip ghost" data-i="clear">清除條件</button>';
   pre.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if(!b) return;
@@ -206,7 +242,6 @@
   // The rules are the pipeline's (CondCore); the stock's file and the pool's
   // daily means load on first use. No size tier in this view: a tier is a
   // rank among all stocks, which the page does not have.
-  const Core = window.CondCore;
   const stock = { code: null, name: '', p: null, err: null, loading: false, showAll: false };
   const stockQ = document.getElementById('cond-stock-q');
   const stockOut = document.getElementById('cond-stock');
@@ -257,7 +292,6 @@
     if(/^00/.test(code)){ stock.loading = false; stock.err = 'ETF 不在回測範圍內（只含上市櫃普通股）。'; apply(); return; }
     Promise.all([loadPool(), loadStockData(code), loadList().catch(() => null)]).then(([pool, s]) => {
       if(seq !== stockSeq) return;
-      if(!Core) throw new Error('conditions-core.js');
       const calIx = new Map(pool.dates.map((d, i) => [d, i]));
       const p = Core.prepare(s, calIx, null);
       stock.name = s.name || '';
@@ -367,13 +401,38 @@
     // A preset chip reads as pressed whenever the conditions match it, however they were picked
     pre.querySelectorAll('button[aria-pressed]').forEach(b => b.setAttribute('aria-pressed',
       String(fromObj(PRESETS[+b.dataset.i][1]).every((x, d) => x === st[d]))));
-    drawRangeSeg(false);
+    drawRangeSeg();
+    if(errorBox) errorBox.hidden = true;
     try { history.replaceState(null, '', '#c=' + st.join('.') + (range !== RANGES[0].key ? '&r=' + range : '') +
       (stock.code ? '&s=' + encodeURIComponent(stock.code) : '')); } catch(e) {}
     render();
   }
 
+  let renderSeq = 0;
+  let shown = null;                      // [cell, base] on screen, for a chart that comes later
   function render(){
+    const seq = ++renderSeq;
+    const bodyEl = document.getElementById('cond-body'), emptyEl = document.getElementById('cond-empty');
+    if(!ready()){
+      // Keep the last figures, dimmed, until the tier's table is in
+      shown = null;
+      bodyEl.setAttribute('aria-busy', 'true');
+      emptyEl.hidden = true;
+      document.getElementById('cond-title').textContent = labelOf(st);
+      document.getElementById('cond-meta').textContent = '載入中…';
+      drawToday();                       // needs no table
+      if(!stock.p) drawStock();
+      if(rangeBusy) return;              // another window is coming, and draws itself
+      loadTiers(T, tiersNeeded()).then(() => { if(seq === renderSeq) render(); }, () => {
+        if(seq !== renderSeq) return;    // the reader has moved on
+        bodyEl.removeAttribute('aria-busy');
+        bodyEl.hidden = true;            // the old figures are not this condition's
+        document.getElementById('cond-meta').textContent = '載入失敗';
+        showRangeError(range);
+      });
+      return;
+    }
+    bodyEl.removeAttribute('aria-busy');
     const cell = T.cells[idOf(st)], base = baseOf(st), weekly = isWeekly(st);
     const defs = st.map((s, d) => s ? DIMS[d].states[s].def : null).filter(Boolean);
     document.getElementById('cond-title').textContent = labelOf(st);
@@ -383,8 +442,9 @@
       (defs.length ? `<span class="defs">${defs.map(esc).join('；')}</span>` : '');
 
     const ok = cell && cell.h.some(h => h.n >= MIN_N);
-    document.getElementById('cond-body').hidden = !ok;
-    document.getElementById('cond-empty').hidden = !!ok;
+    bodyEl.hidden = !ok;
+    emptyEl.hidden = !!ok;
+    shown = ok ? [cell, base] : null;
     if(ok){ drawTiles(cell, base); drawDist(cell, base); drawYears(cell); }
     drawStock();
     drawToday();
@@ -416,6 +476,7 @@
   }
 
   function drawDist(cell, base){
+    if(!window.echarts) return;          // drawn again by whenCharts
     const cats = HS.map(h => `之後 ${h} 日`);
     const box = q => q ? [q[0], q[1], q[2], q[3], q[4]].map(v => has(v) ? v * 100 : null) : [null, null, null, null, null];
     const tip = (name, s) => `<div style="font-weight:600;margin-bottom:4px">${name}（n = ${nf(s.n)}）</div>` +
@@ -503,11 +564,8 @@
     // new = chip conditions did not hold on the session (week) before; a size-only
     // filter has no chip onset, and unknown prior week counts as not new
     const chipOn = hasChipCond();
-    const isNew = r => {
-      if(!chipOn) return false;
-      if(isWeekly(st) && (!r.pw || !r.pwm)) return false;
-      return !matchToday(r, true);
-    };
+    const fresh = new Set(allHits.filter(r => chipOn && !(isWeekly(st) && (!r.pw || !r.pwm)) && !matchToday(r, true)));
+    const isNew = r => fresh.has(r);
     const newCount = allHits.filter(isNew).length;
     const hits = todayOpt.onlyNew ? allHits.filter(isNew) : allHits.slice();
     hits.sort((a, b) => {
@@ -550,10 +608,7 @@
     if(sBtn){ todayOpt.sort = sBtn.dataset.tsort; drawToday(); }
   });
 
-  const posYearsOf = s => {
-    const ys = s.years.filter(y => y[1] >= MIN_N);
-    return ys.length ? [ys.filter(y => y[3] > 0).length, ys.length] : null;
-  };
+  const posYearsOf = s => s.years ? window.TWPack.posYears(s.years, MIN_N) : s.pos;
   const posYears = s => { const p = posYearsOf(s); return p ? `${p[0]} / ${p[1]}` : '—'; };
   // Sortable rank columns. t sorts by |t| (strength either way); 正超額年數 by
   // the share of positive years, more years first on a tie.
@@ -568,6 +623,7 @@
   const rankBar = document.getElementById('cond-rank-bar');
   const rankMore = document.getElementById('btn-rank-more');
   function drawRank(){
+    if(!rankable()) return;              // render() draws it once the tier is in
     const k = Math.max(0, HS.indexOf(rankOpt.h));
     const allRows = T.cells.map((c, id) => ({c, id})).filter(x => x.id && x.c && x.c.h[k].n >= RANK_MIN_N && has(x.c.h[k].t) &&
       tierOf(statesOf(x.id)) === tierOf(st));        // the size filter in force
@@ -664,15 +720,21 @@
     const s = fromHash(), r = rangeFromHash() || RANGES[0].key, code = stockFromHash();
     if(s) st = s;
     if(code !== stock.code) setStock(code);
-    if(r !== range) setRange(r);
-    else if(s) apply();
+    if(r !== range || rangeBusy) setRange(r);
+    if(r === range && s) apply();
   });
   window.addEventListener('resize', () => { if(chart) chart.resize(); });
   initTheme(document.getElementById('btn-theme'), () => { if(!document.getElementById('cond-body').hidden) render(); });
   staleNote(D.span[1]);
 
+  // With the first view drawn, fetch the rest of its table: the next click on a
+  // condition then answers at once.
+  const warm = () => { if(T.tiers && !rangeBusy) loadTiers(T, tiersNeeded()).catch(() => {}); };
+  if(document.readyState === 'complete') warm(); else window.addEventListener('load', warm);
+  window.TWF.whenCharts(() => { if(shown) drawDist(...shown); });
+
   const r0 = rangeFromHash(), s0 = stockFromHash();
-  if(s0) setStock(s0);
   if(r0 && r0 !== range) setRange(r0);
-  else apply();
+  if(s0) setStock(s0);
+  else if(!rangeBusy) apply();
 })();

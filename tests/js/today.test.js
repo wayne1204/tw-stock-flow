@@ -86,10 +86,16 @@ module.exports = {
           ["距收盤歷史高點"]);
 
         const groups = ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length);
-        t.eq("tile groups: index 3, 法人 4, 融資 3, 期貨 2", groups, [3, 4, 3, 2]);
+        t.eq("tile groups: index 6, 法人 4, 融資 3, 期貨 2", groups, [6, 4, 3, 2]);
         t.ok("every tile has a value", [...doc.querySelectorAll(".kpi .v")].every(v => v.textContent.trim()));
 
         t.eq("加權指數 tile shows the latest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
+        const prevClose = D[D.length - 2].close;
+        for (const [label, k] of [["開盤", "open"], ["最高", "high"], ["最低", "low"]]) {
+          const x = tileText(doc, label);
+          t.ok(`${label} shows the day's ${k}, coloured against the previous close`, x.v === fmt(last[k], 2) &&
+            x.cls.includes(last[k] > prevClose ? "pos" : last[k] < prevClose ? "neg" : ""), `${x.v} ${x.cls}`);
+        }
         const fx = tileText(doc, "外資");
         t.eq("外資 tile shows the latest net", fx.v, (last.foreignNetYi > 0 ? "+" : "") + fmt(last.foreignNetYi, 1) + " 億");
         t.ok("外資 tile is coloured by sign", fx.cls.includes(last.foreignNetYi >= 0 ? "pos" : "neg"), fx.cls);
@@ -115,6 +121,14 @@ module.exports = {
         const opt = chart.getOption();
         t.eq("eight panels (seven market panels + futures)", opt.grid.length, 8);
         t.eq("eight series plus four MAs, no band hosts", opt.series.length, 12);
+        const tv = opt.series.find(x => x.name === "成交金額");
+        const wrong = D.map((r, i) => [r, tv.itemStyle.color({ dataIndex: i })])
+          .filter(([r, c]) => c !== window.TWF.COLORS[r.close < r.open ? "down" : "up"]);
+        t.ok("成交金額 bars are red on up days and green on down days, like the K bars",
+          !wrong.length && D.some(r => r.close < r.open) && D.some(r => r.close > r.open), `${wrong.length} wrong`);
+        const cols = opt.series.filter(x => x.type === "bar" || x.type === "candlestick");
+        t.eq("K bars and every column share one width, with square corners",
+          [cols.length, [...new Set(cols.map(x => x.barWidth))], cols.some(x => x.itemStyle.borderRadius)], [5, ["70%"], false]);
         const ma5 = opt.series.find(x => x.name === "MA5");
         const tail = D.slice(-5).map(r => r.close);
         t.ok("MA5 on the index panel averages the last five closes", ma5 && ma5.xAxisIndex === 0 &&
@@ -143,10 +157,6 @@ module.exports = {
         const bal = chart.getOption().series.find(s => s.name === "融資餘額");
         t.ok("排除 ETF switches the chart's balance series",
           bal.data[D.length - 1] === (last.marginBalanceExEtfYi ?? "-"));
-        doc.querySelector("#seg-chart button[data-v='line']").click();
-        t.eq("chart type toggles to a line", chart.getOption().series[0].type, "line");
-        t.ok("…and drops the MAs and their legend", !chart.getOption().series.some(x => x.name === "MA5") &&
-          !(chart.getOption().legend || []).length);
         t.eq("…and keeps the six-month view", chart.getOption().dataZoom[0].startValue, dz.startValue);
 
         // ── Clicking a session reads the tiles as of that day ──
@@ -158,14 +168,43 @@ module.exports = {
           tileText(doc, "加權指數").v, fmt(D[pick].close, 2));
         t.ok("meta line names the clicked session", doc.getElementById("meta").textContent
           .startsWith(D[pick].date.replace(/-/g, "/")), doc.getElementById("meta").textContent);
-        const btn = doc.getElementById("btn-latest");
-        t.ok("回到最新 button appears", !btn.hidden);
-        const ml = chart.getOption().series[0].markLine;
-        t.ok("chart marks the clicked session", ml && ml.data.length === 1, JSON.stringify(ml && ml.data));
+        const [box, prevBtn, nextBtn, btn] = ["d-pick", "d-prev", "d-next", "d-latest"].map(id => doc.getElementById(id));
+        t.ok("the date box shows it, 最新 can be pressed", box.value === D[pick].date && !btn.disabled, box.value);
+        const markOf = () => chart.getOption().series[0].markLine.data, zoom = () => chart.getOption().dataZoom[0];
+        t.ok("chart marks the clicked session", markOf().length === 1, JSON.stringify(markOf()));
         btn.click();
-        t.eq("回到最新 restores the newest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
-        t.ok("…hides the button and clears the mark",
-          btn.hidden && !chart.getOption().series[0].markLine.data.length);
+        t.eq("最新 restores the newest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
+        t.ok("…rests the button and clears the mark", btn.disabled && nextBtn.disabled && !markOf().length);
+
+        // ── Picking a session in the header ───────────────────
+        const close = () => tileText(doc, "加權指數").v;
+        const type = v => { box.value = v; box.dispatchEvent(new window.Event("change")); };
+        const home = zoom(), width = home.endValue - home.startValue;
+        prevBtn.click(); prevBtn.click(); nextBtn.click();
+        t.ok("‹ and › step by session", close() === fmt(D[D.length - 2].close, 2) && box.value === D[D.length - 2].date);
+        t.eq("…a session in view leaves the view alone", zoom().startValue, home.startValue);
+        const far = 400;
+        type(D[far].date);
+        t.ok("a typed date fills the tiles and the subtitle", close() === fmt(D[far].close, 2) &&
+          doc.getElementById("meta").textContent.startsWith(D[far].date.replace(/-/g, "/")));
+        t.ok("…and the chart slides there at the same width", zoom().startValue < far && zoom().endValue > far &&
+          zoom().endValue - zoom().startValue === width, `${zoom().startValue}-${zoom().endValue}`);
+        const gap = D.findIndex((r, k) => k > far && Date.parse(r.date) - Date.parse(D[k - 1].date) > 2 * 864e5);
+        type(new Date(Date.parse(D[gap].date) - 864e5).toISOString().slice(0, 10));
+        t.eq("a day without trading snaps back to the session before", box.value, D[gap - 1].date);
+        type(D[0].date);
+        t.ok("the first session: ‹ rests, the view starts there", prevBtn.disabled && zoom().startValue === 0, `${zoom().startValue}-${zoom().endValue}`);
+        type("");
+        t.eq("clearing the box keeps the session", box.value, D[0].date);
+        btn.click();
+        t.ok("最新 brings the view back too", zoom().startValue === home.startValue && zoom().endValue === home.endValue && close() === fmt(last.close, 2));
+        doc.querySelector("#seg-period button[data-v='W']").click();
+        type(D[far].date);
+        const wk = chart.getOption().xAxis[0].data;
+        t.ok("weekly bars: the chart slides to the day's week", wk[zoom().startValue] < D[far].date && wk[zoom().endValue] > D[far].date);
+        btn.click();
+        doc.querySelector("#seg-period button[data-v='D']").click();
+        doc.querySelector("#seg-range button[data-v='6']").click();
 
         // ── A horizontal swipe pans the view; a vertical one leaves it ──
         const touch = (type, x, y) => {
@@ -218,7 +257,7 @@ module.exports = {
         quotes: [
           { symbol: "ES=F", name: "標普 500 期指", short: "S&P 500", kind: "future", currency: "USD",
             price: 6042.5, previousClose: 6018.25, change: 24.25, changePct: 0.4029,
-            dayHigh: 6050, dayLow: 6010, time: 1797950760, state: "futures" },
+            dayHigh: 6050, dayLow: 6010, time: 1797950760, state: "futures", spark: [6050, 6000, 6042.5] },
           { symbol: "NQ=F", name: "那斯達克 100 期指", short: "Nasdaq 100", kind: "future", currency: "USD",
             price: 21580.25, previousClose: 21411.75, change: 168.5, changePct: 0.787,
             dayHigh: 21620, dayLow: 21390, time: 1797950760, state: "futures" },
@@ -258,8 +297,13 @@ module.exports = {
         t.ok("US market section reveals once /api/us-market resolves", !doc.getElementById("us-market").hidden);
         const cards = [...doc.querySelectorAll("#t-us button.us-card")];
         t.eq("renders 4 clickable US cards", cards.map(c => c.dataset.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
-        t.ok("SOXX card shows negative sign class and pre-market badge",
-          cards[2].innerHTML.includes('class="neg"') && cards[2].textContent.includes("盤前"));
+        t.ok("SOXX card shows negative sign class and pre-market label",
+          cards[2].querySelector(".v").classList.contains("neg") && cards[2].textContent.includes("盤前"));
+        const line = cards[0].querySelector("svg.us-spark");
+        t.eq("ES=F card draws its 20-day line, green as it ends lower while the day is up",
+          [line && line.classList.contains("neg"), line && line.querySelector("polyline").getAttribute("points").split(" ").length,
+            cards[0].querySelector(".v").classList.contains("pos")], [true, 3, true]);
+        t.ok("a card without closes draws no line", !cards[3].querySelector("svg"));
         t.ok("chart panel starts hidden before any card is clicked", doc.getElementById("us-chart-panel").hidden);
 
         // Click ES=F card -> opens 1D K-bar chart
@@ -335,7 +379,7 @@ module.exports = {
         t.ok("H2 frontend: clicking 1d chart preserves TSM pre-market price, change, and state on card and chart header",
           tsmCard.querySelector(".v").textContent.trim() === "198.60" &&
           tsmCard.querySelector(".n").textContent.includes("+2.85") &&
-          tsmCard.querySelector(".us-badge").textContent === "盤前" &&
+          tsmCard.querySelector(".us-when").textContent === "12/22 · 盤前" &&
           !tsmCard.textContent.includes("休市") &&
           chartTitleText.includes("盤前") &&
           !chartTitleText.includes("休市") &&
@@ -371,10 +415,11 @@ module.exports = {
       } finally { dom.window.close(); }
     }
 
-    // ── US refresh race at boot: starts 60s timer once & keeps newer quote ─
+    // ── US refresh race at boot: starts the 15s timer once & keeps newer quote ─
     {
       const pendingFetches = [];
       const intervalCalls = [];
+      let tick = null;
       const mkQuotes = esPrice => ({
         fetchedAt: "2026-12-22T14:46:00.000Z",
         quotes: [
@@ -397,6 +442,7 @@ module.exports = {
         const origSetInterval = win.setInterval.bind(win);
         win.setInterval = (fn, ms, ...args) => {
           intervalCalls.push(ms);
+          if (ms === 15000) tick = fn;
           const h = origSetInterval(fn, ms, ...args);
           if (h && typeof h.unref === "function") h.unref();
           return h;
@@ -421,10 +467,30 @@ module.exports = {
         await sleep(50);
 
         const esCard = doc.querySelector("#t-us button.us-card[data-symbol='ES=F']");
-        t.eq("US boot race: exactly one 60000ms refresh interval registered",
-          intervalCalls.filter(ms => ms === 60000).length, 1);
+        t.eq("US boot race: exactly one 15000ms refresh interval registered",
+          intervalCalls.filter(ms => ms === 15000).length, 1);
         t.eq("US boot race: newer refresh quote wins over stale initial response",
           esCard && esCard.querySelector(".v").textContent.trim(), "6,100.25");
+        t.eq("US cards: only the futures, which Yahoo delays, say so",
+          [...doc.querySelectorAll("#t-us button.us-card")].map(c => /延遲約 10 分鐘/.test(c.textContent)), [true, true, false, false]);
+        tick(); tick();
+        t.eq("US refresh: a tick during a slow request does not start another", pendingFetches.length, 3);
+        pendingFetches[2]({ ok: true, status: 200, json: async () => ({ ...mkQuotes(6101.5), fetchedAt: "2026-12-22T14:50:00Z" }) });
+        await sleep(30);
+        const price = () => doc.querySelector("#t-us button.us-card[data-symbol='ES=F'] .v").textContent.trim();
+        t.eq("US refresh: the tick's quote is shown", price(), "6,101.50");
+        doc.querySelector("#t-us button.us-card[data-symbol='ES=F']").click();
+        doc.querySelector("#seg-us-tf button[data-v='1h']").click();
+        const chart1h = (at, p) => ({ ok: true, status: 200, json: async () => ({ symbol: "ES=F", interval: "1h", fetchedAt: at,
+          quote: { ...mkQuotes(p).quotes[0] }, bars: [{ t: 1797950000, o: p, h: p, l: p, c: p, v: 1 }] }) });
+        pendingFetches[4](chart1h("2026-12-22T14:49:50Z", 6000));
+        await sleep(30);
+        t.eq("US refresh: a 1h chart fetched earlier does not put its older price on the card", price(), "6,101.50");
+        tick();
+        pendingFetches[6](chart1h("2026-12-22T14:50:05Z", 6102));
+        await sleep(30);
+        t.eq("US refresh: one fetched later does", price(), "6,102.00");
+        t.ok("US chart: a future's header says it is delayed too", /延遲約 10 分鐘/.test(doc.getElementById("us-chart-title").textContent));
         t.eq("US boot race: zero errors", errors, []);
       } finally { dom.window.close(); }
     }

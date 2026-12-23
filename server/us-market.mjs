@@ -6,7 +6,8 @@
  * here as a plain .mjs module so Node tests can import and exercise it directly.
  *
  * Endpoints (GET only):
- *   /api/us-market                          Summary quotes for all allowlisted symbols
+ *   /api/us-market                          Summary quotes for all allowlisted symbols,
+ *                                           each with its last 20 daily closes (spark)
  *   /api/us-market?symbol=ES=F&interval=1d  Daily K-bars (1y window) + quote
  *   /api/us-market?symbol=ES=F&interval=1h  Hourly K-bars (1mo window, pre/post incl.) + quote
  *
@@ -25,10 +26,16 @@ const SYMBOL_MAP = new Map(SYMBOLS.map(s => [s.symbol, s]));
 
 export const INTERVALS = Object.freeze({
   "1d": Object.freeze({ yahooInterval: "1d", range: "1y",  includePrePost: false, cacheTtl: 120 }),
-  "1h": Object.freeze({ yahooInterval: "1h", range: "1mo", includePrePost: true,  cacheTtl: 45  }),
+  "1h": Object.freeze({ yahooInterval: "1h", range: "1mo", includePrePost: true,  cacheTtl: 10  }),
 });
 
-const QUOTE_SPEC = Object.freeze({ yahooInterval: "1h", range: "5d", includePrePost: true, cacheTtl: 45 });
+const QUOTE_SPEC = Object.freeze({ yahooInterval: "1h", range: "5d", includePrePost: true, cacheTtl: 10 });
+
+// The cards' trend lines: daily closes move once a day, so they are cached far
+// longer than the quotes, and a slow answer never holds the quotes up.
+const SPARK_SPEC = Object.freeze({ yahooInterval: "1d", range: "3mo", includePrePost: false, cacheTtl: 900 });
+const SPARK_DAYS = 20;
+const SPARK_WAIT_MS = 2500;
 
 const YAHOO_HOSTS = [
   "https://query1.finance.yahoo.com",
@@ -293,6 +300,49 @@ async function fetchYahooChart(symbol, spec, fetchImpl) {
   throw lastErr || new Error(`upstream fetch failed for ${symbol}`);
 }
 
+// Bars and quote are matched by date: one clock for both, whatever Yahoo names
+const SPARK_TZ = "America/New_York";
+
+/** Daily [session date, close] pairs for a symbol, or null when unavailable. */
+async function dailyCloses(symbol, { cache, cacheBase, fetchImpl, nowSec, ctx }) {
+  const key = new Request(`${cacheBase}?spark=${encodeURIComponent(symbol)}`, { method: "GET" });
+  if (cache) {
+    try {
+      const hit = await cache.match(key);
+      if (hit) return await hit.json();
+    } catch {}
+  }
+  let days;
+  try {
+    const raw = await fetchYahooChart(symbol, SPARK_SPEC, fetchImpl);
+    days = parseChartPayload(raw, { symbol, interval: "1d", nowSec }).bars
+      .slice(-SPARK_DAYS - 1)
+      .map(b => [sessionDate(b.t, SPARK_TZ), b.c]);
+  } catch {
+    return null;
+  }
+  if (cache && days.length) {
+    const put = cache.put(key, json(days, 200, { "Cache-Control": `s-maxage=${SPARK_SPEC.cacheTtl}` })).catch(() => {});
+    if (typeof ctx.waitUntil === "function") ctx.waitUntil(put);
+    else await put;
+  }
+  return days;
+}
+
+/** The last 20 daily closes, ending on the quote's own price. */
+export function sparkOf(days, quote) {
+  if (!Array.isArray(days) || !days.length || !isNum(quote.price)) return null;
+  const today = sessionDate(quote.time, SPARK_TZ);
+  const closes = days.filter(([d]) => today === null || d < today).map(([, c]) => c);
+  return closes.concat(quote.price).slice(-SPARK_DAYS);
+}
+
+const within = (promise, ms) => {
+  let timer;
+  return Promise.race([promise, new Promise(r => { timer = setTimeout(r, ms, null); })])
+    .finally(() => clearTimeout(timer));
+};
+
 /**
  * Cloudflare Pages Function handler for /api/us-market.
  */
@@ -342,8 +392,13 @@ export async function handleUsMarket(ctx, opts = {}) {
   if (mode === "quotes") {
     const settled = await Promise.allSettled(
       SYMBOLS.map(async s => {
+        const closes = dailyCloses(s.symbol, { cache, cacheBase: url.origin + url.pathname, fetchImpl, nowSec, ctx });
+        // Late for this answer, it still reaches the cache for the next one
+        if (typeof ctx.waitUntil === "function") ctx.waitUntil(closes);
+        const daily = within(closes, SPARK_WAIT_MS);
         const raw = await fetchYahooChart(s.symbol, QUOTE_SPEC, fetchImpl);
-        return parseChartPayload(raw, { symbol: s.symbol, interval: "1h", nowSec }).quote;
+        const quote = parseChartPayload(raw, { symbol: s.symbol, interval: "1h", nowSec }).quote;
+        return { ...quote, spark: sparkOf(await daily, quote) };
       })
     );
     const quotes = settled.map((res, i) => {
@@ -375,7 +430,7 @@ export async function handleUsMarket(ctx, opts = {}) {
     response = json(
       { fetchedAt, quotes },
       200,
-      { "Cache-Control": `public, max-age=30, s-maxage=${QUOTE_SPEC.cacheTtl}` }
+      { "Cache-Control": `public, max-age=10, s-maxage=${QUOTE_SPEC.cacheTtl}` }
     );
   } else {
     const spec = INTERVALS[interval];
@@ -395,7 +450,7 @@ export async function handleUsMarket(ctx, opts = {}) {
         bars: parsed.bars,
       },
       200,
-      { "Cache-Control": `public, max-age=30, s-maxage=${spec.cacheTtl}` }
+      { "Cache-Control": `public, max-age=${Math.min(30, spec.cacheTtl)}, s-maxage=${spec.cacheTtl}` }
     );
   }
 

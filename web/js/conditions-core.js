@@ -26,6 +26,20 @@
   // the ex-date (seen up to 65 days): a week near one compares two share bases
   const ADJ_WINDOW = [-10, 70];
 
+  // The page's 常用組合, by dimension key; it opens on the first. The deploy reads
+  // them too, to ship these cells with the page (scripts/optimize_site.js).
+  const PRESETS = [
+    ["融資增＋法人買", { inst: 1, margin: 1 }],
+    ["融資減＋法人買", { inst: 1, margin: 2 }],
+    ["融資增＋法人賣", { inst: 2, margin: 1 }],
+    ["散戶增＋大戶減", { holders: 1, big: 2 }],
+    ["散戶減＋大戶增", { holders: 2, big: 1 }],
+    ["投信連買", { inst: 4 }],
+    ["外資投信同買", { inst: 3 }]
+  ];
+  // A year (or a figure) with fewer events than this is not shown
+  const MIN_N = 20;
+
   // Each dimension's state 0 is 不限 (any). A day can be in several states of
   // one dimension at once (法人買超 and 外資投信同買), so states are tested, not
   // assigned. `weekly` dimensions come from TDCC snapshots.
@@ -65,6 +79,15 @@
       { label: "小型股", def: "當日市值排名 151–450" },
       { label: "微型股", def: "當日市值排名 451 之後" }] }
   ];
+  // Button text for the states above, where the dimension's own name stands beside
+  // it. Not in DIMS: the page reads those from the built table, which may be older.
+  const SHORT = {
+    "三大法人買超": "合計買超", "三大法人賣超": "合計賣超", "外資、投信同買": "外資投信同買",
+    "融資增加": "增加", "融資減少": "減少", "股東人數增加": "增加",
+    "股東人數減少": "減少", "大戶持股增加": "增加", "大戶持股減少": "減少",
+    "大型股": "大型", "中型股": "中型", "小型股": "小型",
+    "微型股": "微型"
+  };
   const SIZES = DIMS.map(d => d.states.length);
   const CELLS = SIZES.reduce((a, b) => a * b, 1);
   const DAILY_DIMS = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);
@@ -354,7 +377,7 @@
     }
   }
 
-  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, LOCK_UP, LOCK_DOWN, DIMS, SIZES, CELLS, DAILY_DIMS,
+  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, LOCK_UP, LOCK_DOWN, PRESETS, MIN_N, DIMS, SHORT, SIZES, CELLS, DAILY_DIMS,
     HOLDERS, BIG, SIZE, NSIZE, WEEKLY_BASE, isBaseCell, cellId, cellStates, isWeeklyCell, has, r4,
     shareEvents, matching, prepare, eachEvent, ADJ_WINDOW };
 });

@@ -54,6 +54,8 @@
   const yi  = (v,d=0)=> !has(v) ? '—' : nf(v,d)+' 億';
   const sgnYi = (v,d=0)=> !has(v) ? '—' : sgn(v,d)+' 億';
   const fd  = d => d ? d.slice(0,4)+'/'+d.slice(5,7)+'/'+d.slice(8,10) : '—';
+  // staleNote() below names the year when it matters
+  const updatedAt = iso => iso ? `更新於 ${iso.slice(5,7)}/${iso.slice(8,10)} ${iso.slice(11,16)}` : '';
   // A fraction as a signed percentage
   const pct = (v,d=2) => has(v) ? sgn(v*100,d) + '%' : '—';
   // Sign class: red up, green down, nothing for zero or a gap
@@ -126,12 +128,13 @@
     if(el) el.textContent = msg;
   }
 
-  // Page notes start open on a wide screen and folded on a phone.
-  function foldNotes(){
-    if(isNarrow()) document.querySelectorAll('details.notes').forEach(d => { d.open = false; });
-  }
-  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', foldNotes);
-  else foldNotes();
+  // ECharts is by far the largest script, so the pages load it after their own
+  // and draw everything that is not a chart first. Chart code goes through
+  // whenCharts(); the line under the ECharts tag calls chartsReady(). Without
+  // the library (CDN unreachable) the figures still stand, chartless.
+  const chartQueue = [];
+  const whenCharts = fn => { if(window.echarts) fn(); else chartQueue.push(fn); };
+  const chartsReady = () => { if(window.echarts) chartQueue.splice(0).forEach(fn => fn()); };
 
   // Skip-to-content link: move focus and scroll to #main without mutating
   // location.hash (which holds state on stock.html, screener.html, backtest.html).
@@ -210,7 +213,13 @@
   // 億 → "1.23 兆" / "4,567 億" / "12.3 億"
   const capText = v => !has(v) ? '—' : v >= 1e4 ? nf(v / 1e4, 2) + ' 兆' : nf(v, v >= 100 ? 0 : 1) + ' 億';
 
-  window.TWF = { C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, pct, cls, esc,
+  // One look for every K bar and column on the site: square corners and one
+  // width, so a day's candle, volume and flows line up. A share of the day's
+  // slot, or fixed when there are too few days to fill the chart.
+  const barWidth = n => n < 20 ? 12 : '70%';
+
+  window.TWF = { barWidth, C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, updatedAt, pct, cls, esc,
                  isNarrow, isCoarse, reducedMotion, scrollOpts, segHandler, initTheme, showNoData, staleNote, touchPan,
+                 whenCharts, chartsReady,
                  TIERS, tierOfRank, capRanks, capText };
 })();

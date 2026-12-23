@@ -8,7 +8,7 @@
  */
 (function(){
   "use strict";
-  const { alpha, COLORS, has, nf, sgn, cls, esc, isNarrow, segHandler, touchPan } = window.TWF;
+  const { barWidth, alpha, COLORS, has, nf, sgn, cls, esc, isNarrow, segHandler, touchPan, whenCharts } = window.TWF;
 
   const section = document.getElementById('us-market');
   const cardsEl = document.getElementById('t-us');
@@ -24,8 +24,8 @@
   if(!section || !cardsEl || !panelEl || !chartEl) return;
 
   const API_URL = '/api/us-market';
-  const CLIENT_CACHE_MS = 30000;
-  const REFRESH_MS = 60000;
+  const CLIENT_CACHE_MS = 10000;
+  const REFRESH_MS = 15000;   // the API's edge cache holds quotes for 10 s (server/us-market.mjs)
 
   const STATE_LABEL = {
     futures: { text: '23H 期貨', cls: 'live' },
@@ -79,7 +79,7 @@
     }
     if(sec === null) return '';
     const p = tpeParts(sec);
-    return `${p.h}:${p.mi} TPE`;
+    return `${p.h}:${p.mi}`;
   }
   function fmtVol(v){
     if(!has(v)) return '—';
@@ -89,9 +89,34 @@
     return nf(v, 0);
   }
 
-  function badgeHtml(state){
-    const info = STATE_LABEL[state] || STATE_LABEL.closed;
-    return `<span class="us-badge ${info.cls}">${info.text}</span>`;
+  // Yahoo hands out CME futures 10 minutes late, whatever the refresh rate; US
+  // stocks come within seconds. The label says so instead of naming the session.
+  function stateText(q){
+    const late = q.kind === 'future' && q.state === 'futures' && has(q.price);
+    return late ? '延遲約 10 分鐘' : (STATE_LABEL[q.state] || STATE_LABEL.closed).text;
+  }
+  function badgeHtml(q){
+    const info = STATE_LABEL[q.state] || STATE_LABEL.closed;
+    return `<span class="us-badge ${info.cls}">${stateText(q)}</span>`;
+  }
+
+  // The US trading day a quote belongs to, MM/DD.
+  function sessionDay(q){
+    if(!has(q.time)) return '';
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: '2-digit', day: '2-digit' })
+        .format(new Date(q.time * 1000));
+    } catch { return ''; }
+  }
+
+  // The last 20 closes as a line: red when they end above where they began.
+  function sparkHtml(closes){
+    if(!Array.isArray(closes) || closes.length < 2) return '<span class="us-spark"></span>';
+    const lo = Math.min(...closes), span = Math.max(...closes) - lo || 1;
+    const pts = closes.map((v, i) =>
+      `${(i / (closes.length - 1) * 100).toFixed(1)},${(30 - (v - lo) / span * 28).toFixed(1)}`).join(' ');
+    return `<svg class="us-spark ${cls(closes[closes.length - 1] - closes[0])}" viewBox="0 0 100 32" ` +
+      `preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
   }
 
   function quoteSubline(q){
@@ -109,22 +134,16 @@
 
   function cardInnerHtml(q, active){
     const c = cls(q.change);
-    const priceText = has(q.price) ? nf(q.price, 2) : '—';
-    const chgLine = has(q.change) && has(q.changePct)
-      ? `<span class="${c}">${sgn(q.change, 2)}（${sgn(q.changePct, 2)}%）</span>`
-      : '<span class="us-muted">—</span>';
-    const hint = active ? '收合 K 線 ▴' : 'K 線 ▾';
+    // A closed market needs only its date; a live one says what it is doing.
+    const when = [sessionDay(q), q.state === 'closed' && has(q.time) ? '' : stateText(q)].filter(Boolean).join(' · ');
     return (
-      `<div class="k">` +
-        `<span class="us-name">${esc(q.name)} <span class="us-sym">${esc(q.symbol)}</span></span>` +
-        badgeHtml(q.state) +
-      `</div>` +
-      `<div class="v sm num">${priceText}</div>` +
-      `<div class="n num">${chgLine}</div>` +
-      `<div class="n num us-sub">` +
-        `<span>${quoteSubline(q)}</span>` +
-        `<span class="us-hint">${hint}</span>` +
-      `</div>`
+      `<span class="k us-name">${esc(q.name)}</span>` +
+      `<span class="us-when num">${when}</span>` +
+      `<span class="v num ${c}">${has(q.price) ? nf(q.price, 2) : '—'}</span>` +
+      `<span class="n num ${c}">${has(q.change) && has(q.changePct)
+        ? `<span>${sgn(q.change, 2)}</span> <span>${sgn(q.changePct, 2)}%</span>` : '暫無報價'}</span>` +
+      sparkHtml(q.spark) +
+      `<span class="sr-only">${active ? '收合' : '展開'} K 線</span>`
     );
   }
 
@@ -144,7 +163,7 @@
       cardsEl.innerHTML = quotes.map(q => {
         const active = activeSymbol === q.symbol;
         return (
-          `<button type="button" class="kpi us-card${active ? ' active' : ''}" ` +
+          `<button type="button" class="us-card${active ? ' active' : ''}" ` +
           `data-symbol="${esc(q.symbol)}" aria-expanded="${active}" aria-controls="us-chart-panel">` +
             cardInnerHtml(q, active) +
           `</button>`
@@ -155,19 +174,20 @@
     if(metaEl){
       const latestTime = quotes.reduce((m, q) => has(q.time) && q.time > m ? q.time : m, 0);
       const clk = fmtClockTpe(latestTime || fetchedAt);
-      metaEl.textContent = clk ? `更新於 ${clk} · 點卡片看日 / 時 K` : '點卡片看日 / 時 K';
+      metaEl.textContent = [quotes.some(q => q.spark) && '走勢：近 20 日', clk && `更新於 ${clk}`].filter(Boolean).join(' · ');
     }
   }
 
   function renderChartHeader(q){
     if(!q) return;
     chartTitleEl.innerHTML =
-      `${esc(q.name)} <span class="us-sym">${esc(q.symbol)}</span> ${badgeHtml(q.state)}`;
+      `${esc(q.name)} <span class="us-sym">${esc(q.symbol)}</span> ${badgeHtml(q)}`;
     if(has(q.price)){
       const c = cls(q.change);
       const chg = has(q.change) && has(q.changePct)
         ? ` <span class="${c}">${sgn(q.change, 2)}（${sgn(q.changePct, 2)}%）</span>` : '';
-      chartQuoteEl.innerHTML = `<span class="num">${nf(q.price, 2)}</span>${chg}`;
+      chartQuoteEl.innerHTML = `<span class="num">${nf(q.price, 2)}</span>${chg} ` +
+        `<span class="us-range num">${quoteSubline(q)}</span>`;
     } else {
       chartQuoteEl.textContent = '—';
     }
@@ -222,7 +242,7 @@
   function renderChart(resetZoom){
     if(!activeSeries || !activeSeries.bars || !activeSeries.bars.length) return;
     const c = ensureChart();
-    if(!c) return;
+    if(!c){ setStatus('載入圖表元件中…', false); return; }   // drawn by whenCharts, below
 
     const { bars, interval: tf } = activeSeries;
     const n = bars.length;
@@ -230,7 +250,7 @@
     const ohlc = bars.map(b => [b.o, b.c, b.l, b.h]);
     const vols = bars.map(b => ({
       value: has(b.v) ? b.v : '-',
-      itemStyle: { color: alpha(b.c >= b.o ? COLORS.up : COLORS.down, 0.52) }
+      itemStyle: { color: b.c >= b.o ? COLORS.up : COLORS.down }
     }));
     const ma5  = buildMa(bars, 5);
     const ma20 = buildMa(bars, 20);
@@ -384,6 +404,7 @@
           xAxisIndex: 0,
           yAxisIndex: 0,
           data: ohlc,
+          barWidth: barWidth(n),
           itemStyle: {
             color: COLORS.up,
             color0: COLORS.down,
@@ -400,7 +421,7 @@
           xAxisIndex: 1,
           yAxisIndex: 1,
           data: vols,
-          barMaxWidth: 10
+          barWidth: barWidth(n)
         }
       ]
     };
@@ -456,7 +477,9 @@
       activeSeriesKey = key;
       // Keep the card's displayed quote fresh when 1h returns one (1d omits pre/post).
       const liveQ = quotes.find(x => x.symbol === symbol) || q;
-      if(tf === '1h' && data.quote && has(data.quote.price)){
+      // Both are cached apart, so the chart's may be the older one.
+      const newer = !data.fetchedAt || !fetchedAt || data.fetchedAt >= fetchedAt;
+      if(tf === '1h' && newer && data.quote && has(data.quote.price)){
         const idx = quotes.findIndex(x => x.symbol === symbol);
         if(idx >= 0){
           quotes[idx] = Object.assign({}, quotes[idx], data.quote);
@@ -464,7 +487,7 @@
         }
       }
       setStatus('');
-      renderChartHeader(tf === '1h' ? (data.quote || liveQ) : (liveQ || data.quote));
+      renderChartHeader(tf === '1h' && newer ? (data.quote || liveQ) : (liveQ || data.quote));
       renderChart(resetZoom || !sameSeries);
     } catch {
       if(seq !== reqSeq) return;
@@ -507,17 +530,15 @@
   const canFetch = (location.protocol === 'http:' || location.protocol === 'https:') && typeof fetch === 'function';
   const SKEL_CARD =
     '<div class="us-card us-skel" aria-hidden="true">' +
-      '<div class="k">&nbsp;</div>' +
-      '<div class="v sm num">&nbsp;</div>' +
-      '<div class="n num">&nbsp;</div>' +
-      '<div class="n num us-sub">&nbsp;</div>' +
+      '<span class="k">&nbsp;</span><span class="us-when"></span>' +
+      '<span class="v">&nbsp;</span><span class="n">&nbsp;</span><span class="us-spark"></span>' +
     '</div>';
 
   // Boot synchronously with skeletons on HTTP(S) hosts so live quotes resolve
   // into pre-reserved card slots with zero layout shift.
   if(canFetch){
     section.hidden = false;
-    if(metaEl) metaEl.textContent = '載入即時報價中…';
+    if(metaEl) metaEl.textContent = '載入報價中…';
     cardsEl.innerHTML = SKEL_CARD.repeat(4);
   }
 
@@ -609,15 +630,27 @@
   let timer = null;
   function startTimer(){
     if(timer) return;
+    let busy = false;
     timer = setInterval(() => {
       if(typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      fetchQuotes({ force: true });
+      // A slow answer is waited for: asking again would discard it, every time
+      if(!busy){
+        busy = true;
+        fetchQuotes({ force: true }).finally(() => { busy = false; });
+      }
       if(activeSymbol && !panelEl.hidden && interval === '1h'){
         loadChart(activeSymbol, interval, { force: true, resetZoom: false, silent: true });
       }
     }, REFRESH_MS);
     if(timer && typeof timer.unref === 'function') timer.unref();
   }
+
+  // A card can be opened before ECharts, the page's last script, is there
+  whenCharts(() => {
+    if(!activeSeries || panelEl.hidden || activeSeriesKey !== `${activeSymbol}:${interval}`) return;
+    setStatus('');
+    renderChart(true);
+  });
 
   // Boot quietly: stays hidden if /api/us-market is unavailable.
   fetchQuotes();

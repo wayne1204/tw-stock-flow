@@ -14,6 +14,8 @@
 # Deploy environment:
 #   CF_PAGES_PROJECT  Pages project name (default: tw-stock-flow)
 #   WRANGLER          wrangler binary (default: on PATH, else the newest nvm one)
+#   DEPLOY_GATE       command run once everything is staged; unless it succeeds,
+#                     nothing is uploaded (ci.yml: scripts/ci.sh wait-tests)
 #   CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID
 #                     Read from ./.env (gitignored) when present; not needed
 #                     where `wrangler login` has been run.
@@ -25,6 +27,7 @@
 # wrangler also compiles ./functions (the account API, see README) from the
 # repo root, where this script runs; its D1 binding and GOOGLE_CLIENT_ID are
 # set once in the Pages project settings.
+# scripts/optimize_site.js then packs and cuts up the staged copy for speed.
 # web/data/raw/, fetch.log, tests and notes never leave this machine. The project
 # is created on first deploy. Safe to call from cron via scripts/daily_update.sh --deploy.
 
@@ -54,7 +57,7 @@ deploy() {
   export PATH="$(dirname "$wrangler"):$PATH"
 
   # Paths are relative to web/, the site root.
-  local files=(index.html drawdown.html stock.html screener.html backtest.html css/common.css js/common.js js/market-chart.js js/us-market.js js/detect.js js/backtest.js js/today.js js/drawdown.js js/stock.js js/screener.js js/conditions-core.js js/conditions-page.js data/taiex-daily.js) f
+  local files=(index.html drawdown.html stock.html screener.html backtest.html css/common.css js/common.js js/pack.js js/focus.js js/market-chart.js js/us-market.js js/detect.js js/backtest.js js/today.js js/drawdown.js js/stock.js js/screener.js js/conditions-core.js js/conditions-page.js data/taiex-daily.js) f
   for f in "${files[@]}"; do
     [[ -s "web/$f" ]] || { echo "run.sh deploy: missing web/$f (run python3 pipeline/fetch_data.py)" >&2; exit 1; }
   done
@@ -87,20 +90,38 @@ deploy() {
     echo "run.sh deploy: WARNING no web/data/stocks/ (run python3 pipeline/fetch_stocks.py); stock.html ships without data" >&2
   fi
 
-  STAGE="$(mktemp -d)"
-  trap 'rm -rf "$STAGE"' EXIT
-  for f in "${files[@]}"; do
-    mkdir -p "$STAGE/$(dirname "$f")"
-    cp "web/$f" "$STAGE/$f"
-  done
-
   # Stamp the deploy time into each page's footer (<!--DEPLOYED--> stays empty,
   # and hidden, everywhere else: locally, over file:// and in the bundle).
   # The version comes from package.json, not a git tag: CI's shallow checkout has no tags.
   local stamp version
   version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' package.json | head -n 1)"
   stamp="部署於 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M')（台北時間）· ${version:+v$version · }$(git rev-parse --short HEAD)"
-  sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"
+
+  STAGE_ROOT="$(mktemp -d)"
+  trap 'rm -rf "$STAGE_ROOT"' EXIT
+  stage_files() {  # a fresh, stamped copy of the site in $STAGE_ROOT/$1
+    STAGE="$STAGE_ROOT/$1"
+    for f in "${files[@]}"; do
+      mkdir -p "$STAGE/$(dirname "$f")"
+      cp "web/$f" "$STAGE/$f"
+    done
+    sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"
+  }
+
+  # Packed data, long-lived caching, a cut-up backtest table: the staged copy only
+  # (see scripts/optimize_site.js). A failed run may leave files half written, so
+  # the plain files are staged anew: it costs speed, not the deploy.
+  stage_files site
+  if ! node scripts/optimize_site.js "$STAGE"; then
+    echo "run.sh deploy: WARNING optimize_site.js failed; deploying the plain files" >&2
+    stage_files plain
+  fi
+
+  # CI stages while its tests run: the upload waits for their verdict here.
+  if [[ -n "${DEPLOY_GATE:-}" ]] && ! $DEPLOY_GATE; then
+    echo "run.sh deploy: DEPLOY_GATE ($DEPLOY_GATE) said no; nothing uploaded" >&2
+    exit 1
+  fi
 
   # First deploy: create the project. "Already exists" is the normal case after.
   # --force keeps it a classic Pages project; wrangler 4.148+ otherwise hands
