@@ -1080,6 +1080,25 @@ class TestHistoryWindow(Base):
         with self.assertRaises(SystemExit), patch("sys.stderr"):
             fs.parse_args(["--start", "2022"])
 
+    def test_warmup_months_and_build_stock_margin_warmup(self):
+        self.assertEqual(fs.warmup_months("2017-01"), ["201609", "201610", "201611", "201612"])
+        self.assertEqual(fs.warmup_months("2020-02", count=3), ["201911", "201912", "202001"])
+        # 60 warmup sessions before day 1 should yield a non-None marginRatio on daily[0]
+        from datetime import date, timedelta
+        d0 = date(2016, 10, 1)
+        w_days = [(d0 + timedelta(days=i)).isoformat() for i in range(fetch_data.MARGIN_WARMUP)]
+        w_market = {d: ({"2330": 180.0}, {"2330": [100, 100]}) for d in w_days}
+        days = ["2017-01-03", "2017-01-04"]
+        market = {d: ({"2330": [180, 182, 179, 181.0, 1000]}, {}, {"2330": [100, 102]}) for d in days}
+        with patch.object(pages, "fetch_page", return_value=None), \
+             patch.object(files, "load_previous", return_value={}):
+            no_warm = fs.build_stock("2330", "台積電", days, market, tracked=False)
+            warmed = fs.build_stock("2330", "台積電", days, market, tracked=False,
+                                    margin_warmup=(w_days, w_market))
+        self.assertIsNone(no_warm["daily"][0]["marginRatio"])
+        self.assertIsNotNone(warmed["daily"][0]["marginRatio"])
+        self.assertGreater(warmed["daily"][0]["marginRatio"], 160.0)
+
 
 class TestMissingQuotes(Base):
     def setUp(self):

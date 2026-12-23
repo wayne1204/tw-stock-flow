@@ -112,10 +112,10 @@ def fetch_t86_day(ymd, rebuild_only=False):
     return (p or {}).get("rows") or {}
 
 
-def fetch_margin_all_day(ymd, rebuild_only=False):
+def fetch_margin_all_day(ymd, rebuild_only=False, session=None):
     p = fd.fetch("MI_MARGN_ALL", "marginTrading/MI_MARGN",
                  {"date": ymd, "selectType": "ALL", "response": "json"},
-                 ymd, rebuild_only, slim=slim_margin)
+                 ymd, rebuild_only, slim=slim_margin, session=session)
     return (p or {}).get("rows") or {}
 
 
@@ -144,10 +144,10 @@ def slim_quotes(payload):
     return _slim_result(rows, names=names)
 
 
-def fetch_quotes_day(ymd, rebuild_only=False):
+def fetch_quotes_day(ymd, rebuild_only=False, session=None):
     p = fd.fetch("MI_INDEX", "afterTrading/MI_INDEX",
                  {"date": ymd, "type": "ALLBUT0999", "response": "json"},
-                 ymd, rebuild_only, slim=slim_quotes)
+                 ymd, rebuild_only, slim=slim_quotes, session=session)
     return (p or {}).get("rows") or {}, (p or {}).get("names") or {}
 
 
@@ -942,6 +942,87 @@ def fetch_alerts(months, rebuild_only=False):
     for rows in punishes.values():
         rows.sort(key=lambda r: (r["start"], r["end"]))
     return notices, punishes
+
+
+def fetch_tpex_margin_warmup_day(ymd, rebuild_only=False, session=None):
+    """Quotes (close only) + margin for a pre-start MarginBook warmup day."""
+    d = _tpex_date(ymd)
+    cache_only = rebuild_only or _tpex_offline("quotes")
+    outs = [{}, {}]
+    get = lambda name, path, params, slim, o: fd.fetch(  # noqa: E731
+        name, path, {**params, "date": d, "response": "json"}, ymd, cache_only,
+        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS, session=session, outcome=o)
+    q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes, outs[0])
+    m = get("TPEX_MARGIN", "margin/balance", {}, slim_tpex_margin, outs[1])
+    if not cache_only:
+        statuses = [o.get("status", "fail" if r is None else "ok") for o, r in zip(outs, (q, m))]
+        if all(s == "fail" for s in statuses):
+            _record_tpex("fail", family="quotes")
+        elif any(s == "ok" for s in statuses):
+            _record_tpex("ok", family="quotes")
+    q_rows = (q or {}).get("rows") or {}
+    return {c: v[3] for c, v in q_rows.items() if v[3] is not None}, (m or {}).get("rows") or {}
+
+
+def fetch_margin_warmup(days, rebuild_only=False):
+    """
+    {iso_date: ({code: close}, {code: [prev_bal, bal]})} for pre-start sessions
+    that prime MarginBook so `marginRatio` is available from the first session
+    of the main window. Runs TWSE and TPEx in parallel across 2 threads.
+    """
+    if not days:
+        return {}
+    stop = threading.Event()
+
+    def run_twse():
+        sess = None if rebuild_only else _new_session()
+        out = {}
+        try:
+            for d in days:
+                if stop.is_set():
+                    break
+                ymd = d.replace("-", "")
+                q, _ = fetch_quotes_day(ymd, rebuild_only, session=sess)
+                m = fetch_margin_all_day(ymd, rebuild_only, session=sess)
+                out[d] = ({c: v[3] for c, v in q.items() if v[3] is not None}, m)
+        finally:
+            if sess is not None:
+                sess.close()
+        return out
+
+    def run_tpex():
+        sess = None if rebuild_only else _new_session()
+        out = {}
+        try:
+            for d in days:
+                if stop.is_set():
+                    break
+                out[d] = fetch_tpex_margin_warmup_day(d.replace("-", ""), rebuild_only, session=sess)
+        finally:
+            if sess is not None:
+                sess.close()
+        return out
+
+    if rebuild_only:
+        tw, tp = run_twse(), run_tpex()
+    else:
+        ex = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_tw = ex.submit(run_twse)
+            f_tp = ex.submit(run_tpex)
+            tw, tp = f_tw.result(), f_tp.result()
+        except KeyboardInterrupt:
+            stop.set()
+            raise
+        finally:
+            ex.shutdown(wait=True)
+
+    merged = {}
+    for d in days:
+        q1, m1 = tw.get(d, ({}, {}))
+        q2, m2 = tp.get(d, ({}, {}))
+        merged[d] = ({**q1, **q2}, {**m1, **m2})
+    return merged
 
 
 def fetch_tpex_day(ymd, rebuild_only=False):

@@ -82,15 +82,17 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 
 ## 資料來源與核心規則
 
-| 類別 | 來源 | 頻率 |
-|---|---|---|
-| 大盤指數、成交、法人、融資 | TWSE（`MI_5MINS_HIST`、`FMTQIK`、`BFI82U`、`MI_MARGN`） | 月 / 日 |
-| 外資台指期淨未平倉 | 期交所（TAIFEX） | 日（近 3 年） |
-| 個股行情、法人、融資 | TWSE（`MI_INDEX`、`T86`、`MI_MARGN`）、TPEx（`otc`、`dailyTrade`、`margin/balance`） | 日（全市場） |
-| 除權息、分割與減資 | TWSE（`TWT49U`、`TWT49UDetail`、分割 / 減資）、TPEx（`exDailyQ`、`revivt`） | 日（全市場） |
-| 集保股東與大戶（>400 / >1000 張） | [神秘金字塔](https://norway.twsthr.info/) | 週（全市場） |
-| 主力與券商分點前 15 名 | [富邦 e-Broker](https://fubon-ebrokerdj.fbs.com.tw/) | 日（觀察清單 + 前 450 名，近 12 個月） |
-| 重大訊息、月營收 | 證交所 / 櫃買中心 OpenAPI（`t187ap04`、`t187ap05`） | 每日併入 |
+| 類別 | 來源 | 頻率 | 起始日 |
+|---|---|---|---|
+| 大盤指數、成交、法人、融資與維持率 | TWSE（`MI_5MINS_HIST`、`FMTQIK`、`BFI82U`、`MI_MARGN`） | 月 / 日 | `2017-01-03` |
+| 外資台指期淨未平倉 | 期交所（TAIFEX） | 日（近 3 年） | `2023-11-13`（滾動保留近 3 年） |
+| 個股行情、法人、融資 | TWSE（`MI_INDEX`、`T86`、`MI_MARGN`）、TPEx（`otc`、`dailyTrade`、`margin/balance`） | 日（全市場） | `2017-01-03`（維持率以 2016 Q4 前置暖機，故自首日起即有值） |
+| 個股估值（本益比、淨值比、殖利率） | TWSE（`BWIBBU_d`）、TPEx（`peQryDate`） | 日（全市場） | `2017-01-03` |
+| 注意股、處置股 | TWSE（`announcement/notice`、`punish`）、TPEx（`bulletin/attention`、`disposal`） | 日（按月快取，每日重抓當月） | `2017-01-03` |
+| 除權息、分割與減資 | TWSE（`TWT49U`、`TWT49UDetail`、分割 / 減資）、TPEx（`exDailyQ`、`revivt`） | 日（全市場） | `2017-01` 起 |
+| 集保股東與大戶（>400 / >1000 張） | [神秘金字塔](https://norway.twsthr.info/) | 週（全市場） | `2023-09-08`（來源提供約近 170 週） |
+| 主力與券商分點前 15 名 | [富邦 e-Broker](https://fubon-ebrokerdj.fbs.com.tw/) | 日（觀察清單 + 前 450 名） | 近 12 個月（舊快取保留最早至 `2024-11-01`；5/20 日表僅最新交易日） |
+| 重大訊息、月營收 | 證交所 / 櫃買中心 OpenAPI（`t187ap04`、`t187ap05`） | 每日併入 | 月營收近 2 個月、重訊近 60 天 |
 
 - **修正波段**（`web/js/detect.js`）：預設 7% 門檻、收盤價、嚴格收復前高才算一波結束（頁面可即時調整）。提供大盤融資維持率（130% 追繳線）與排除 ETF 視角。
 - **個股與排行**（`fetch_stocks.py` / `screener.py`）：單位一律為張；自動依上市櫃事件還原分割與減資 K 線，回測與排行報酬另還原除權息。支援 `--start`、`--refresh-top`（重排 `config/top450.txt`）、`--watchlist-only`、`--stocks 2454` 等選項。
