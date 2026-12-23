@@ -1,6 +1,6 @@
 # The daily data refresh, formerly the WSL crontab. web/data/ (the pipeline's
 # whole state) lives in the R2 bucket tw-stock-flow-bucket: pull it, run
-# scripts/daily_update.sh exactly as cron did, push it back.
+# scripts/daily_update.sh as cron did, deploy, push it back.
 #
 # Secrets (Settings -> Secrets and variables -> Actions):
 #   CLOUDFLARE_API_TOKEN   Pages deploy (same token as .env)
@@ -43,6 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     # Under the 6 h job limit, so the always() push below still gets to run.
     timeout-minutes: 330
+    permissions:
+      contents: read
+      checks: read     # which commit of main has passed its tests
+      actions: write   # start ci.yml again (scripts/ci.sh redeploy)
     env:
       TZ: Asia/Taipei
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -66,15 +70,15 @@ jobs:
               # it once margin is published. Saturday's full run has no margin run
               # after it and refreshes weekly holders, so it rebuilds the backtest.
               if [ "$backtest" = skip ] || { [ "$backtest" = auto ] && [ "$dow" -lt 6 ]; }; then
-                flags='--no-backtest --bundle --deploy'
+                flags='--no-backtest --bundle'
               else
-                flags='--bundle --deploy'
+                flags='--bundle'
               fi
               export=0
               push_flags=''
               ;;
             margin)
-              flags='--margin-only --bundle --deploy --export'
+              flags='--margin-only --bundle --export'
               export=1
               push_flags='--margin'
               ;;
@@ -135,8 +139,8 @@ jobs:
           echo "DAILY_DATA_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Update data
+        id: update
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DAILY_DATA_TOKEN: ${{ secrets.DAILY_DATA_TOKEN }}
           FLAGS: ${{ steps.mode.outputs.flags }}
         run: scripts/daily_update.sh $FLAGS
@@ -144,6 +148,23 @@ jobs:
       - name: Show fetch.log
         if: always()
         run: cat fetch.log 2>/dev/null || echo "(no fetch.log)"
+
+      # CI deploys pushes to main without waiting for this run, so the code
+      # checked out at the start may be older than what is live by now, or not
+      # have passed its tests. If this fails nothing is deployed here; the data
+      # still reaches R2, and "Redeploy" below has CI publish it.
+      - name: Switch to the newest tested code on main
+        id: code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/ci.sh use-tested-code
+
+      - name: Deploy to Cloudflare Pages
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: ./run.sh deploy
 
       # Also after a failed or timed-out fetch, so its new cache entries are kept.
       # Not after a failed pull: web/data/ would then hold the older, checked-in
@@ -164,6 +185,17 @@ jobs:
         with:
           path: web/data
           key: web-data-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # A CI deploy that overlapped ours may have put the previous data back.
+      # Any CI run from here on reads what was just pushed. If the deploy above
+      # did not happen, SINCE is empty and CI is started in any case.
+      - name: Redeploy through CI if needed
+        if: always() && steps.update.outcome == 'success' && steps.push.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SINCE: ${{ steps.deploy.outcome == 'success' && steps.code.outputs.at || '' }}
+        run: scripts/ci.sh redeploy "$SINCE"
 
       - uses: actions/upload-artifact@v7
         if: always()

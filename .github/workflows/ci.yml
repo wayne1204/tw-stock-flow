@@ -4,8 +4,11 @@
 # suites read the data snapshot committed under web/data/ plus the raw-cache
 # fixtures in tests/fixtures/raw/.
 #
-# A push to main that passes is then deployed to Cloudflare Pages (the deploy
-# job), with the site's data pulled from R2 as update.yml leaves it.
+# A push to main is also deployed to Cloudflare Pages (the deploy job), with the
+# site's data as update.yml last left it in R2. That job gets everything ready
+# while the tests run and uploads only once they pass. Running this workflow by
+# hand on main does the same; update.yml does so after a data run that
+# overlapped a deploy (scripts/ci.sh).
 #
 # The snapshot must carry every field the page tests expect; after adding a
 # column to taiex-daily, commit a fresh chore(data) snapshot or CI goes red.
@@ -64,14 +67,15 @@ jobs:
   # The code just pushed, with today's data. web/data/ lives in R2 (see
   # update.yml), never in this checkout's stale snapshot, so the site keeps its
   # data. Reads R2 only: nothing is pushed back.
+  #
+  # No `needs: test`, so both start at once: the last step holds the upload back
+  # until `test` has passed (DEPLOY_GATE). Nor does it wait for a data run in
+  # progress: that one deploys tested code from main, and starts this workflow
+  # again if the two overlapped.
   deploy:
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Room to wait out the longest update run (update.yml caps it at 330 min)
-    # and still deploy, within the 360 min job limit. Skipping the deploy while
-    # an update runs would not do: that run checked out the older code.
-    timeout-minutes: 355
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -79,20 +83,6 @@ jobs:
       TZ: Asia/Taipei
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      # A data run in progress may have checked out the older code and would
-      # deploy over this one, and the R2 copy is half-updated until it ends.
-      # Wait for it, then pull what it pushed.
-      - name: Wait for any data update run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          busy() { gh run list --workflow update.yml -L 10 --json status \
-                     --jq 'map(select(.status != "completed")) | length'; }
-          while [ "$(busy)" != 0 ]; do
-            echo "An Update data run is in progress; waiting…"; sleep 60
-          done
-
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -116,11 +106,11 @@ jobs:
           key: web-data-${{ github.run_id }}
           restore-keys: web-data-
 
-      - name: Pull web/data from R2
+      - name: Pull the site's data from R2
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: scripts/r2_sync.sh pull
+        run: scripts/r2_sync.sh pull --site
 
       - name: Build per-stock MOPS files
         run: python3 pipeline/fetch_announcements.py --build-only
@@ -128,4 +118,7 @@ jobs:
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOY_GATE: scripts/ci.sh wait-tests
         run: ./run.sh deploy

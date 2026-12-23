@@ -5,7 +5,10 @@
 # (.github/workflows/update.yml).
 #
 # Usage:
-#   scripts/r2_sync.sh pull               R2 -> web/data/ (before scripts/daily_update.sh)
+#   scripts/r2_sync.sh pull [--site]      R2 -> web/data/ (before scripts/daily_update.sh)
+#                                         --site takes only what a deploy needs: all but raw/, whose
+#                                         ~70k files are then not even listed (raw/mops/ is kept, for
+#                                         fetch_announcements.py --build-only). Not enough for a fetch
 #   scripts/r2_sync.sh push [--margin] [--remote-size]
 #                                         web/data/ -> R2 (after it; unchanged files are skipped)
 #                                         --margin skips broker/holder raw caches untouched by margin runs
@@ -40,6 +43,7 @@ case "$ACTION" in
 esac
 
 REMOTE_SIZE=0
+SITE=0
 EXTRA_FILTERS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -49,6 +53,9 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --remote-size) REMOTE_SIZE=1; shift ;;
+    --site)
+      [[ "$ACTION" == pull ]] || { echo "r2_sync.sh: --site only goes with pull" >&2; exit 2; }
+      SITE=1; shift ;;
     *) echo "r2_sync.sh: unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -97,6 +104,13 @@ TUNING=(--fast-list --transfers 128 --checkers 128 --stats 60s --stats-one-line 
 case "$ACTION" in
   pull)
     mkdir -p "$LOCAL"
+    if (( SITE )); then
+      # No --fast-list: it lists the whole bucket whatever the filters say. And
+      # --filter throughout, as rclone does not promise an order for a mix.
+      "$RCLONE" copy "$REMOTE" "$LOCAL" --checksum --filter '- *.lock' --filter '- *.tmp' --filter '- *.partial' \
+        --filter '- *.corrupt*' --filter '+ /raw/mops/**' --filter '- /raw/**' "${TUNING[@]:1}"
+      exit 0
+    fi
     "$RCLONE" copy "$REMOTE" "$LOCAL" --checksum "${FILTERS[@]}" "${TUNING[@]}"
     ;;
   push)

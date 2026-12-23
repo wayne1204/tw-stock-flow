@@ -36,13 +36,14 @@ pip install -r requirements.txt   # requests；--export 另需 jsonschema
 
 - 原始回應快取在 `web/data/raw/`（首次全量抓取大盤約 110 分鐘、個股約 3 小時；之後每日增量僅數分鐘）。
 - `web/index.html` 可直接以 `file://` 開啟；`python3 pipeline/bundle.py` 可打包單檔離線 HTML 至 `dist/`。
+- `./run.sh deploy` 先以 `scripts/optimize_site.js` 處理暫存副本：資料檔改為欄位壓縮（逐檔解回比對一致才採用）、回測表依期間與市值規模切檔按需載入、頁面引用的檔案改用含內容雜湊的檔名（`h/`）長期快取。`web/` 本身不變；此步驟失敗時改以原始檔部署。
 - `web/data/stocks/` 不進 git，新 clone 需先執行 `python3 pipeline/fetch_stocks.py` 才會產生個股資料。
 
 ## 每日更新與雲端排程
 
 ### 更新腳本
 
-`scripts/daily_update.sh` 依序抓大盤、個股、MOPS 公告（月營收與重大訊息）並重建全市場回測，含檔案鎖、日誌輪替（`fetch.log`）與失敗通知。`./run.sh` 啟動前也跑它。排程由下方 GitHub Actions 執行，等同：
+`scripts/daily_update.sh` 依序抓大盤、個股、MOPS 公告（月營收與重大訊息）並重建全市場回測，含檔案鎖、日誌輪替（`fetch.log`）與失敗通知。`./run.sh` 啟動前也跑它。排程由下方 GitHub Actions 執行，抓完資料再另外部署；本機要做同樣的事（含部署）：
 
 ```sh
 scripts/daily_update.sh --bundle --deploy                          # 19:00 與週六 12:00（full）
@@ -55,7 +56,9 @@ scripts/daily_update.sh --margin-only --bundle --deploy --export   # 21:00（mar
 
 `.github/workflows/update.yml` 透過 `workflow_dispatch`（`full` / `margin`）執行，`scripts/r2_sync.sh` 以 `rclone copy`（不刪檔）將 `web/data/` 同步至 R2 bucket `tw-stock-flow-bucket`。
 
-推送到 main 後，`.github/workflows/ci.yml` 的 `deploy` job 在測試通過後自動部署：等進行中的 `update.yml` 跑完，從 R2 拉 `web/data/`，再執行 `./run.sh deploy`（只讀 R2，不回寫）。
+推送到 main 後，`.github/workflows/ci.yml` 自動部署：`deploy` job 與 `test` job 同時開始，先還原 `web/data/` 快取、從 R2 補差異（`r2_sync.sh pull --site`，只讀不回寫）並整理好檔案，測試通過才上傳（`DEPLOY_GATE`）。
+
+CI 不等進行中的 `update.yml`，兩邊靠 `scripts/ci.sh` 避免互相蓋掉：`update.yml` 部署前先換成 main 上最新且測試通過的程式；資料推上 R2 後，若期間 CI 也在 main 跑過，就再觸發一次 `ci.yml`，以新程式加新資料重新部署。找不到測試通過的程式時 `update.yml` 自己不部署，資料照樣推上 R2，改由 `ci.yml` 測試通過後發布。
 
 為避開 GitHub Actions `schedule` 尖峰延遲與漏跑，排程由 `worker/` 內的 Cloudflare Worker Cron Trigger（`tw-stock-flow-cron`，週一至五 UTC 11:00 / 13:00，即台北 19:00 / 21:00；另於週六台北 12:00 跑一次 `full`，把每週集保股東頁的整批重抓移出週一）呼叫 GitHub API 觸發 `workflow_dispatch`：
 
@@ -115,7 +118,7 @@ mkdir -p web/data/raw && cp -r tests/fixtures/raw/. web/data/raw/  # 新 clone �
 npm test      # 執行全部 JS / Python 測試；node tests/js/run.js <keyword> 可篩選套件
 ```
 
-涵蓋波段偵測（`detect`）、回測與全市場彙總（`backtest`、`market`、`conditions`）、部署與排程（`deploy`、`cron`）、離線打包（`bundle`）、帳號 API（`account`）、五個頁面的 jsdom 渲染測試，以及 Python 抓取 / MOPS / 每日匯出測試（`tests/py/`）與真實資料驗證（`scripts/verify.js`）。
+涵蓋波段偵測（`detect`）、回測與全市場彙總（`backtest`、`market`、`conditions`）、部署與排程（`deploy`、`cron`、`ci`）、離線打包（`bundle`）、部署最佳化前後頁面一致（`optimize`）、帳號 API（`account`）、五個頁面的 jsdom 渲染測試，以及 Python 抓取 / MOPS / 每日匯出測試（`tests/py/`）與真實資料驗證（`scripts/verify.js`）。
 
 ## 目錄結構
 
@@ -125,7 +128,7 @@ pipeline/          Python 資料管線（大盤、個股、排行、MOPS、每�
 config/            stocks.txt（觀察清單）、top450.txt（成交值前 450 名）
 functions/api/     Cloudflare Pages Functions 動態路由（實作於 server/account.mjs）
 worker/            Cloudflare Worker Cron Trigger（呼叫 GitHub workflow_dispatch）
-scripts/           daily_update.sh（排程更新）、r2_sync.sh（R2 同步）、verify.js（資料驗證）
+scripts/           daily_update.sh（排程更新）、ci.sh（CI 與資料更新的部署協調）、optimize_site.js（部署前的載入最佳化）、r2_sync.sh（R2 同步）、verify.js（資料驗證）
 tests/             JS（tests/js/）與 Python（tests/py/）測試套件
 run.sh             本機啟動與部署入口
 ```
