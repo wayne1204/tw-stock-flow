@@ -139,9 +139,27 @@ def is_delisted(calendar, last_day):
     ).days > files.DELISTED_AFTER_DAYS)
 
 
+# Extra trading days fetched before --start (quotes + margin only) to prime
+# MarginBook so per-stock marginRatio is already warmed up on day 1 of --start.
+MARGIN_WARMUP_DAYS = fd.MARGIN_WARMUP + 5
+
+
+def warmup_months(start_ym, count=4):
+    """The `count` YYYYMM months immediately before `start_ym` (YYYY-MM)."""
+    y, m = int(start_ym[:4]), int(start_ym[5:7])
+    out = []
+    for _ in range(count):
+        m -= 1
+        if m < 1:
+            y, m = y - 1, 12
+        out.append(f"{y:04d}{m:02d}")
+    out.reverse()
+    return out
+
+
 def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange="TWSE",
                 broker_from=None, adjustments=None, dividends=None, reference=None,
-                valuations=None, notices=None, punishes=None):
+                valuations=None, notices=None, punishes=None, margin_warmup=None):
     """
     market: {date: (quotes, t86_rows, margin_rows)} shared across stocks.
     `tracked` adds the per-stock broker data (main force, broker tables).
@@ -188,9 +206,18 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
             if b is not None:
                 brokers[label] = b
 
-    # Per-stock maintenance ratio: the loan is estimated (see fd.MarginBook),
-    # so the first MARGIN_WARMUP sessions after a guessed start stay blank.
+    # Per-stock maintenance ratio: the loan is estimated (see fd.MarginBook).
+    # Prime the book on the pre-start warmup sessions when supplied, so stocks
+    # that already carried margin before `days[0]` have a valid ratio on day 1.
     book = fd.MarginBook(fd.FINANCING_RATE[exchange])
+    if margin_warmup:
+        w_days, w_market = margin_warmup
+        for d in w_days:
+            wq, wmg = w_market[d]
+            if code not in wq and code not in wmg:
+                continue
+            prev_bal, bal = wmg.get(code) or [None, None]
+            book.step(code, prev_bal, bal, wq.get(code))
     daily = []
     for d in days:
         quotes, inst, mg = market[d]
@@ -436,6 +463,16 @@ def main():
         if i % 25 == 0 or i == len(calendar):
             print(f"  {d}  {i}/{len(calendar)}  {(time.time() - t0) / 60:.1f} min", flush=True)
 
+    # Pre-start quotes + margin to warm up MarginBook so marginRatio starts on
+    # calendar[0] (e.g. 2017-01-03) instead of leaving the first 60 days blank.
+    w_cal = set()
+    for ym in warmup_months(args.start):
+        w_cal.update(fd.fetch_index_month(ym, args.rebuild))
+    warmup_cal = sorted(d for d in w_cal if d < calendar[0])[-MARGIN_WARMUP_DAYS:]
+    warmup_market = tables.fetch_margin_warmup(warmup_cal, args.rebuild)
+    if warmup_cal:
+        print(f"  margin warmup: {len(warmup_cal)} sessions ({warmup_cal[0]} -> {warmup_cal[-1]})")
+
     valuations = tables.fetch_valuations(calendar, args.rebuild)
     adjustments = tables.fetch_adjustments(months, args.rebuild)
     dividends = tables.fetch_dividends(months, args.rebuild)
@@ -504,7 +541,8 @@ def main():
                             broker_from=broker_from, adjustments=adjustments.get(code),
                             dividends=dividends.get(code), reference=reference,
                             valuations=valuations, notices=notices.get(code),
-                            punishes=punishes.get(code))
+                            punishes=punishes.get(code),
+                            margin_warmup=(warmup_cal, warmup_market))
         except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
             failed += 1
             print(f"  !! {code} failed: {e}", file=sys.stderr)
