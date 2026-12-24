@@ -19,7 +19,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const { makeContext, C, c } = require("./helpers.js");
 
 const TESTS_DIR = __dirname;
@@ -180,6 +180,21 @@ async function runAll(suites) {
     const venvPy = path.join(ROOT, ".venv", "bin", "python");
     add(processSuite("bundle.py — standalone HTML builder (python unittest)",
       fs.existsSync(venvPy) ? venvPy : "python3", [path.join(PY_TESTS_DIR, "bundle_test.py")]));
+  }
+
+  // Properties and proofs. Both files run node for the parity checks.
+  for (const [f, title, needs] of [
+    ["prop_fixes_test.py", "bug fixes as properties, Python side (hypothesis)", ["hypothesis"]],
+    ["prop_invariants_test.py", "invariants — proofs and counterexamples, Python side (z3, hypothesis)", ["hypothesis", "z3"]]
+  ]) {
+    if (filter && !f.replace(/_/g, "-").includes(filter.replace(/_/g, "-"))) continue;
+    const venvPy = path.join(ROOT, ".venv", "bin", "python");
+    const python = fs.existsSync(venvPy) ? venvPy : "python3";
+    const found = spawnSync(python, ["-c", `import importlib.util as u; print(*[m for m in ${JSON.stringify(needs)} if not u.find_spec(m)])`], { encoding: "utf8" });
+    const missing = found.status === 0 ? found.stdout.trim() : "";
+    add(processSuite(title, python, [path.join(PY_TESTS_DIR, f)],
+      { missing: missing ? `no ${missing} — run ${path.relative(ROOT, python)} -m pip install -r tests/requirements.txt` : null,
+        env: { ...process.env, NODE: process.execPath } }), SLOW.length);
   }
 
   // ── Data + acceptance criteria ───────────────────────────────────────────

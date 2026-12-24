@@ -13,9 +13,10 @@
   "devDependencies": {
     "echarts": "6.1.0",
     "eslint": "10.17.0",
+    "fast-check": "5.0.1",
     "jsdom": "^31.3.0"
   },
   "comments": {
-    "devDependencies": "Used by the jsdom browser-integration test suites (render, today, stock, screener, market, ui-a11y) and `npm run lint` (eslint). The dashboard itself has no build step and no runtime dependencies; it loads ECharts 6.1.0 from jsDelivr CDN and opens straight from the filesystem. Without echarts/jsdom installed the DOM suites report SKIP and the pure-logic suites still run."
+    "devDependencies": "Used by the jsdom browser-integration test suites (render, today, stock, screener, market, ui-a11y) and `npm run lint` (eslint); fast-check drives the property suites (prop-*). The dashboard itself has no build step and no runtime dependencies; it loads ECharts 6.1.0 from jsDelivr CDN and opens straight from the filesystem. Without echarts/jsdom installed the DOM suites report SKIP and the pure-logic suites still run."
   }
 }

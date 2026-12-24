@@ -44,7 +44,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-      - run: pip install -r requirements.txt ruff==0.17.8
+      - run: pip install -r requirements.txt -r tests/requirements.txt ruff==0.17.8
 
       - uses: actions/setup-node@v7
         with:

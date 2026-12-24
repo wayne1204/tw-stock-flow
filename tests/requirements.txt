@@ -1,0 +1,3 @@
+# The property suites (tests/py/prop_*.py); without them those suites report SKIP
+hypothesis==6.177.3
+z3-solver==5.5.0.0
