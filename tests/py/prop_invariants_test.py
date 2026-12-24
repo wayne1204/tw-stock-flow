@@ -313,8 +313,8 @@ class Splits(unittest.TestCase):
     """An N:1 split reopens at close / N x (1 + move), the move within ±10% of the reference."""
 
     def test_proof_with_a_reference_price_any_split_is_found_with_the_ratio_it_gives(self):
-        # Any ratio from 1.4 up, whole or not (6548 did 2.5:1), wherever it opens.
-        # Undoing the price tick (_ratio) is left to the two tests after this one.
+        # Any ratio _ratio accepts, from 1.4 up, wherever it opens. Which ones it
+        # accepts, and undoing the price tick, is left to the tests after this one.
         for reverse in (False, True):
             def go(reverse=reverse):
                 ref = C * N if reverse else C / N
@@ -336,12 +336,28 @@ class Splits(unittest.TestCase):
         assume(ref >= 5)                                  # under that a cent is too much of the price to tell halves apart
         self.assertEqual(resumed(before, ref * (1 + move), ref)["ratio"], round(ratio, 6))
 
-    @given(cents(100, 200000), st.floats(1.4, 100), st.booleans())
-    def test_any_other_ratio_is_right_to_half_a_tick(self, before, ratio, reverse):
+    @given(cents(100, 200000), st.floats(1.25, 100), st.booleans())
+    def test_a_split_is_a_whole_or_half_ratio_or_it_is_none(self, before, ratio, reverse):
         ref = round(before * ratio if reverse else before / ratio, 2)
         assume(ref >= 0.5)
-        tick = next(t for top, t in tables.PRICE_TICKS if ref < top)
-        self.assertLessEqual(abs(before / tables._ratio(before, ref) - ref), tick / 2 + 0.005 + 1e-9)
+        tick, got = next(t for top, t in tables.PRICE_TICKS if ref < top), tables._ratio(before, ref)
+        if got is None:                                   # no half number gives this reference price
+            n = before / ref if before > ref else ref / before
+            for h in {max(3, int(n * 2)), int(n * 2) + 1}:
+                self.assertNotAlmostEqual(before * h / 2 if reverse else before * 2 / h, ref, delta=0.0049)
+        else:
+            n = (got if got > 1 else 1 / got) * 2
+            self.assertAlmostEqual(n, round(n), places=6)
+            self.assertLessEqual(abs(before / got - ref), (0.005 if tick == 0.01 else tick / 2 + 0.005) + 1e-6)
+
+    def test_a_price_that_moved_without_trades_is_not_a_split(self):
+        # Live on 2026-12-24 for an hour as splits of 1.36:1 and the like. With no trade the
+        # reference follows the quotes, up to 10% a session; an ETF on a foreign index follows that.
+        for code, before, opened, ref in (
+                ("00643K", 3.19, 4.16, 4.03), ("00643K", 4.49, 2.32, 2.37), ("00643K", 2.37, 3.16, 3.09), ("3073", 13.4, 21.3, 19.4),
+                ("4415", 5.95, 14.75, 16.35), ("4415", 2.04, 1.22, 1.35), ("5205", 13.95, 9.23, 10.25), ("5205", 21.7, 14.5, 14.85),
+                ("6103", 30.5, 40.9, 39.7), ("6131", 13.35, 3.42, 3.8), ("6236", 29.3, 21.75, 23.1)):
+            self.assertIsNone(resumed(before, opened, ref), code)
 
     def test_proof_with_an_unmoved_reference_price_no_opening_makes_a_split(self):
         # 00863B's stray print, 00672L's day without limits

@@ -490,8 +490,10 @@ def infer_splits(daily, calendar, known=(), reference=None):
     not required, and sessions without a price in between are skipped over.
 
     `reference(date)` is that day's published reference price. It settles the
-    matter: far from the last close it is a split, by close / reference
-    (see _ratio); close to it nothing happened but a wild opening print (00863B
+    matter: a whole or half ratio from the last close it is a split (_ratio).
+    Any other distance is a price that moved without trades, as the reference
+    follows the quotes (5205, 13.95 to 10.25 in five sessions). Close to it
+    nothing happened but a wild opening print (00863B
     on 2020-03-09) or a day without limits.
 
     Without one the ratio is an estimate, marked so and replaced once the
@@ -509,9 +511,10 @@ def infer_splits(daily, calendar, known=(), reference=None):
             ref, estimate = reference(b["date"]) if reference else None, {}
             if not ref:
                 ref, estimate = _estimated_reference(a["close"], first, b["close"]), {"estimated": True}
-            if ref and _gap(a["close"], ref) >= SPLIT_GAP:
+            ratio = _ratio(a["close"], ref) if ref and _gap(a["close"], ref) >= SPLIT_GAP else None
+            if ratio:
                 out.append({"date": b["date"], "kind": "分割" if a["close"] > ref else "反分割",
-                            "before": a["close"], "ref": ref, "ratio": round(_ratio(a["close"], ref), 6),
+                            "before": a["close"], "ref": ref, "ratio": round(ratio, 6),
                             "inferred": True, **estimate})
         if b["close"]:
             a = b
@@ -520,14 +523,16 @@ def infer_splits(daily, calendar, known=(), reference=None):
 
 def _ratio(before, ref):
     """
-    before / ref, undoing the price tick `ref` may have been rounded to (6548's
-    36.24 was published as 36.25): the nearest half, 2 or 2.5 or 1:4, when that
-    ratio's own reference price is within half a tick of the published one.
+    The split from `before` to `ref`: a whole or half number (2, 2.5, 1:4) whose
+    own reference price is the published one, give or take the rounding to a
+    cent and then to a tick (6548's 36.24 was published as 36.25). None if no
+    such number is.
     """
     q = before / ref
     n = round(q * 2) / 2 if q > 1 else 2 / round(2 / q)
     tick = next(t for top, t in PRICE_TICKS if ref < top)
-    return n if abs(before / n - ref) <= tick / 2 + 0.005 else q
+    slack = 0.005 + (tick / 2 if tick > 0.01 else 0)
+    return n if abs(before / n - ref) <= slack + 1e-9 else None
 
 
 def _estimated_reference(before, opened, closed):

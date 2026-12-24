@@ -19,7 +19,7 @@ Inputs are the same on every run. To look for new failures: `PROP_SEED=random PR
 | | |
 |---|---|
 | A split's ratio is an estimate until its reference price has been fetched | Marked 依價格推算 on the page and replaced by a later run. Exact up to 4:1, off by one up to 13:1, further off above that (14:1 opening limit-down reads as 16:1); 2.5:1 is not recognised at all |
-| A split under 1.4:1 that no exchange table lists is not looked for | None is known |
+| A split no exchange table lists is taken only at a whole or half ratio | All 28 known are. A reference price that drifted to exactly such a ratio without trades would pass |
 | Limit prices use the stock tick table | An ETF's finer ticks can make a price just inside its limit read as locked. ETFs are not in the market backtest |
 | A stock's margin loan is estimated, not published | On the TWSE stocks together it is within 2.4% (median) of the published total, 12% on 1 day in 20 |
 
@@ -31,6 +31,7 @@ Each was assumed by the code, refuted, and then fixed. The invariant is now a te
 |---|---|
 | A split is found and its ratio exact (`infer_splits`, with the reference price) | Stored wrong: 3086, 5278, 5904, 6548 (10:1 as 9:1) and 8101 (1:5 as 1:6). Never found: 6548 2022-09-05 (2.5:1) and 8932 2026-03-09 (2:1, reopened limit-down) |
 | Only a moved reference price makes a split | 00863B 2020-03-09, one stray opening print, stored as 2:1; 00672L 2020-03-20, a 反分割 of ratio 1 |
+| and only by a whole or half ratio (`_ratio`) | Without trades the reference follows the quotes: 5205 2020-07-02, 13.95 → 10.25, stored as 1.36:1. Eleven such events on 00643K, 3073, 4415, 5205, 6103, 6131, 6236 |
 | A listed event is applied once (`adjust_events`) | 5345: dated 2019-09-30, a typhoon closure, and inferred again on 10-01 |
 | A stock is labelled and financed by the exchange it is on that day (`exchange_on`) | 21 stocks that moved from TPEx to TWSE stayed TPEx, their maintenance ratio about a fifth too high; 6423 moved the other way |
 | Today's position starts from yesterday's (`MarginBook`) | 1799 back from a balance of 0: 48,400%. Restated balances: 1530 on 2020-12-07, 341 lots → 92 → 342 |
@@ -57,7 +58,7 @@ path. Prices and lots are exact reals; float rounding is not covered.
 | A split keeps the loan; a restated balance keeps the average cost | lots change by 1.25 or more, price within ±10% |
 | Two different opening guesses differ in the guess alone | previous balance = yesterday's lots |
 | The ratio does not depend on the unit of price; a new position starts at 1 / financing rate | |
-| `infer_splits`: any ratio from 1.4 up, whole or not, is found, and is last close / reference price | reference price, opening within ±10% |
+| `infer_splits`: any ratio `_ratio` accepts, from 1.4 up, is found, and is last close / reference price | reference price, opening within ±10% |
 | No opening, however wild, makes a split | reference price within 1.25 of the last close |
 | An ordinary ±10% session is never a split | |
 | Without a reference price: exact up to 4:1, off by one up to 13:1, and says it is an estimate | opening above −1/11 |
