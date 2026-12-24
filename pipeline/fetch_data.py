@@ -90,6 +90,9 @@ def _stat_inc(key):
 # Shared helpers
 # --------------------------------------------------------------------------
 
+PLAIN_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)", re.ASCII)
+
+
 def parse_num(raw):
     """Clean a TWSE numeric field. Returns None (never 0) when unparseable."""
     if raw is None:
@@ -101,11 +104,11 @@ def parse_num(raw):
     neg = s.startswith("(") and s.endswith(")")
     if neg:
         s = s[1:-1]
-    try:
-        v = float(s)
-    except ValueError:
+    # float() also takes "nan", "inf" and "1_000", none of which is a figure
+    if not PLAIN_NUMBER.fullmatch(s):
         return None
-    return -v if neg else v
+    v = float(s)
+    return -abs(v) if neg else v
 
 
 def parse_twse_date(raw):
@@ -156,17 +159,18 @@ def write_atomic(path, text):
 
 def read_cache(path):
     """
-    A cache entry as a dict, or None when it is absent. An unreadable entry
-    (truncated by an interrupted run from before writes were atomic, or hand
-    edited) is removed, so the caller refetches it instead of failing on it
-    every night.
+    A cache entry as a dict, or None when it is absent. An entry that is not a
+    JSON object (truncated by an interrupted run from before writes were
+    atomic, or hand edited) is removed, so the caller refetches it instead of
+    failing on it every night. One that could not be opened (too many open
+    files, a disk error) says nothing about its contents and stays in place.
     """
     try:
         with open(path, "r", encoding="utf-8") as f:
             payload = json.load(f)
-    except FileNotFoundError:
+    except OSError:
         return None
-    except (ValueError, OSError):
+    except ValueError:
         payload = None
     if not isinstance(payload, dict):
         try:
@@ -217,6 +221,11 @@ def is_stale(key, payload):
         if re.fullmatch(r"[0-9A-Z]+_\d{8}", key):
             return True
     return False
+
+
+# How the exchanges say "nothing for that day / month". Any other reply that is
+# not OK (busy, maintenance) is a passing error: retried, and never cached.
+NO_DATA_RE = re.compile("沒有符合條件|查無資料|無符合")
 
 
 def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
@@ -282,6 +291,8 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
                     if outcome is not None:
                         outcome["status"] = "fail"
                     return cached
+                if not NO_DATA_RE.search(str(stat)):
+                    raise ValueError(f"unexpected reply: {stat or 'no stat'}")
                 # Non-trading day / no data - normal. Cache an empty marker so we
                 # never ask again.
                 payload = {"stat": stat, "_empty": True}
@@ -594,8 +605,8 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
     Institutional net open interest in 臺股期貨 for one month, keyed by ISO date.
 
     Cached under data/raw/TAIFEX_FUT/<YYYYMM>.json with the same staleness rule
-    as the TWSE monthly queries (see is_stale). Months entirely before the
-    retention window return {} without a request.
+    as the TWSE monthly queries (see is_stale). A month entirely before the
+    retention window is not asked for: what the cache holds of it is final.
     """
     today = today or date.today()
     cp = _cache_path(TAIFEX_ENDPOINT, ym)
@@ -612,7 +623,7 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     start, end = max(first, taifex_earliest(today)), min(last, today)
     if start > end:
-        return {}
+        return cached.get("rows", {}) if cached else {}
 
     last_err = None
     for attempt in range(MAX_RETRIES):
@@ -652,9 +663,11 @@ MARGIN_RATIO_START = "2017-01-01"
 # Share of the purchase price a margin buyer borrows (融資成數).
 FINANCING_RATE = {"TWSE": 0.6, "TPEx": 0.5}
 
-# Sessions before a per-stock ratio is trusted when its loan had to be guessed:
-# enough for most of the opening balance to have turned over.
+# A per-stock ratio whose loan had to be guessed is trusted after this many
+# sessions, and only once most of that guess has been repaid: a balance that
+# hardly turns over is still the opening guess long after.
 MARGIN_WARMUP = 60
+MAX_GUESSED_SHARE = 0.5
 
 SHARES_PER_LOT = 1000
 
@@ -677,18 +690,62 @@ class MarginBook:
 
     A stock first seen already holding margin has an unknown cost; its loan
     starts at `init_ratio` (market value / loan) and its ratio is withheld for
-    `warmup` sessions, until most of that guess has been repaid. A stock first
-    seen with no margin, or whose margin went to zero, is exact.
+    `warmup` sessions and until no more than MAX_GUESSED_SHARE of the loan is
+    that guess (`warmup=0` withholds nothing). A stock first seen with no
+    margin, or whose margin went to zero, is exact.
+
+    A session's "previous balance" is not always the balance of the session
+    before. After a split it is in new lots: the loan is the same money. On
+    some days the exchange restates it: those lots carry the average cost.
+    Whichever explains the price better is taken. A balance that comes back
+    from zero already holding lots is a first sight again.
     """
 
     def __init__(self, rate, init_ratio=None, warmup=MARGIN_WARMUP):
         self.rate = rate
         self.init_ratio = init_ratio or 1 / rate      # default: bought at today's price
         self.warmup = warmup
-        self.loan, self.lots, self.close, self.guessed = {}, {}, {}, {}
+        self.loan, self.lots, self.close = {}, {}, {}
+        self.wait = {}         # sessions the ratio is still withheld for
+        self.guess = {}        # the part of the loan that is the opening guess
+        self.mark = {}         # close at the last step, to tell a split from a restatement
 
-    def step(self, code, prev, bal, close):
-        """One session's margin balance (lots before and after) for `code`."""
+    STATE = ("loan", "lots", "close", "wait", "guess", "mark")
+
+    def state(self, code):
+        """`code`'s position as a JSON-ready dict, for resume()."""
+        return {k: getattr(self, k)[code] for k in self.STATE if code in getattr(self, k)}
+
+    def resume(self, code, state):
+        for k in self.STATE:
+            if k in state:
+                getattr(self, k)[code] = state[k]
+
+    def _open(self, code, prev, px):
+        """First sight of a position: `prev` lots at an unknown cost."""
+        self.loan[code] = prev * SHARES_PER_LOT * px / self.init_ratio if prev > 0 else 0.0
+        self.guess[code] = self.loan[code]
+        # +1: this session is counted down in step() like every later one
+        self.wait[code] = self.warmup + 1 if prev > 0 and self.warmup else 0
+
+    def _carry(self, code, prev, px):
+        """Bring yesterday's lots to today's `prev`, when the two differ."""
+        held, mark = self.lots.get(code, 0), self.mark.get(code)
+        if prev == 0:                                 # nothing left of it: exact again
+            self.loan[code], self.guess[code], self.wait[code] = 0.0, 0.0, 0
+        if prev == held or prev == 0 or held == 0 or not px or not mark:
+            return
+        lots, move = prev / held, px / mark
+        off = lambda x: max(x, 1 / x)                 # noqa: E731 - distance from "unchanged"
+        if off(move) <= off(move * lots):             # the price did not move with the lots
+            self.loan[code] *= lots
+            self.guess[code] *= lots
+
+    def step(self, code, prev, bal, close, rate=None):
+        """
+        One session's margin balance (lots before and after) for `code`.
+        `rate`: that session's financing rate, for a stock that changed exchange.
+        """
         if close is not None:
             self.close[code] = close
         px = self.close.get(code)
@@ -697,19 +754,24 @@ class MarginBook:
         if code not in self.loan:
             if prev > 0 and px is None:
                 return                               # no price yet to value it
-            self.loan[code] = prev * SHARES_PER_LOT * px / self.init_ratio if prev > 0 else 0.0
-            # +1: this session is counted down below like every later one
-            self.guessed[code] = self.warmup + 1 if prev > 0 and self.warmup else 0
+            self._open(code, prev, px)
+        elif prev > 0 and not self.lots.get(code) and px is not None:
+            self._open(code, prev, px)
+        else:
+            self._carry(code, prev, px)
         loan = self.loan[code]
         if bal > prev and px is not None:
-            loan += (bal - prev) * SHARES_PER_LOT * px * self.rate
+            loan += (bal - prev) * SHARES_PER_LOT * px * (rate or self.rate)
         elif bal < prev:
             loan = loan * bal / prev if prev > 0 else 0.0
+            self.guess[code] = self.guess[code] * bal / prev if prev > 0 else 0.0
         if bal == 0:
-            loan, self.guessed[code] = 0.0, 0
-        elif self.guessed[code]:
-            self.guessed[code] -= 1
+            loan, self.guess[code], self.wait[code] = 0.0, 0.0, 0
+        elif self.wait[code]:
+            self.wait[code] -= 1
         self.loan[code], self.lots[code] = loan, bal
+        if px is not None:
+            self.mark[code] = px
 
     def value(self, code):
         """Market value of the margin position, NT dollars."""
@@ -717,9 +779,11 @@ class MarginBook:
         return self.lots.get(code, 0) * SHARES_PER_LOT * px if px is not None else 0.0
 
     def ratio(self, code):
-        """Maintenance ratio in percent, or None (no margin, or still warming up)."""
+        """Maintenance ratio in percent, or None (no margin, or still mostly a guess)."""
         loan = self.loan.get(code)
-        if not loan or self.guessed.get(code) or not self.lots.get(code):
+        if not loan or self.wait.get(code) or not self.lots.get(code):
+            return None
+        if self.warmup and self.guess[code] > loan * MAX_GUESSED_SHARE:
             return None
         return round(self.value(code) / loan * 100, 2)
 

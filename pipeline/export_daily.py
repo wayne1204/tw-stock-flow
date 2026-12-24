@@ -115,7 +115,7 @@ def load_screener(path=SCREENER_JS):
 # difference.
 
 def detect_episodes(rows, threshold, mode="close", tol=0.0):
-    tol = tol if isinstance(tol, (int, float)) and 0 < tol < 0.5 else 0
+    tol = tol if isinstance(tol, (int, float)) and 0 < tol < threshold else 0
     hi_key = "high" if mode == "intraday" else "close"
     lo_key = "low" if mode == "intraday" else "close"
 
@@ -144,8 +144,10 @@ def detect_episodes(rows, threshold, mode="close", tol=0.0):
                 tr_v, tr_i = l, i
             if h >= peak_v * (1 - tol):
                 out.append(ep(peak_i, peak_v, tr_i, tr_v, i, "newhigh" if h >= peak_v else "tolerance"))
-                in_corr = False
                 peak_v, peak_i = h, i
+                # The session that ends one correction can start the next
+                in_corr = (l - h) / h <= -threshold
+                tr_v, tr_i = l, i
     if in_corr:
         out.append(ep(peak_i, peak_v, tr_i, tr_v, None, "ongoing"))
     return out

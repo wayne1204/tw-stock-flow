@@ -10,7 +10,8 @@ market maintenance ratio in fetch_data.py).
   Valuation (PE / PB / yield)  BWIBBU_d             afterTrading/peQryDate
   Notice / disposition alerts  announcement/notice  bulletin/attention
                                announcement/punish  bulletin/disposal
-  Splits / capital reductions  TWTB8U, TWTAUU       bulletin/revivt (+ price gap)
+  Splits / capital reductions  TWTB8U, TWTAUU       bulletin/revivt
+  Reference price (split days) MI_INDEX, TWT84U     afterTrading/otc
   Ex-rights / ex-dividends     exRight/TWT49U       bulletin/exDailyQ
 
 Each is one request per day for the whole market, cached slimmed down to the
@@ -411,42 +412,130 @@ def slim_reference(payload):
     return _slim_result(refs)
 
 
-def fetch_reference_day(ymd, rebuild_only=False):
-    """Each TWSE code's reference price that day: asked only on suspected split days."""
+def slim_limits(payload):
+    """
+    TWT84U (the day's price limits) -> {"rows": {code: opening auction basis}}.
+    The header 開盤競價基準 comes twice: today's between the two limits, then
+    the previous session's.
+    """
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    code_i = _col(fields, lambda f: f == "證券代號")
+    basis_i = _col(fields, lambda f: f == "開盤競價基準")
+    refs = {}
+    if None not in (code_i, basis_i):
+        for r in payload.get("data") or []:
+            ref = fd.parse_num(r[basis_i])
+            if ref and ref > 0:
+                refs[str(r[code_i]).strip()] = ref
+    return _slim_result(refs)
+
+
+def slim_tpex_reference(payload):
+    """afterTrading/otc -> {"rows": {code: reference price}}: close minus the signed 漲跌."""
+    fields, data = _tpex_table(payload)
+    ix = {k: _col(fields, lambda f, k=k: f.startswith(k)) for k in ("代號", "收盤", "漲跌")}
+    refs = {}
+    if None not in ix.values():
+        for r in data:
+            close, diff = fd.parse_num(r[ix["收盤"]]), fd.parse_num(r[ix["漲跌"]])
+            if close is not None and diff is not None:
+                refs[str(r[ix["代號"]]).strip()] = round(close - diff, 4)
+    return _slim_result(refs)
+
+
+def fetch_reference(ymd, code, exchange="TWSE", rebuild_only=False):
+    """
+    `code`'s reference price on one session, as its exchange published it, or
+    None. Asked only on days a split is suspected; a request covers every
+    stock. TWSE's quote table carries no comparison (X) on some resumption
+    days, 8101's on 2024-11-19 for one; its table of price limits then does.
+    """
+    if exchange == "TPEx":
+        p = fd.fetch("TPEX_QUOTES_REF", "afterTrading/otc",
+                     {"type": "EW", "date": _tpex_date(ymd), "response": "json"},
+                     ymd, rebuild_only or _tpex_offline(), slim=slim_tpex_reference,
+                     base=TPEX_BASE, headers=TPEX_HEADERS)
+        return ((p or {}).get("rows") or {}).get(code)
     p = fd.fetch("MI_INDEX_REF", "afterTrading/MI_INDEX",
                  {"date": ymd, "type": "ALLBUT0999", "response": "json"},
                  ymd, rebuild_only, slim=slim_reference)
-    return (p or {}).get("rows") or {}
+    ref = ((p or {}).get("rows") or {}).get(code)
+    if ref is None:
+        p = fd.fetch("TWT84U", "variation/TWT84U",
+                     {"date": ymd, "selectType": "ALLBUT0999", "response": "json"},
+                     ymd, rebuild_only, slim=slim_limits)
+        ref = ((p or {}).get("rows") or {}).get(code)
+    return ref
+
+
+# A session cannot move a stock 10% from its reference price, so an opening
+# this far from the last close (either way) means the reference itself moved,
+# or a security without price limits. The same cut-off tells the two apart.
+SPLIT_GAP = 1.25
+
+
+# (below this price, tick): stocks on both exchanges, as web/js/backtest.js TICKS
+PRICE_TICKS = ((10, 0.01), (50, 0.05), (100, 0.1), (500, 0.5), (1000, 1), (float("inf"), 5))
+
+
+def _gap(a, b):
+    return max(a / b, b / a)
 
 
 def infer_splits(daily, calendar, known=(), reference=None):
     """
-    Splits the tables above miss (ETFs; anything on TPEx; a split that
-    resumes the next session, as 6669 did on 2026-09-02): trading resumes
-    near 1/N of the last close (N:1 for a reverse split), well beyond the ±10%
-    a session can move. A halt usually comes first but is not required. `reference(date)`
-    gives that day's reference price where the exchange publishes it, and the
-    ratio is exact; otherwise N is the whole number the gap rounds to (the
-    opening auction is within the limit of the reference, so off by one at
-    worst). Events already in `known` (dates) are left alone.
+    Splits the tables above miss (ETFs; par-value changes on TPEx; a split that
+    resumes the next session, as 6669 did on 2026-09-02): the stock opens
+    SPLIT_GAP or more from its last close. A halt usually comes first but is
+    not required, and sessions without a price in between are skipped over.
+
+    `reference(date)` is that day's published reference price. It settles the
+    matter: far from the last close it is a split, by close / reference
+    (see _ratio); close to it nothing happened but a wild opening print (00863B
+    on 2020-03-09) or a day without limits.
+
+    Without one the ratio is an estimate, marked so and replaced once the
+    reference can be fetched: the whole number the gap rounds to, when both
+    the opening and the close are within a ±10% session of it.
+
+    `known`: dates of events already listed. One dated after the last close
+    and up to this session (a closure day included) explains the gap.
     """
-    out = []
-    for a, b in zip(daily, daily[1:]):
-        if b["date"] in known:
-            continue
-        if not a["close"] or not b["open"]:
-            continue
-        r = a["close"] / b["open"]
-        ratio = round(r) if r >= 1.5 else 1 / round(1 / r) if r <= 1 / 1.5 else None
-        if not ratio or abs(r / ratio - 1) >= 0.1:
-            continue
-        ref = reference(b["date"]) if reference else None
-        exact = bool(ref)
-        ref = ref or round(a["close"] / ratio, 2)
-        out.append({"date": b["date"], "kind": "分割" if ratio > 1 else "反分割",
-                    "before": a["close"], "ref": ref, "ratio": round(a["close"] / ref, 6),
-                    "inferred": True, **({} if exact else {"estimated": True})})
+    out, a = [], None
+    for b in daily:
+        first = b["open"] or b["close"]
+        if a and first and _gap(a["close"], first) >= SPLIT_GAP \
+                and not any(a["date"] < d <= b["date"] for d in known):
+            ref, estimate = reference(b["date"]) if reference else None, {}
+            if not ref:
+                ref, estimate = _estimated_reference(a["close"], first, b["close"]), {"estimated": True}
+            if ref and _gap(a["close"], ref) >= SPLIT_GAP:
+                out.append({"date": b["date"], "kind": "分割" if a["close"] > ref else "反分割",
+                            "before": a["close"], "ref": ref, "ratio": round(_ratio(a["close"], ref), 6),
+                            "inferred": True, **estimate})
+        if b["close"]:
+            a = b
     return out
+
+
+def _ratio(before, ref):
+    """
+    before / ref, undoing the price tick `ref` may have been rounded to (6548's
+    36.24 was published as 36.25): the nearest half, 2 or 2.5 or 1:4, when that
+    ratio's own reference price is within half a tick of the published one.
+    """
+    q = before / ref
+    n = round(q * 2) / 2 if q > 1 else 2 / round(2 / q)
+    tick = next(t for top, t in PRICE_TICKS if ref < top)
+    return n if abs(before / n - ref) <= tick / 2 + 0.005 else q
+
+
+def _estimated_reference(before, opened, closed):
+    r = before / opened
+    n = round(r) if r > 1 else round(1 / r)
+    ref = before / n if r > 1 else before * n
+    within = lambda px: 0.895 <= px / ref <= 1.105    # noqa: E731 - ±10%, and the tick
+    return round(ref, 2) if n >= 2 and within(opened) and within(closed or opened) else None
 
 
 # --------------------------------------------------------------------------

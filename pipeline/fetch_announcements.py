@@ -127,12 +127,14 @@ def roc_period(raw):
 
 
 def clock(raw):
-    """'83010' -> '08:30:10'."""
-    s = str(raw or "").strip().replace(":", "")
-    if not re.fullmatch(r"\d{3,6}", s):
+    """'83010' -> '08:30:10', '8:30' -> '08:30:00'. None when it is not a time of day."""
+    s = str(raw or "").strip()
+    m = (re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", s, re.ASCII)
+         or re.fullmatch(r"(\d{2})(\d{2})(\d{2})", s.zfill(6) if len(s) >= 3 else "", re.ASCII))
+    if not m:
         return None
-    s = s.zfill(6)
-    return f"{s[:2]}:{s[2:4]}:{s[4:]}"
+    h, mi, sec = (int(x or 0) for x in m.groups())
+    return f"{h:02d}:{mi:02d}:{sec:02d}" if h < 24 and mi < 60 and sec < 60 else None
 
 
 def squeeze(text, limit=DETAIL_CHARS):

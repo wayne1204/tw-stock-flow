@@ -11,7 +11,7 @@
  *         previous session (for a weekly condition, its previous TDCC
  *         snapshot). Chip data is published after the close, so the trade
  *         enters at the next market session's open (skipped when that open is
- *         a locked limit-up: open ≥ prior close × 1.095 and open = low) and
+ *         a locked limit-up: opened at the limit and never left it) and
  *         exits at the close h market sessions after t. A stock that does not
  *         trade on either of those sessions yields no sample.
  * Pool    Stocks with a 20-session average turnover ≥ NT$20M and a close
@@ -37,7 +37,7 @@
 
 // The event rules, shared with backtest.html's single-stock view
 const C = require("../web/js/conditions-core.js");
-const { HORIZONS, MIN_TURNOVER, MIN_PRICE, LOCK_UP, LOCK_DOWN, ADJ_WINDOW, DIMS, CELLS, DAILY_DIMS, NSIZE, WEEKLY_BASE,
+const { HORIZONS, MIN_TURNOVER, MIN_PRICE, ADJ_WINDOW, DIMS, CELLS, DAILY_DIMS, NSIZE, WEEKLY_BASE,
   isBaseCell, cellId, cellStates, isWeeklyCell, has, r4, shareEvents, prepare, eachEvent } = C;
 const NW_LAG = 5, MIN_T_DAYS = 60;
 // Rank cut-offs of 大型 / 中型 / 小型; the rest are 微型. Same cut as
@@ -337,7 +337,7 @@ function conditions(stocks, taiex, opts = {}) {
   return {
     stocks: used, span: top.span, lastWeek,
     horizons: HORIZONS,
-    rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, lockUp: LOCK_UP, lockDown: LOCK_DOWN, sizeTiers: SIZE_TIERS },
+    rules: { minTurnover: MIN_TURNOVER, minPrice: MIN_PRICE, sizeTiers: SIZE_TIERS },
     dims: DIMS,
     cells: top.cells,
     weeklyBase: top.weeklyBase,

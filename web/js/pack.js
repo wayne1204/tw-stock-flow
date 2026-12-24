@@ -47,7 +47,8 @@
     const m = 10 ** d;
     // -0 has no scaled difference; as raw text it survives
     const ints = vals.map(v => v === null ? null : Math.round(v * m));
-    if (ints.some(v => v !== null && !Number.isSafeInteger(v))) return ["j", vals];
+    // Past 15 digits the scaled integer may name another double: JSON keeps those
+    if (ints.some((v, i) => v !== null && !(Number.isSafeInteger(v) && v / m === vals[i]))) return ["j", vals];
     const raw = ints.map(v => v === null ? "" : Object.is(v, -0) ? "-0" : v).join();
     if (ints.some(v => Object.is(v, -0))) return ["r", raw, d];
     let prev = 0;

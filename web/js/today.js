@@ -42,6 +42,11 @@
     for(let j=Math.max(0, i-n+1); j<=i; j++){ const v = f(rows[j]); if(has(v)){ s += v; any = true; } }
     return any ? s : null;
   };
+  // Their mean per session that has a figure, so a gap does not pull it down.
+  const meanBack = (f, i, n) => {
+    const s = sumBack(f, i, n);
+    return s === null ? null : s / rows.slice(Math.max(0, i-n+1), i+1).filter(r => has(f(r))).length;
+  };
   // The previous session's value, or null when it is missing (never diff across a gap).
   const prev = (hit, f) => {
     if(!hit || hit.i === 0) return null;
@@ -83,7 +88,7 @@
     const chg = c && pc!==null ? c.v - pc : null;
     const chgPct = chg!==null ? chg / pc * 100 : null;
     const t = lastOf('turnoverYi');
-    const avg5 = t && t.i >= 5 ? sumBack(r=>r.turnoverYi, t.i-1, 5) / 5 : null;
+    const avg5 = t && t.i >= 5 ? meanBack(r=>r.turnoverYi, t.i-1, 5) : null;
     let peak = -Infinity, peakAt = null;
     for(let i=0;i<=at;i++){ const r = rows[i];
       if(has(r.close) && r.close > peak){ peak = r.close; peakAt = r.date; } }

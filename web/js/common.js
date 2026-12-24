@@ -48,7 +48,9 @@
   const has = v => v!==null && v!==undefined && !Number.isNaN(v);
   const nf = (v,d=0)=> !has(v) ? '—'
         : v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
-  const sgn = (v,d=0)=> !has(v) ? '—' : (v>0?'+':'') + nf(v,d);
+  // The sign of the figure as shown: what rounds to zero has none
+  const sgn = (v,d=0)=> { if(!has(v)) return '—'; const s = nf(v,d);
+    return !/[1-9∞]/.test(s) ? s.replace('-','') : (v>0?'+':'') + s; };
   // Amount in 億, or a bare em-dash. Appending the unit unconditionally would
   // render a missing value as "— 億", which reads as a quantity rather than a gap.
   const yi  = (v,d=0)=> !has(v) ? '—' : nf(v,d)+' 億';
@@ -211,7 +213,8 @@
     return out;
   }
   // 億 → "1.23 兆" / "4,567 億" / "12.3 億"
-  const capText = v => !has(v) ? '—' : v >= 1e4 ? nf(v / 1e4, 2) + ' 兆' : nf(v, v >= 100 ? 0 : 1) + ' 億';
+  // (the unit goes by the figure as rounded, so 9,999.9 億 is 1.00 兆, not 10,000 億)
+  const capText = v => !has(v) ? '—' : v >= 9999.5 ? nf(v / 1e4, 2) + ' 兆' : nf(v, v >= 99.95 ? 0 : 1) + ' 億';
 
   // One look for every K bar and column on the site: square corners and one
   // width, so a day's candle, volume and flows line up. A share of the day's

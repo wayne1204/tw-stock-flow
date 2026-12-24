@@ -785,7 +785,7 @@ class TestMarginOnly(Base):
         import tempfile
         out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, out)
-        # 6488 still says TPEx (it once traded there) but now lists on TWSE
+        # 6488 was built as TPEx, and its margin row is in the TWSE table from today
         with patch.object(files, "OUT_DIR", out):
             files.write_stock(self.build("6488", self.MARGIN[:2] + [{}], exchange="TPEx"))
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
@@ -899,9 +899,10 @@ class TestOutputs(Base):
         out = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, out)
         with patch.object(files, "OUT_DIR", out):
-            files.write_stock(self.stock("2330", "2026-11-16"))
+            sessions = ["2026-10-30"] + [f"2026-11-{d:02d}" for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 16)]
+            files.write_stock(self.stock("2330", "2026-11-16", daily=[{"date": d} for d in sessions]))
             files.write_stock(self.stock("1111", "2026-11-13"))     # a short halt
-            files.write_stock(self.stock("9999", "2026-10-30"))     # gone (legacy cutoff)
+            files.write_stock(self.stock("9999", "2026-10-30"))     # gone (no flag: missed sessions)
             files.write_stock(self.stock("8888", "2026-10-30", delisted=False))  # explicit flag wins
             by = {e["code"]: e for e in files.write_index([])}
         self.assertNotIn("delisted", by["2330"])
@@ -999,11 +1000,12 @@ class TestScreener(Base):
         self.assertEqual(r["mBal"], plain["mBal"])
 
     def test_delisted_stock_uses_permanent_holders_cache(self):
-        days = ["2025-01-02", "2025-01-03", "2026-10-16"]
+        gone = [f"2026-10-{d}" for d in range(10, 17)]           # seven sessions without 9988
+        days = ["2025-01-02", "2025-01-03", *gone]
         market = {
             "2025-01-02": ({"9988": [10, 10, 10, 10, 100], "2330": [100, 100, 100, 100, 1000]}, {}, {}),
             "2025-01-03": ({"9988": [10, 10, 10, 10, 100], "2330": [100, 100, 100, 100, 1000]}, {}, {}),
-            "2026-10-16": ({"2330": [100, 100, 100, 100, 1000]}, {}, {}),
+            **{d: ({"2330": [100, 100, 100, 100, 1000]}, {}, {}) for d in gone},
         }
         calls = []
         def fake_page(source, key, url, encoding, rebuild_only=False, permanent=False, fresh_since=None):
@@ -1081,13 +1083,14 @@ class TestHistoryWindow(Base):
             fs.parse_args(["--start", "2022"])
 
     def test_warmup_months_and_build_stock_margin_warmup(self):
-        self.assertEqual(fs.warmup_months("2017-01"), ["201609", "201610", "201611", "201612"])
+        self.assertEqual(fs.warmup_months("2017-01", count=4), ["201609", "201610", "201611", "201612"])
+        self.assertEqual((fs.warmup_months("2017-01")[0], len(fs.warmup_months("2017-01"))), ("201512", 13))
         self.assertEqual(fs.warmup_months("2020-02", count=3), ["201911", "201912", "202001"])
-        # 60 warmup sessions before day 1 should yield a non-None marginRatio on daily[0]
+        # 60 warmup sessions that turned the balance over should yield a marginRatio on daily[0]
         from datetime import date, timedelta
         d0 = date(2016, 10, 1)
         w_days = [(d0 + timedelta(days=i)).isoformat() for i in range(fetch_data.MARGIN_WARMUP)]
-        w_market = {d: ({"2330": 180.0}, {"2330": [100, 100]}) for d in w_days}
+        w_market = {d: ({"2330": 180.0}, {"2330": [100, 40] if i % 2 else [40, 100]}) for i, d in enumerate(w_days, 1)}
         days = ["2017-01-03", "2017-01-04"]
         market = {d: ({"2330": [180, 182, 179, 181.0, 1000]}, {}, {"2330": [100, 102]}) for d in days}
         with patch.object(pages, "fetch_page", return_value=None), \

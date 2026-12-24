@@ -17,10 +17,9 @@
   const MIN_MARGIN_BASE = 100;     // lots; a smaller base makes the % change noise
   // 成交量: the last 5 sessions' mean volume against the 20 sessions before them
   const VOL_UP = 1.5, VOL_DOWN = 0.7;
-  const LOCK_UP = 1.095, LOCK_DOWN = 0.905;
-  // Calendar-day gap matching pipeline/stock_files.py DELISTED_AFTER_DAYS when
-  // an explicit `s.delisted` flag is not present on the stock object.
-  const DELISTED_AFTER_DAYS = 10;
+  // Missed sessions, as pipeline/stock_files.py DELISTED_AFTER_SESSIONS, for a
+  // stock object without an explicit `s.delisted` flag.
+  const DELISTED_AFTER_SESSIONS = 6;
   const MAX_WEEK_GAP = 9;          // days between two TDCC snapshots read as one week
   // TDCC shows a split's or stock dividend's new share count days to weeks after
   // the ex-date (seen up to 65 days): a week near one compares two share bases
@@ -135,18 +134,6 @@
     return out;
   }
 
-  const calEndCache = new WeakMap();
-  function calEndMs(calIx) {
-    let ms = calEndCache.get(calIx);
-    if (ms === undefined) {
-      let last = null;
-      for (const d of calIx.keys()) last = d;
-      ms = last ? Date.parse(last) : NaN;
-      calEndCache.set(calIx, ms);
-    }
-    return ms;
-  }
-
   /**
    * Every cell whose chosen states are all true for one set of state masks
    * (bit s of masks[d] set = state s of dimension d holds). Memoized: there
@@ -188,27 +175,15 @@
         if (ci[i] >= 0) lastTradable = i;
       }
     }
-    // Prefer the explicit `delisted` flag written by fetch_stocks.py (same
-    // DELISTED_AFTER_DAYS calendar-day cutoff as stock_files.py) so Python and
-    // JS share one definition; fall back to the calendar-day gap for synthetic
+    // Prefer the explicit `delisted` flag written by fetch_stocks.py (the same
+    // rule, stock_files.py is_delisted); count the missed sessions for synthetic
     // fixtures. Note: a rare prolonged trading suspension at the tail of the
     // dataset shares this signature until trading resumes.
-    const lastDateMs = lastTradable >= 0 ? Date.parse(rows[lastTradable].date) : NaN;
-    const endMs = typeof s.delisted === "boolean" ? NaN : calEndMs(calIx);
     const isDelisted = typeof s.delisted === "boolean"
       ? s.delisted
-      : (!Number.isNaN(lastDateMs) && !Number.isNaN(endMs) &&
-         (endMs - lastDateMs) / 864e5 > DELISTED_AFTER_DAYS);
-    const lockedUp = j => {
-      const a = rows[j], pc = prevClose[j];
-      return !!a && !Number.isNaN(pc) && has(a.open) && has(a.high) && has(a.low) &&
-        a.open >= pc * LOCK_UP && a.open === a.high && a.open === a.low;
-    };
-    const lockedDown = j => {
-      const b = rows[j], pc = prevClose[j];
-      return !!b && !Number.isNaN(pc) && has(b.open) && has(b.high) && has(b.low) && has(b.close) &&
-        b.close <= pc * LOCK_DOWN && b.open === b.high && b.close === b.low;
-    };
+      : lastTradable >= 0 && calSize - 1 - ci[lastTradable] > DELISTED_AFTER_SESSIONS;
+    const lockedUp = j => B.lockedUp(rows[j], prevClose[j]);
+    const lockedDown = j => B.lockedDown(rows[j], prevClose[j]);
 
     // Entry must happen on the exact next market session ci[i] + 1
     const atExact = (i, k) => {
@@ -377,7 +352,7 @@
     }
   }
 
-  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, LOCK_UP, LOCK_DOWN, PRESETS, MIN_N, DIMS, SHORT, SIZES, CELLS, DAILY_DIMS,
+  return { HORIZONS, VOL_UP, VOL_DOWN, MIN_TURNOVER, MIN_PRICE, PRESETS, MIN_N, DIMS, SHORT, SIZES, CELLS, DAILY_DIMS,
     HOLDERS, BIG, SIZE, NSIZE, WEEKLY_BASE, isBaseCell, cellId, cellStates, isWeeklyCell, has, r4,
     shareEvents, matching, prepare, eachEvent, ADJ_WINDOW };
 });

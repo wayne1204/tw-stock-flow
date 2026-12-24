@@ -39,9 +39,9 @@
   function detectEpisodes(rows, threshold, mode, opts) {
     const tolIn = opts && typeof opts === "object" ? opts.tol : 0;
     // Recovery tolerance: how close to the prior peak counts as reclaiming it.
-    // Clamped to [0, 0.5) — a tolerance at or above the drawdown threshold would
-    // let an episode close on the very day it opened.
-    const tol = (typeof tolIn === "number" && tolIn > 0 && tolIn < 0.5) ? tolIn : 0;
+    // Ignored unless it is under the threshold: a tolerance at or above it would
+    // count an episode as recovered while the index is still falling.
+    const tol = (typeof tolIn === "number" && tolIn > 0 && tolIn < threshold) ? tolIn : 0;
     const N = rows.length;
     const dates = rows.map(r => r.date);
     const rawTurn = rows.map(r => r.turnoverYi);
@@ -138,11 +138,13 @@
         if (h >= peakVal * (1 - tol)) {
           out.push(build(peakIdx, peakVal, trIdx, trVal, i,
                          h >= peakVal ? "newhigh" : "tolerance"));
-          inCorr = false;
           // The running peak resets to today's high. On a tolerance exit that is
           // just BELOW the old peak, so the next decline is measured from it
           // instead of being swallowed by the original episode.
           peakVal = h; peakIdx = i;
+          // That same session can already be the threshold below its own high
+          inCorr = (l - h) / h <= -threshold;
+          trVal = l; trIdx = i;
         }
       }
     }

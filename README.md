@@ -89,10 +89,10 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 |---|---|---|---|
 | 大盤指數、成交、法人、融資與維持率 | TWSE（`MI_5MINS_HIST`、`FMTQIK`、`BFI82U`、`MI_MARGN`） | 月 / 日 | `2017-01-03` |
 | 外資台指期淨未平倉 | 期交所（TAIFEX） | 日（近 3 年） | `2023-11-13`（滾動保留近 3 年） |
-| 個股行情、法人、融資 | TWSE（`MI_INDEX`、`T86`、`MI_MARGN`）、TPEx（`otc`、`dailyTrade`、`margin/balance`） | 日（全市場） | `2017-01-03`（維持率以 2016 Q4 前置暖機，故自首日起即有值） |
+| 個股行情、法人、融資 | TWSE（`MI_INDEX`、`T86`、`MI_MARGN`）、TPEx（`otc`、`dailyTrade`、`margin/balance`） | 日（全市場） | `2017-01-03`（維持率以 2016 年前置暖機；估計貸款仍有過半來自期初假設者留空） |
 | 個股估值（本益比、淨值比、殖利率） | TWSE（`BWIBBU_d`）、TPEx（`peQryDate`） | 日（全市場） | `2017-01-03` |
 | 注意股、處置股 | TWSE（`announcement/notice`、`punish`）、TPEx（`bulletin/attention`、`disposal`） | 日（按月快取，每日重抓當月） | `2017-01-03` |
-| 除權息、分割與減資 | TWSE（`TWT49U`、`TWT49UDetail`、分割 / 減資）、TPEx（`exDailyQ`、`revivt`） | 日（全市場） | `2017-01` 起 |
+| 除權息、分割與減資 | TWSE（`TWT49U`、`TWT49UDetail`、分割 / 減資）、TPEx（`exDailyQ`、`revivt`）；其餘分割以當日公布的參考價還原（TWSE `MI_INDEX` / `TWT84U`、TPEx `otc`） | 日（全市場） | `2017-01` 起 |
 | 集保股東與大戶（>400 / >1000 張） | [神秘金字塔](https://norway.twsthr.info/) | 週（全市場） | `2023-09-08`（來源提供約近 170 週） |
 | 主力與券商分點前 15 名 | [富邦 e-Broker](https://fubon-ebrokerdj.fbs.com.tw/) | 日（觀察清單 + 前 450 名） | 近 12 個月（舊快取保留最早至 `2024-11-01`；5/20 日表僅最新交易日） |
 | 重大訊息、月營收 | 證交所 / 櫃買中心 OpenAPI（`t187ap04`、`t187ap05`） | 每日併入 | 月營收近 2 個月、重訊近 60 天 |
@@ -113,12 +113,13 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 ## 測試
 
 ```bash
-npm install   # jsdom + echarts（未安裝時 DOM 渲染測試會 SKIP）
+npm install   # jsdom + echarts + fast-check（未安裝時相關測試會 SKIP）
+.venv/bin/pip install -r tests/requirements.txt   # hypothesis + z3，性質測試與證明用（未安裝時 SKIP）
 mkdir -p web/data/raw && cp -r tests/fixtures/raw/. web/data/raw/  # 新 clone 跑 Python 測試前先複製快取範例
 npm test      # 執行全部 JS / Python 測試；node tests/js/run.js <keyword> 可篩選套件
 ```
 
-涵蓋波段偵測（`detect`）、回測與全市場彙總（`backtest`、`market`、`conditions`）、部署與排程（`deploy`、`cron`、`ci`）、離線打包（`bundle`）、部署最佳化前後頁面一致（`optimize`）、帳號 API（`account`）、五個頁面的 jsdom 渲染測試，以及 Python 抓取 / MOPS / 每日匯出測試（`tests/py/`）與真實資料驗證（`scripts/verify.js`）。
+涵蓋波段偵測（`detect`）、回測與全市場彙總（`backtest`、`market`、`conditions`）、部署與排程（`deploy`、`cron`、`ci`）、離線打包（`bundle`）、部署最佳化前後頁面一致（`optimize`）、帳號 API（`account`）、五個頁面的 jsdom 渲染測試，以及 Python 抓取 / MOPS / 每日匯出測試（`tests/py/`）與真實資料驗證（`scripts/verify.js`）。修過的 bug 都有對應的性質測試（`prop`），系統隱含的不變量、證明與已知限制見 [`tests/INVARIANTS.md`](tests/INVARIANTS.md)。
 
 ## 目錄結構
 

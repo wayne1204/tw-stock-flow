@@ -498,13 +498,18 @@ class TestMarginBook(unittest.TestCase):
         b.step("X", 20, 10, 150.0)                   # half repaid
         self.assertAlmostEqual(b.loan["X"], 10 * 90_000)
 
-    def test_a_guessed_start_is_withheld_for_the_warmup(self):
+    def test_a_guessed_start_is_withheld_for_the_warmup_and_until_half_repaid(self):
         b = fetch_data.MarginBook(0.6, warmup=3)
-        for _ in range(3):
+        b.step("X", 10, 4, 100.0)                    # most of the guess is repaid at once
+        b.step("X", 4, 10, 100.0)
+        for _ in range(2):
+            self.assertIsNone(b.ratio("X"))          # still inside the warm-up
             b.step("X", 10, 10, 100.0)
-            self.assertIsNone(b.ratio("X"))
-        b.step("X", 10, 10, 100.0)
         self.assertIsNotNone(b.ratio("X"))
+        still = fetch_data.MarginBook(0.6, warmup=3)
+        for _ in range(50):
+            still.step("X", 10, 10, 100.0)           # no turnover: nothing but the guess
+        self.assertIsNone(still.ratio("X"))
 
     def test_split_changes_lots_but_not_the_loan(self):
         b = fetch_data.MarginBook(0.6)

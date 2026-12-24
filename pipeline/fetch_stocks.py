@@ -132,19 +132,36 @@ def write_toplist(top, asof, path=TOPLIST):
 # Build one stock
 # --------------------------------------------------------------------------
 
-def is_delisted(calendar, last_day):
-    """True once a code's newest quote trails the market calendar past DELISTED_AFTER_DAYS."""
-    return bool(calendar and last_day and (
-        date.fromisoformat(calendar[-1]) - date.fromisoformat(last_day)
-    ).days > files.DELISTED_AFTER_DAYS)
+is_delisted = files.is_delisted
+
+
+def exchange_on(exchange, day):
+    """
+    The exchange a stock was listed on that day. `exchange` is its name, or
+    [(from date, name), ...] for one that moved (TPEx to TWSE, as a rule).
+    """
+    if isinstance(exchange, str):
+        return exchange
+    return next((ex for since, ex in reversed(exchange) if since <= day), exchange[0][1])
 
 
 # Extra trading days fetched before --start (quotes + margin only) to prime
 # MarginBook so per-stock marginRatio is already warmed up on day 1 of --start.
-MARGIN_WARMUP_DAYS = fd.MARGIN_WARMUP + 5
+# A year of them: after 60 sessions most stocks' loans are still mostly the
+# opening guess, and MarginBook withholds those; after 240 about one in ten is.
+MARGIN_WARMUP_DAYS = 240
 
 
-def warmup_months(start_ym, count=4):
+def note_exchanges(listed, day, twse, tpex):
+    """Record in `listed` ({code: [(since, exchange), ...]}) whose quote table each code is in that day."""
+    for code in {**twse, **tpex}:
+        exchange = "TPEx" if code in tpex else "TWSE"
+        seen = listed.setdefault(code, [])
+        if not seen or seen[-1][1] != exchange:
+            seen.append((day, exchange))
+
+
+def warmup_months(start_ym, count=13):
     """The `count` YYYYMM months immediately before `start_ym` (YYYY-MM)."""
     y, m = int(start_ym[:4]), int(start_ym[5:7])
     out = []
@@ -166,7 +183,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
     `broker_from` (ISO date): day tables before it come from the cache only.
     `adjustments`: this code's split / capital-reduction events (tables.fetch_adjustments).
     `dividends`: this code's ex-rights / ex-dividend events (tables.fetch_dividends).
-    `reference(date, code)`: that day's reference price, or None (tables.infer_splits).
+    `reference(date, code, exchange)`: that day's reference price, or None (tables.infer_splits).
+    `exchange`: "TWSE" or "TPEx", or its history for a stock that moved (exchange_on).
     `valuations`: {date: {code: [pe, pb, yield]}} from tables.fetch_valuations.
     `notices`, `punishes`: this code's notice / disposition lists from tables.fetch_alerts.
     Returns None for a code with no quotes in range.
@@ -209,7 +227,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
     # Per-stock maintenance ratio: the loan is estimated (see fd.MarginBook).
     # Prime the book on the pre-start warmup sessions when supplied, so stocks
     # that already carried margin before `days[0]` have a valid ratio on day 1.
-    book = fd.MarginBook(fd.FINANCING_RATE[exchange])
+    rate = lambda d: fd.FINANCING_RATE[exchange_on(exchange, d)]  # noqa: E731
+    book = fd.MarginBook(rate(days[0]))
     if margin_warmup:
         w_days, w_market = margin_warmup
         for d in w_days:
@@ -225,7 +244,9 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         f, t, dl = inst.get(code) or [None, None, None]
         prev_bal, bal = mg.get(code) or [None, None]
         pe, pb, div_yield = (valuations.get(d) or {}).get(code) or [None, None, None] if valuations else [None, None, None]
-        book.step(code, prev_bal, bal, c)
+        if d == days[-1]:
+            margin_before = book.state(code)
+        book.step(code, prev_bal, bal, c, rate(d))
         daily.append({
             "date": d, "open": o, "high": h, "low": lo, "close": c, "volume": vol,
             "foreign": lots(f), "trust": lots(t), "dealer": lots(dl),
@@ -257,16 +278,17 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         if nxt:
             div_sessions.add(nxt)
     adjs = adjust_events(daily, calendar, adjustments,
-                         reference and (lambda d: reference(d, code)),
+                         reference and (lambda d: reference(d, code, exchange_on(exchange, d))),
                          known=div_sessions)
     adj_dates = {e["date"] for e in adjs}
     divs = [e for e in divs if e["date"] not in adj_dates]
 
     return {
         "code": code, "name": name or prev.get("name") or code, "tracked": tracked,
-        "exchange": exchange, "delisted": delisted,
+        "exchange": exchange_on(exchange, days[-1]), "delisted": delisted,
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "start": days[0], "end": days[-1],
+        "marginBefore": margin_before,      # fd.MarginBook before the last session, for patch_margin
         "daily": daily, "holders": holders, "brokers": brokers,
         "brokerDaily": broker_daily,
         "adjustments": adjs,
@@ -309,9 +331,10 @@ def punish_events(daily, listed):
 def patch_margin(s, rows):
     """
     Put the last session's margin (`rows`: {code: [prev_balance, balance]})
-    into an already-built stock `s`, in place. The maintenance ratio replays
-    fd.MarginBook over the file's own rows - each keeps its balance and change,
-    so the previous balance is recoverable and the replay matches build_stock.
+    into an already-built stock `s`, in place. The maintenance ratio takes up
+    fd.MarginBook where build_stock left it before that session, warm-up
+    included. A file from before that was kept replays its own rows instead:
+    each has its balance and change, so its previous balance is recoverable.
     Returns True if the last row changed.
     """
     code, daily = s["code"], s.get("daily") or []
@@ -323,7 +346,10 @@ def patch_margin(s, rows):
     last["marginBalance"] = bal
     last["marginChange"] = bal - prev_bal if bal is not None and prev_bal is not None else None
     book = fd.MarginBook(fd.FINANCING_RATE[s.get("exchange", "TWSE")])
-    for r in daily:
+    state = s.get("marginBefore")
+    if state is not None:
+        book.resume(code, state)
+    for r in daily if state is None else daily[-1:]:
         b, chg = r.get("marginBalance"), r.get("marginChange")
         book.step(code, b - chg if b is not None and chg is not None else None, b, r["close"])
     last["marginRatio"] = book.ratio(code)
@@ -344,8 +370,7 @@ def margin_only():
     ymd = d.replace("-", "")
     rows = {"TWSE": tables.fetch_margin_all_day(ymd), "TPEx": tables.fetch_tpex_day(ymd)[3]}
     print(f"[MARGIN] {d}: TWSE {len(rows['TWSE'])} / TPEx {len(rows['TPEx'])} margin rows")
-    # Merged as build_stock merges them: a stock that moved from TPEx to TWSE
-    # keeps exchange "TPEx" but its margin row is in the TWSE table.
+    # Merged as build_stock merges them: a code is on one exchange at a time
     mg = {**rows["TWSE"], **rows["TPEx"]}
     unpublished = [ex for ex, r in rows.items() if not r]
 
@@ -448,15 +473,16 @@ def main():
           "TWSE and TPEx, six whole-market queries per day")
 
     # Both exchanges share the trading calendar, and a code is listed on only
-    # one of them, so their tables merge into one dict per day.
-    market, names, otc = {}, {}, set()
+    # one of them at a time, so their tables merge into one dict per day.
+    # `listed`: each code's exchange and since when, one entry unless it moved.
+    market, names, listed = {}, {}, {}
     for i, d in enumerate(calendar, 1):
         ymd = d.replace("-", "")
         quotes, nm = tables.fetch_quotes_day(ymd, args.rebuild)
         tq, tnm, tinst, tmg = tables.fetch_tpex_day(ymd, args.rebuild)
         names.update(nm)                     # later days win: current names
         names.update(tnm)
-        otc.update(tq)
+        note_exchanges(listed, d, quotes, tq)
         market[d] = ({**quotes, **tq},
                      {**tables.fetch_t86_day(ymd, args.rebuild), **tinst},
                      {**tables.fetch_margin_all_day(ymd, args.rebuild), **tmg})
@@ -525,9 +551,8 @@ def main():
         delisted_codes = {c for c in codes if is_delisted(calendar, last_traded.get(c))}
         pages.prefetch_holders(codes, permanent_codes=delisted_codes)
 
-    # TPEx reference prices are not wired in; its splits stay estimates.
-    def reference(d, code):
-        return None if code in otc else tables.fetch_reference_day(d.replace("-", ""), args.rebuild).get(code)
+    def reference(d, code, exchange):
+        return tables.fetch_reference(d.replace("-", ""), code, exchange, args.rebuild)
 
     # Only a whole-market build can count the market; a partial one leaves the
     # last tally alone.
@@ -537,7 +562,7 @@ def main():
     for i, code in enumerate(codes, 1):
         try:
             s = build_stock(code, names.get(code), calendar, market, code in tracked,
-                            args.rebuild, exchange="TPEx" if code in otc else "TWSE",
+                            args.rebuild, exchange=listed.get(code, "TWSE"),
                             broker_from=broker_from, adjustments=adjustments.get(code),
                             dividends=dividends.get(code), reference=reference,
                             valuations=valuations, notices=notices.get(code),

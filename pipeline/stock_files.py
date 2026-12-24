@@ -15,7 +15,7 @@ write is atomic (fetch_data.write_atomic).
 import json
 import os
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 import fetch_data as fd
 
@@ -26,14 +26,19 @@ OUT_DIR = os.path.join(fd.DATA_DIR, "stocks")
 MARGIN_CALL = 130
 MARGIN_CALL_JS = os.path.join(fd.DATA_DIR, "margin-call.js")
 
-# Calendar days a built stock may trail the newest one before the index marks
-# it as no longer listed (see write_index).
-DELISTED_AFTER_DAYS = 10
+# Sessions a stock may miss, up to the newest one, before it counts as no
+# longer listed (see is_delisted). Sessions, not days: a long holiday is none.
+DELISTED_AFTER_SESSIONS = 6
 
 # TDCC shows a split's new share count days to weeks after trading resumes
 # (seen up to 65 days): a snapshot this close after one is on neither basis.
 # Same window as pipeline/conditions.js ADJ_WINDOW.
 ADJ_WINDOW = (-10, 70)
+
+
+def is_delisted(calendar, last_day):
+    """True once a code's newest quote is more than DELISTED_AFTER_SESSIONS sessions old."""
+    return bool(last_day) and sum(d > last_day for d in calendar[-DELISTED_AFTER_SESSIONS - 1:]) > DELISTED_AFTER_SESSIONS
 
 
 def snapshot_lots(h):
@@ -206,12 +211,18 @@ def write_index(watchlist, tracked=None):
     """
     The page's stock picker: every stock with an output file, watchlist first
     (in list order, the first being the page's default), then by code.
+
+    fetch_stocks.py builds every stock that ever traded, so delisted ones stay
+    in backtests (no survivorship bias). Those are flagged, so the UI marks
+    them as stopped and the backtest settles open positions at their final
+    close: by the `delisted` flag build_stock wrote, or, for a file from
+    before it did, by the sessions the other files show since it stopped.
     """
     tracked = set(watchlist) if tracked is None else set(tracked)
     built = built_codes()
     order = [c for c in watchlist if c in built] + [c for c in built if c not in watchlist]
     entries = []
-    explicit_delisted = {}
+    flags, sessions = {}, set()
     for code in order:
         s = load_previous(code)
         if s:
@@ -219,22 +230,12 @@ def write_index(watchlist, tracked=None):
                             "tracked": code in tracked,
                             "exchange": s.get("exchange", "TWSE"),
                             "cap": market_cap(s)})
-            if isinstance(s.get("delisted"), bool):
-                explicit_delisted[code] = s["delisted"]
-    # fetch_stocks.py builds the `ever_listed` universe so delisted stocks stay
-    # in backtests (avoiding survivorship bias). Flag any series that stopped
-    # more than DELISTED_AFTER_DAYS calendar days before the latest session so
-    # the UI marks it as stopped and the backtest settles open positions at its
-    # final close. Prefer the explicit `delisted` flag written by build_stock,
-    # falling back to the date cutoff for legacy files.
-    ends = [e["end"] for e in entries if e["end"]]
-    cutoff = ((date.fromisoformat(max(ends)) - timedelta(days=DELISTED_AFTER_DAYS)).isoformat()
-              if ends else None)
+            flags[code] = s.get("delisted")
+            sessions.update(r["date"] for r in (s.get("daily") or [])[-DELISTED_AFTER_SESSIONS - 1:])
+    calendar = sorted(sessions)
     for e in entries:
-        is_del = explicit_delisted.get(e["code"])
-        if is_del is None:
-            is_del = bool(cutoff and e["end"] and e["end"] < cutoff)
-        if is_del:
+        flag = flags[e["code"]]
+        if flag if isinstance(flag, bool) else is_delisted(calendar, e["end"]):
             e["delisted"] = True
     fd.write_atomic(os.path.join(OUT_DIR, "index.js"),
                     "window.STOCK_LIST=" + json.dumps(entries, ensure_ascii=False,

@@ -46,8 +46,8 @@ COLS = [
 PRICE = ("open", "high", "low", "close")
 LOT_FIELDS = ("volume", "foreign", "trust", "dealer", "mainForce", "marginBalance", "marginChange")
 
-# Sessions of history a row reads back; a stock with fewer still gets a row,
-# with the windows it cannot fill left empty.
+# Sessions of history a row's windows read back; a stock with fewer still gets a
+# row, with the windows it cannot fill left empty. Streaks read all of it.
 TAIL = 61
 MIN_AVG_VOL_DAYS = 10
 
@@ -159,9 +159,9 @@ def summarize(s):
         "ret5": _pct(close, back(5)), "ret20": _pct(close, back(20)),
         "ma20Pct": _pct(close, ma20),
         "f1": _r(last.get("foreign"), 0), "f5": _r(_sum(rows[-5:], "foreign"), 0),
-        "f20": _r(_sum(rows[-20:], "foreign"), 0), "fStreak": streak(rows, "foreign"),
+        "f20": _r(_sum(rows[-20:], "foreign"), 0), "fStreak": streak(s["daily"], "foreign"),
         "t1": _r(last.get("trust"), 0), "t5": _r(_sum(rows[-5:], "trust"), 0),
-        "t20": _r(_sum(rows[-20:], "trust"), 0), "tStreak": streak(rows, "trust"),
+        "t20": _r(_sum(rows[-20:], "trust"), 0), "tStreak": streak(s["daily"], "trust"),
         "d1": _r(last.get("dealer"), 0), "d5": _r(_sum(rows[-5:], "dealer"), 0),
         "m1": _r(last.get("marginChange"), 0), "m5": _r(_sum(rows[-5:], "marginChange"), 0),
         "mBal": _r(bal, 0), "mChg5Pct": _pct(bal, bal5) if bal is not None else None,

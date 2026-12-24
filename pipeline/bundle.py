@@ -36,10 +36,10 @@ def read(path):
 
 def safe(js):
     """
-    A literal </script> inside inlined JS would close the tag early. Escaping the
+    A literal </script> (in any case) inside inlined JS would close the tag early. Escaping the
     slash is invisible to the JS parser but stops the HTML parser terminating.
     """
-    return js.replace("</script", "<\\/script")
+    return re.sub(r"</(script)", r"<\\/\1", js, flags=re.IGNORECASE)
 
 
 def echarts_source(url):

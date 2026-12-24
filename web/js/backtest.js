@@ -26,6 +26,8 @@
     if (!adjs.length && !divs.length) return s.daily;
     const px = (v, f) => has(v) ? +(v / f).toFixed(4) : v;
     const lots = (v, f) => has(v) ? Math.round(v * f) : v;
+    // Volume 0 means a halt, so a session that traded keeps at least a lot
+    const volume = (v, f) => v > 0 ? Math.max(1, lots(v, f)) : v;
     return s.daily.map(r => {
       let fp = 1, fl = 1;
       for (const e of adjs) if (r.date < e.date) {
@@ -35,13 +37,35 @@
       for (const e of divs) if (r.date < e.date) fp *= e.ratio;
       if (fp === 1 && fl === 1) return r;
       const out = { ...r, open: px(r.open, fp), high: px(r.high, fp), low: px(r.low, fp),
-                    close: px(r.close, fp), volume: lots(r.volume, fl), raw: r };
+                    close: px(r.close, fp), volume: volume(r.volume, fl), raw: r };
       if (chips && fl !== 1) for (const k of CHIP_LOTS) out[k] = lots(r[k], fl);
       return out;
     });
   }
 
-  const LOCK_UP = 1.095, LOCK_DOWN = 0.905, MAX_ENTRY_GAP_DAYS = 10;
+  /**
+   * The exchanges' price limits: ±10% of the reference price, rounded inward to
+   * a price tick. A tick is up to 0.5% of the price, so a limit-up can be +9.5%
+   * or less (91.8 → 100.5 is +9.48%; under NT$10 it gets to +9.2%).
+   */
+  const TICKS = [[10, 0.01], [50, 0.05], [100, 0.1], [500, 0.5], [1000, 1], [Infinity, 5]];
+  const tickOf = p => TICKS.find(t => p < t[0])[1];
+  // 1e-6: binary fractions, so a limit that is itself a tick stays put
+  const limitUp = ref => { const p = ref * 1.1, t = tickOf(p); return Math.floor(p / t + 1e-6) * t; };
+  const limitDown = ref => { const p = ref * 0.9, t = tickOf(p); return Math.ceil(p / t - 1e-6) * t; };
+  // Restored rows are compared in the prices of their day. Restored prices keep
+  // four decimals, so the reference is taken that much towards the limit.
+  const dayRef = (r, ref) => { const raw = r.raw && r.raw.open; return raw && r.open ? ref * raw / r.open : ref; };
+  const slack = r => r.raw ? 1e-4 / r.open + 1e-6 : 0;
+  const at = (r, k) => (r.raw || r)[k];
+  /** Opened at the upper limit and never left it: nobody could buy. `ref`: the last close, restored alike. */
+  const lockedUp = (r, ref) => !!r && ref > 0 && has(r.open) && has(r.high) && has(r.low) &&
+    r.open === r.high && r.open === r.low && at(r, "open") + 1e-9 >= limitUp(dayRef(r, ref) * (1 - slack(r)));
+  /** Opened at the day's high, closed at its low, and that is the lower limit: taken as unsellable. */
+  const lockedDown = (r, ref) => !!r && ref > 0 && has(r.open) && has(r.high) && has(r.low) && has(r.close) &&
+    r.open === r.high && r.close === r.low && at(r, "close") - 1e-9 <= limitDown(dayRef(r, ref) * (1 + slack(r)));
+
+  const MAX_ENTRY_GAP_DAYS = 10;
   const tradable = r => !!r && has(r.open) && has(r.close) && r.open > 0 && r.close > 0 &&
     (!has(r.volume) || r.volume > 0);
 
@@ -64,16 +88,8 @@
       prevClose[i] = lastClose;
       if (has(rows[i].close) && rows[i].close > 0) lastClose = rows[i].close;
     }
-    const lockedUp = j => {
-      const a = rows[j], pc = prevClose[j];
-      return !!a && !Number.isNaN(pc) && has(a.open) && has(a.high) && has(a.low) &&
-        a.open >= pc * LOCK_UP && a.open === a.high && a.open === a.low;
-    };
-    const lockedDown = j => {
-      const b = rows[j], pc = prevClose[j];
-      return !!b && !Number.isNaN(pc) && has(b.open) && has(b.high) && has(b.low) && has(b.close) &&
-        b.close <= pc * LOCK_DOWN && b.open === b.high && b.close === b.low;
-    };
+    const stuckUp = j => lockedUp(rows[j], prevClose[j]);
+    const stuckDown = j => lockedDown(rows[j], prevClose[j]);
 
     const isPool = market && !Array.isArray(market) && Array.isArray(market.dates);
     const calDates = Array.isArray(market) ? market.map(r => r.date)
@@ -94,22 +110,22 @@
         const c = ci[i];
         if (c < 0 || c + N >= calSize) return null;
         for (let j = i + 1; j < n && ci[j] <= c + 1; j++) if (ci[j] === c + 1) { e = j; break; }
-        if (e < 0 || !tradable(rows[e]) || lockedUp(e)) return null;
+        if (e < 0 || !tradable(rows[e]) || stuckUp(e)) return null;
         for (let j = e; j < n; j++) {
           if (ci[j] < c + N) continue;
           if (has(rows[j].close) && rows[j].close > 0 && (!has(rows[j].volume) || rows[j].volume > 0) &&
-              !lockedDown(j)) { x = j; break; }
+              !stuckDown(j)) { x = j; break; }
         }
         if (x < 0) return null;
       } else {
         e = i + 1;
-        if (e >= n || !tradable(rows[e]) || lockedUp(e)) return null;
+        if (e >= n || !tradable(rows[e]) || stuckUp(e)) return null;
         const t0 = Date.parse(r.date), t1 = Date.parse(rows[e].date);
         if (!Number.isNaN(t0) && !Number.isNaN(t1) && (t1 - t0) / 864e5 > MAX_ENTRY_GAP_DAYS) return null;
         if (i + N >= n) return null;
         for (let j = i + N; j < n; j++) {
           if (has(rows[j].close) && rows[j].close > 0 && (!has(rows[j].volume) || rows[j].volume > 0) &&
-              !lockedDown(j)) { x = j; break; }
+              !stuckDown(j)) { x = j; break; }
         }
         if (x < 0) return null;
       }
@@ -321,5 +337,5 @@
     return { status: "ok", days: rows.length, factors };
   }
 
-  return { FACTORS, LOCK_UP, LOCK_DOWN, restore, forwardReturns, spearman, summarize, factorSeries, run };
+  return { FACTORS, limitUp, limitDown, lockedUp, lockedDown, restore, forwardReturns, spearman, summarize, factorSeries, run };
 });
