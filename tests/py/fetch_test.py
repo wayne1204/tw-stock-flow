@@ -16,7 +16,9 @@ Run with:  python3 tests/py/fetch_test.py
 """
 
 import importlib.util
+import json
 import os
+import re
 import sys
 import unittest
 from datetime import date, timedelta
@@ -617,6 +619,59 @@ class TestFutures(NetworkGuardedTestCase):
         with patch.object(fetch_data, "_taifex_get", return_value=("range", None)):
             self.assertEqual(fetch_data.fetch_futures_month("202611", today=date(2026, 11, 2)), {})
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "TAIFEX_FUT", "202611.json")))
+
+    def refused(self, day, foreign=-99484, status=403):
+        """The CSV behind the browser check; the OpenAPI holding one session."""
+        from unittest.mock import Mock
+        post = Mock(status_code=status)
+        post.raise_for_status.side_effect = fetch_data.requests.HTTPError("403", response=post)
+        api = [{"Date": day, "ContractCode": code, "Item": desk, "OpenInterest(Net)": v}
+               for code, k in (("臺股期貨", 1), ("小型臺指期貨", 7))
+               for desk, v in (("自營商", str(-2671 * k)), ("投信", str(98617 * k)), ("外資及陸資", str(foreign * k)))]
+        get = Mock(status_code=200, content=json.dumps(api, ensure_ascii=False).encode())
+        return (patch.object(fetch_data.SESSION, "post", return_value=post),
+                patch.object(fetch_data.SESSION, "get", return_value=get))
+
+    def test_a_refused_download_takes_the_newest_session_from_the_openapi(self):
+        # TAIFEX put a Cloudflare check on the download on 2026-12-25.
+        with patch.object(fetch_data, "_taifex_get", return_value=("ok", FUT_CSV)):
+            fetch_data.fetch_futures_month("202611", today=date(2026, 11, 10))
+        post, get = self.refused("20261111")
+        with post as p, get:
+            rows = fetch_data.fetch_futures_month("202611", today=date(2026, 11, 11))
+        self.assertEqual(p.call_count, 1)                # a 403 is not retried
+        self.assertEqual(rows["2026-11-11"], {"dealer": -2671, "trust": 98617, "foreign": -99484})
+        self.assertEqual(rows["2026-11-10"]["foreign"], -103473)
+        self.assertEqual(fetch_data.fetch_futures_month("202611", rebuild_only=True), rows)
+
+    def test_a_month_pieced_together_is_asked_for_again_after_it_ends(self):
+        post, get = self.refused("20261130")
+        with post, get:
+            fetch_data.fetch_futures_month("202611", today=date(2026, 11, 30))
+            fetch_data.fetch_futures_month("202611", today=date(2026, 12, 1))
+        with patch.object(fetch_data, "_taifex_get", return_value=("ok", FUT_CSV)) as g:
+            fetch_data.fetch_futures_month("202611", today=date(2026, 12, 2))
+        self.assertEqual(g.call_count, 1)
+
+    def test_the_openapi_day_never_lands_in_another_month_nor_unpublished(self):
+        for day, today, foreign in (("20261130", date(2026, 12, 1), 5), ("20261201", date(2026, 12, 1), 0)):
+            post, get = self.refused(day, foreign)
+            with post, get as g:
+                if not foreign:
+                    g.return_value.content = re.sub(rb'"-?\d+"}', b'"0"}', g.return_value.content)
+                self.assertEqual(fetch_data.fetch_futures_month("202612", today=today), {})
+        post, get = self.refused("20261224")
+        with post, get as g:                              # an old month does not ask for it
+            self.assertEqual(fetch_data.fetch_futures_month("202608", today=date(2026, 12, 24)), {})
+            self.assertEqual(g.call_count, 0)
+
+    def test_both_sources_down_keeps_what_is_cached(self):
+        with patch.object(fetch_data, "_taifex_get", return_value=("ok", FUT_CSV)):
+            held = fetch_data.fetch_futures_month("202611", today=date(2026, 11, 10))
+        post, get = self.refused("20261111")
+        with post, get as g:
+            g.side_effect = OSError("down")
+            self.assertEqual(fetch_data.fetch_futures_month("202611", today=date(2026, 11, 11)), held)
 
     def test_no_sessions_is_cached_as_empty(self):
         with patch.object(fetch_data, "_taifex_get", return_value=("empty", None)):

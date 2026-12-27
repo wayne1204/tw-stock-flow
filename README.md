@@ -88,7 +88,7 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 | 類別 | 來源 | 頻率 | 起始日 |
 |---|---|---|---|
 | 大盤指數、成交、法人、融資與維持率 | TWSE（`MI_5MINS_HIST`、`FMTQIK`、`BFI82U`、`MI_MARGN`） | 月 / 日 | `2017-01-03` |
-| 外資台指期淨未平倉 | 期交所（TAIFEX） | 日（近 3 年） | `2023-11-13`（滾動保留近 3 年） |
+| 外資台指期淨未平倉 | 期交所（TAIFEX；下載頁被擋時改用 OpenAPI 補最近一日） | 日（近 3 年） | `2023-11-13`（滾動保留近 3 年） |
 | 個股行情、法人、融資 | TWSE（`MI_INDEX`、`T86`、`MI_MARGN`）、TPEx（`otc`、`dailyTrade`、`margin/balance`） | 日（全市場） | `2017-01-03`（維持率以 2016 年前置暖機；估計貸款仍有過半來自期初假設者留空） |
 | 個股估值（本益比、淨值比、殖利率） | TWSE（`BWIBBU_d`）、TPEx（`peQryDate`） | 日（全市場） | `2017-01-03` |
 | 注意股、處置股 | TWSE（`announcement/notice`、`punish`）、TPEx（`bulletin/attention`、`disposal`） | 日（按月快取，每日重抓當月） | `2017-01-03` |

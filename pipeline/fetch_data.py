@@ -12,7 +12,8 @@ single daily series:
   5. Margin maintenance ratio MI_MARGN ALL + MI_INDEX (single-day, whole market,
                               from 2017; shared with fetch_stocks.py's cache)
   6. Futures net OI          TAIFEX 區分各期貨契約 (monthly CSV, 臺股期貨 foreign
-                              net open interest; TAIFEX serves only ~3 years)
+                              net open interest; TAIFEX serves only ~3 years);
+                              its OpenAPI's latest session if the CSV is refused
 
 Outputs:
   web/data/taiex-daily.json          merged daily series
@@ -526,8 +527,14 @@ def fetch_margin_day(ymd, rebuild_only=False):
 #
 # A range with no sessions in it answers 查無資料. Both refusals come back as a
 # small HTML page, not a CSV.
+#
+# Since 2026-12-25 the site puts a browser check (Cloudflare, HTTP 403) in front
+# of the download. TAIFEX's OpenAPI, meant for programs, has the same figures
+# for the newest session only, so each run then adds that one session.
 
 TAIFEX_URL = "https://www.taifex.com.tw/cht/3/futContractsDateDown"
+TAIFEX_API_URL = ("https://openapi.taifex.com.tw/v1/"
+                  "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate")
 TAIFEX_RETENTION_YEARS = 3
 TAIFEX_ENDPOINT = "TAIFEX_FUT"
 # 身份別 labels. Older files say 外資 rather than 外資及陸資.
@@ -568,7 +575,25 @@ def parse_fut_csv(text):
         if d is None or desk is None or v is None:
             continue
         out.setdefault(d, {})[desk] = int(v)
-    return {d: v for d, v in out.items()
+    return _published(out)
+
+
+def parse_fut_api(records):
+    """The OpenAPI's 區分各期貨契約 records, to the same shape as parse_fut_csv."""
+    out = {}
+    for r in records:
+        if r.get("ContractCode") != "臺股期貨":
+            continue
+        d = parse_twse_date(r.get("Date"))
+        desk = next((k for label, k in FUT_DESKS if label in r.get("Item", "")), None)
+        v = parse_num(r.get("OpenInterest(Net)"))
+        if d is not None and desk is not None and v is not None:
+            out.setdefault(d, {})[desk] = int(v)
+    return _published(out)
+
+
+def _published(days):
+    return {d: v for d, v in days.items()
             if not (len(v) == len(FUT_DESKS) and not any(v.values()))}
 
 
@@ -600,6 +625,18 @@ def _taifex_get(start, end):
     raise ValueError("unexpected HTML from TAIFEX (maintenance page?)")
 
 
+def _taifex_latest():
+    """The newest session from TAIFEX's OpenAPI, {} when it cannot be had."""
+    _stats["requests"] += 1
+    try:
+        r = SESSION.get(TAIFEX_API_URL, timeout=30)
+        r.raise_for_status()
+        return parse_fut_api(json.loads(r.content.decode("utf-8-sig")))
+    except Exception as err:  # noqa: BLE001 - a fallback: the caller keeps what it has
+        print(f"  !! TAIFEX OpenAPI failed: {err}", file=sys.stderr)
+        return {}
+
+
 def fetch_futures_month(ym, rebuild_only=False, today=None):
     """
     Institutional net open interest in 臺股期貨 for one month, keyed by ISO date.
@@ -607,6 +644,8 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
     Cached under data/raw/TAIFEX_FUT/<YYYYMM>.json with the same staleness rule
     as the TWSE monthly queries (see is_stale). A month entirely before the
     retention window is not asked for: what the cache holds of it is final.
+    When the download fails, the newest session comes from the OpenAPI; the
+    entry stays stale, so the whole month is asked for again next time.
     """
     today = today or date.today()
     cp = _cache_path(TAIFEX_ENDPOINT, ym)
@@ -645,12 +684,23 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
             return payload["rows"]
         except Exception as err:  # noqa: BLE001 - same retry policy as fetch()
             last_err = err
+            if getattr(getattr(err, "response", None), "status_code", None) == 403:
+                break                  # the browser check: asking again gets the same
             _stats["retries"] += 1
             if attempt < MAX_RETRIES - 1:
                 time.sleep(2.0 * 2 ** attempt)
-    print(f"  !! {TAIFEX_ENDPOINT} {ym} failed after {MAX_RETRIES} attempts: {last_err}",
+    print(f"  !! {TAIFEX_ENDPOINT} {ym} failed after {attempt + 1} attempt(s): {last_err}",
           file=sys.stderr)
-    return cached.get("rows", {}) if cached else {}
+    rows = dict(cached.get("rows", {})) if cached else {}
+    if (today - last).days > 7:        # the newest session cannot be in this month
+        return rows
+    new = {d: v for d, v in _taifex_latest().items() if first.isoformat() <= d <= last.isoformat()}
+    if new:
+        rows.update(new)
+        # Dated inside the month, so is_stale() never takes it for the whole month
+        write_atomic(cp, json.dumps({"stat": "OK", "rows": rows, "_fetchedOn": min(new)}, ensure_ascii=False))
+        print(f"  -> TAIFEX OpenAPI: {', '.join(new)}")
+    return rows
 
 
 # The maintenance ratio needs every listed stock's margin lots and close, one
