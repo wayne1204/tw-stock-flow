@@ -21,6 +21,35 @@ import fetch_data as fd
 
 OUT_DIR = os.path.join(fd.DATA_DIR, "stocks")
 
+# Uniform daily row key order for TWPack.packRows (every row in daily[]
+# must share the exact same Object.keys signature).
+DAILY_KEYS = (
+    "date", "open", "high", "low", "close", "volume",
+    "foreign", "trust", "dealer", "dealerProp", "dealerHedge",
+    "marginBalance", "marginChange", "marginRatio", "marginQuota",
+    "shortBalance", "shortChange", "shortQuota",
+    "sblShortBalance", "sblShortSell",
+    "dayTradeLots", "dayTradePct",
+    "foreignHoldPct", "fullDelivery",
+    "mainForce", "pe", "pb", "yield",
+)
+
+# Header keys serialized ahead of `daily` so stock_end()'s 600-byte scan
+# always finds `"end":"YYYY-MM-DD"`.
+_HEADER_ORDER = (
+    "code", "name", "tracked", "exchange", "delisted",
+    "generatedAt", "start", "end",
+    "marginBefore", "sector", "fullDelivery", "disposalForecast",
+)
+
+
+def normalize_daily_rows(daily):
+    """Return `daily` with identical DAILY_KEYS on every row (missing -> None)."""
+    if not daily:
+        return []
+    return [{k: r.get(k) for k in DAILY_KEYS} for r in daily]
+
+
 # Brokers call margin below this maintenance ratio (%); the home page counts
 # the stocks under it, written to MARGIN_CALL_JS.
 MARGIN_CALL = 130
@@ -128,7 +157,13 @@ def write_stock(s):
     """
     os.makedirs(OUT_DIR, exist_ok=True)
     code = json.dumps(s["code"])
-    body = {k: v for k, v in s.items() if k != "brokerDaily"}
+    body = {}
+    for k in _HEADER_ORDER:
+        if k in s:
+            body[k] = s[k]
+    for k, v in s.items():
+        if k != "brokerDaily" and k not in body:
+            body[k] = v
     if "brokerDaily" in s:
         bp = broker_path(s["code"])
         body["hasBrokerDaily"] = bool(s["brokerDaily"])

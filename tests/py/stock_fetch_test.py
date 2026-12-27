@@ -17,6 +17,7 @@ PIPELINE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))), "pipeline")
 sys.path.insert(0, PIPELINE_DIR)
 
+import disposal  # noqa: E402
 import fetch_data  # noqa: E402
 import exchange_tables as tables  # noqa: E402
 import fetch_stocks as fs  # noqa: E402
@@ -1399,6 +1400,337 @@ class TestAlerts(Base):
         row = screener.summarize(s)
         self.assertEqual((row["pe"], row["pb"], row["yield"]), (15.05, 2.23, 3.69))
         self.assertEqual((row["notice"], row["punish"], row["punishEnd"]), (2, 5, "2027-01-06"))
+
+
+class TestDisposal(unittest.TestCase):
+    CAL = [
+        "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06",
+        "2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13",
+        "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20",
+        "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27",
+        "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+        "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11",
+    ]
+
+    def test_consec_ignores_cumulative_count_and_checks_clause1(self):
+        # Non-consecutive notice with cumulative count=5 must NOT trigger false 連5!
+        notices = [
+            {"date": "2026-12-01", "count": 4, "reason": "第三款"},
+            {"date": "2026-12-11", "count": 5, "reason": "第一款漲幅過大"},
+        ]
+        fc = disposal.attention_forecast(notices, [], self.CAL, "2026-12-11")
+        self.assertEqual(fc["consec"], 1)
+        self.assertFalse(fc["warnTomorrow"])
+        self.assertEqual(fc["triggersTomorrow"], [])
+
+    def test_consec3_clause1_vs_non_clause1_and_consec5(self):
+        notices = [
+            {"date": "2026-12-10", "count": 1, "reason": "第一款"},
+            {"date": "2026-12-11", "count": 2, "reason": "第1款"},
+        ]
+        fc1 = disposal.attention_forecast(notices, [], self.CAL, "2026-12-11")
+        self.assertEqual(fc1["consec"], 2)
+        self.assertTrue(fc1["clause1"])
+        self.assertTrue(fc1["warnTomorrow"])
+        self.assertEqual(fc1["triggersTomorrow"], ["連3"])
+
+        notices_non1 = [
+            {"date": "2026-12-10", "count": 1, "reason": "第三款"},
+            {"date": "2026-12-11", "count": 2, "reason": "第四款"},
+        ]
+        fc2 = disposal.attention_forecast(notices_non1, [], self.CAL, "2026-12-11")
+        self.assertFalse(fc2["clause1"])
+        self.assertFalse(fc2["warnTomorrow"])
+        self.assertTrue(any(t.get("watchConsec3") for t in fc2["nearThresholds"]))
+
+        notices_4 = [
+            {"date": d, "count": i, "reason": "第三款"}
+            for i, d in enumerate(["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"], 1)
+        ]
+        fc4 = disposal.attention_forecast(notices_4, [], self.CAL, "2026-12-11")
+        self.assertEqual(fc4["consec"], 4)
+        self.assertTrue(fc4["warnTomorrow"])
+        self.assertIn("連5", fc4["triggersTomorrow"])
+
+    def test_10d6_and_30d12_boundaries_and_suppression(self):
+        # 4 in 9 days -> nearThresholds, not warnTomorrow; 5 in 9 days -> triggersTomorrow
+        n4 = [{"date": d, "count": 1, "reason": "第二款"} for d in self.CAL[-9::2][:4]]
+        fc4 = disposal.attention_forecast(n4, [], self.CAL, self.CAL[-1])
+        self.assertEqual(fc4["n9"], 4)
+        self.assertFalse(fc4["warnTomorrow"])
+        self.assertTrue(any(t["rule"] == "10日6次" and t["need"] == 2 for t in fc4["nearThresholds"]))
+
+        n5 = [{"date": d, "count": 1, "reason": "第二款"} for d in self.CAL[-9:-1][:5]]
+        fc5 = disposal.attention_forecast(n5, [], self.CAL, self.CAL[-1])
+        self.assertEqual(fc5["n9"], 5)
+        self.assertTrue(fc5["warnTomorrow"])
+        self.assertIn("10日6次", fc5["triggersTomorrow"])
+
+        # 11 in 29 days -> 30日12次
+        n11 = [{"date": d, "count": 1, "reason": "第二款"} for d in self.CAL[-29::2][:11]]
+        fc11 = disposal.attention_forecast(n11, [], self.CAL, self.CAL[-1])
+        self.assertEqual(fc11["n29"], 11)
+        self.assertIn("30日12次", fc11["triggersTomorrow"])
+
+        # Active or upcoming punish suppresses warnTomorrow
+        active_p = [{"announced": "2026-12-09", "start": "2026-12-10", "end": "2026-12-23", "interval": 5}]
+        fc_sup = disposal.attention_forecast(n5, active_p, self.CAL, self.CAL[-1])
+        self.assertTrue(fc_sup["suppressed"])
+        self.assertFalse(fc_sup["warnTomorrow"])
+        self.assertEqual(fc_sup["triggersTomorrow"], [])
+
+    def test_punish_countdown_and_full_delivery(self):
+        self.assertEqual(disposal.business_days_between("2026-12-11", "2026-12-11"), 0)
+        self.assertEqual(disposal.business_days_between("2026-12-11", "2026-12-14"), 1)  # Fri -> Mon
+        self.assertEqual(disposal.business_days_between("2026-12-11", "2026-12-16"), 3)
+
+        p_active = [{"announced": "2026-12-01", "start": "2026-12-02", "end": "2026-12-15",
+                     "measure": "預收款券", "condition": "連續", "interval": 20}]
+        st = disposal.punish_status(p_active, "2026-12-11")
+        self.assertTrue(st["active"])
+        self.assertEqual(st["punishDaysLeft"], 2)
+        self.assertTrue(st["exitSoon"])
+        self.assertTrue(st["preCollect"])
+        self.assertFalse(st["fullDelivery"])
+
+        st_end = disposal.punish_status(p_active, "2026-12-15")
+        self.assertEqual(st_end["punishDaysLeft"], 0)
+        self.assertFalse(st_end["exitSoon"])
+
+        p_up = [{"announced": "2026-12-11", "start": "2026-12-14", "end": "2026-12-28",
+                 "measure": "變更交易方法為全額交割", "condition": "", "interval": 45}]
+        st_up = disposal.punish_status(p_up, "2026-12-11")
+        self.assertFalse(st_up["active"])
+        self.assertEqual(st_up["punishStartsIn"], 1)
+        self.assertTrue(st_up["fullDelivery"])
+        # L2: upcoming disposition is NOT active full-delivery yet
+        self.assertFalse(disposal.is_full_delivery("6166", st_up, set()))
+        st_active = disposal.punish_status(p_up, "2026-12-14")
+        self.assertTrue(st_active["active"])
+        self.assertTrue(disposal.is_full_delivery("6166", st_active, set()))
+        self.assertTrue(disposal.is_full_delivery("1213", None, {"1213"}))
+        self.assertFalse(disposal.is_full_delivery("2330", None, {"1213"}))
+
+        # M1: active disposition followed by later announced disposition -> exitSoon=False, hasNextPunish=True
+        p_chain = [
+            {"announced": "2026-12-01", "start": "2026-12-02", "end": "2026-12-15",
+             "measure": "第一次處置", "condition": "", "interval": 5},
+            {"announced": "2026-12-11", "start": "2026-12-16", "end": "2026-12-30",
+             "measure": "第二次處置", "condition": "", "interval": 20},
+        ]
+        st_chain = disposal.punish_status(p_chain, "2026-12-14")
+        self.assertTrue(st_chain["active"])
+        self.assertEqual(st_chain["punishDaysLeft"], 1)
+        self.assertTrue(st_chain["hasNextPunish"])
+        self.assertFalse(st_chain["exitSoon"])
+
+    def test_duplicate_notice_dates_merge_clause1_and_count(self):
+        notices = [
+            {"date": "2026-12-10", "count": 1, "reason": "第1款"},
+            {"date": "2026-12-11", "count": 2, "reason": "第1款"},
+            {"date": "2026-12-11", "count": 1, "reason": "第2款"},
+        ]
+        fc = disposal.attention_forecast(notices, [], self.CAL, "2026-12-11")
+        self.assertEqual(fc["noticeCount"], 2)
+        self.assertTrue(fc["clause1"])
+        self.assertTrue(fc["warnTomorrow"])
+        self.assertEqual(fc["triggersTomorrow"], ["連3"])
+
+    def test_clause1_streak_non_clause_qualifying_and_reset_after_punish(self):
+        # H1/H2: 第11款 -> 第1款 must NOT fire 連3; 第11款 -> 第1款 -> 第1款 fires 連3 on 3rd day
+        n_mixed = [
+            {"date": "2026-12-09", "count": 1, "reason": "第11款"},
+            {"date": "2026-12-10", "count": 2, "reason": "第1款"},
+        ]
+        fc_mixed = disposal.attention_forecast(n_mixed, [], self.CAL, "2026-12-10")
+        self.assertEqual(fc_mixed["consec"], 1)
+        self.assertEqual(fc_mixed["consec1"], 1)
+        self.assertFalse(fc_mixed["warnTomorrow"])
+
+        n_c1_two = n_mixed + [{"date": "2026-12-11", "count": 3, "reason": "第一款"}]
+        fc_c1_two = disposal.attention_forecast(n_c1_two, [], self.CAL, "2026-12-11")
+        self.assertEqual(fc_c1_two["consec1"], 2)
+        self.assertTrue(fc_c1_two["warnTomorrow"])
+        self.assertEqual(fc_c1_two["triggersTomorrow"], ["連3"])
+
+        # H3: Clause 9-14 notices set noticedToday=True but do NOT count toward 連5/10日6次/30日12次
+        n_non_qual = [
+            {"date": d, "count": i, "reason": "第九款"}
+            for i, d in enumerate(self.CAL[-5:], 1)
+        ]
+        fc_nq = disposal.attention_forecast(n_non_qual, [], self.CAL, self.CAL[-1])
+        self.assertTrue(fc_nq["noticedToday"])
+        self.assertEqual(fc_nq["consec"], 0)
+        self.assertEqual(fc_nq["n9"], 0)
+        self.assertFalse(fc_nq["warnTomorrow"])
+
+        # M2: Completed prior disposition resets 10日6次 / 30日12次 accumulation
+        n_before_and_after = [
+            {"date": d, "count": 1, "reason": "第2款"} for d in self.CAL[-9:-4]
+        ] + [
+            {"date": self.CAL[-1], "count": 1, "reason": "第2款"},
+        ]
+        prior_p = [{"announced": self.CAL[-5], "start": self.CAL[-4], "end": self.CAL[-2], "interval": 5}]
+        fc_reset = disposal.attention_forecast(n_before_and_after, prior_p, self.CAL, self.CAL[-1])
+        self.assertEqual(fc_reset["n9"], 1)
+        self.assertFalse(fc_reset["warnTomorrow"])
+
+
+class TestExchangeTablesV2(Base):
+    def test_t86_and_margin_v2_fields(self):
+        t86 = tables.slim_t86({"fields": TestT86.FIELDS, "data": [TestT86.ROW]})
+        self.assertEqual(t86["_v"], 2)
+        self.assertEqual(t86["dealerSplit"]["2327"], [-1106097, -438467])
+
+        # Short fixture (13 cols, missing short_quota & note) yields None gracefully
+        short_mg = {"tables": [{
+            "fields": ["代號", "名稱", "買進", "賣出", "現金償還", "前日餘額", "今日餘額",
+                       "次一營業日限額", "買進", "賣出", "現券償還", "前日餘額", "今日餘額"],
+            "data": [["2327", "國巨*", "1", "2", "0", "51,866", "51,740",
+                      "514,682", "57", "26", "0", "391", "360"]],
+        }]}
+        mg = tables.slim_margin(short_mg)
+        self.assertEqual(mg["_v"], 2)
+        self.assertEqual(mg["rows"], {"2327": [51866, 51740]})
+        self.assertEqual(mg["credit"]["2327"], [514682, 391, 360, None, None])
+
+    def test_tpex_margin_summary_and_credit(self):
+        payload = {"tables": [{
+            "fields": ["代號", "名稱", "前資餘額(張)", "資買", "資賣", "現償", "資餘額",
+                       "資屬證金", "資使用率(%)", "資限額", "前券餘額(張)", "券賣", "券買",
+                       "券償", "券餘額", "券屬證金", "券使用率(%)", "券限額", "資券相抵(張)", "備註"],
+            "data": [["6488", "環球晶", "13,977", "10", "5", "0", "13,982", "0", "10.0", "100,000",
+                      "200", "30", "10", "0", "220", "0", "1.0", "20,000", "5", "*"]],
+            "summary": [["", "融資金(仟元)", "10,000,000", "100", "50", "0", "10,543,200"]],
+        }]}
+        out = tables.slim_tpex_margin(payload)
+        self.assertEqual(out["_v"], 2)
+        self.assertEqual(out["rows"], {"6488": [13977, 13982]})
+        self.assertEqual(out["credit"]["6488"], [100000, 200, 220, 20000, "*"])
+        self.assertAlmostEqual(out["marketMarginYi"], 105.43)
+
+    def test_sbl_dynamic_unit_shares_vs_lots(self):
+        twse_shares = {
+            "fields": ["代號", "名稱", "前日餘額", "賣出", "買進", "現券", "今日餘額", "次一營業日限額",
+                       "前日餘額", "當日賣出", "當日還券", "當日調整", "當日餘額", "次一營業日可限額", "備註"],
+            "data": [["2330", "台積電", "0", "0", "0", "0", "0", "0", "5,000,000", "1,234,000", "0", "0", "6,000,000", "50,000,000", ""]],
+        }
+        out_tw = tables.slim_twse_sbl(twse_shares)
+        self.assertEqual(out_tw["rows"]["2330"], [1234, 6000, 50000])
+
+        tpex_lots = {"stat": "ok", "tables": [{
+            "fields": ["股票代號", "股票名稱", "前日餘額(張)", "當日賣出(張)", "當日餘額(張)", "次一營業日可借券賣出限額(張)"],
+            "data": [["6488", "環球晶", "100", "25", "125", "1,000"]],
+        }]}
+        out_tp = tables.slim_tpex_sbl(tpex_lots)
+        self.assertEqual(out_tp["rows"]["6488"], [25, 125, 1000])
+
+    def test_daytrade_and_qfii(self):
+        dt = {"tables": [
+            {"fields": ["當日沖銷交易總成交股數", "當日沖銷交易總成交股數占市場比重%"],
+             "data": [["1,000,000", "31.24%"]]},
+            {"fields": ["證券代號", "證券名稱", "暫停", "當日沖銷交易成交股數"],
+             "data": [["2330", "台積電", "", "12,345,000"]]},
+        ]}
+        out_dt = tables.slim_twse_daytrade(dt)
+        self.assertAlmostEqual(out_dt["marketPct"], 31.24)
+        self.assertEqual(out_dt["rows"]["2330"], 12345)
+
+        qfii = {"stat": "ok", "tables": [{
+            "fields": ["排行", "代號", "名稱", "發行股數(A)", "僑外資及陸資持股比率(E=C/A)", "法令投資上限比率(F)"],
+            "data": [["1", "6488", "環球晶", "400,000", "45.67%", "100.00%"]],
+        }]}
+        self.assertEqual(tables.slim_tpex_qfii(qfii)["rows"], {"6488": [45.67, 100.0]})
+
+    def test_tpex_index_bfiamu_altered_and_sectors(self):
+        idx = {"stat": "ok", "tables": [{
+            "fields": ["日期", "成交張數", "金額（仟元）", "筆數", "櫃買指數", "漲/跌"],
+            "data": [["115/12/08", "100", "12,345,600", "10", "256.78", "+1.2"]],
+        }]}
+        self.assertEqual(tables.slim_tpex_index(idx)["rows"], {"2026-12-08": [256.78, 123.46]})
+
+        bf = {"fields": ["分類指數名稱", "成交股數", "成交金額", "成交筆數", "漲跌指數"],
+              "data": [["半導體類指數", "1000", "25,000,000,000", "10", "+12.5"]]}
+        self.assertEqual(tables.slim_bfiamu(bf)["rows"], {"半導體類指數": [250.0, 12.5]})
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(tables.time, "sleep", lambda *_: None):
+            # Seed altered snapshot caches & test rebuild_only fallback
+            fetch_data.write_atomic(
+                fetch_data._cache_path("TWSE_ALTERED", "20261208"),
+                json.dumps({"_fetchedOn": "2026-12-08", "codes": ["1213"]}),
+            )
+            fetch_data.write_atomic(
+                fetch_data._cache_path("TPEX_ALTERED", "20261208"),
+                json.dumps({"_fetchedOn": "2026-12-08", "codes": ["5381"]}),
+            )
+            self.assertEqual(tables.fetch_altered_snapshot("20261209", rebuild_only=True), {"1213", "5381"})
+
+            # Test sector_map + ETF & None fallbacks
+            fetch_data.write_atomic(
+                fetch_data._cache_path("MOPS_CORP", "sectors"),
+                json.dumps({"_fetchedOn": "2026-12-08", "sectors": {"2330": "半導體業"}}),
+            )
+            smap = tables.fetch_sector_map(rebuild_only=True)
+            self.assertEqual(tables.sector_for("2330", smap), "半導體業")
+            self.assertEqual(tables.sector_for("0050", smap), "ETF")
+            self.assertIsNone(tables.sector_for("9999", smap))
+
+    def test_altered_none_fallback_unrecognized_headers_and_ohlc_merge(self):
+        import tempfile
+        from datetime import date as dt_date
+        from unittest.mock import MagicMock
+
+        # M4: neither cache nor live -> returns None (not empty set)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetch_data, "RAW_DIR", tmp):
+            self.assertIsNone(tables.fetch_altered_snapshot("20261209", rebuild_only=True))
+
+        # L3: unrecognized non-empty headers raise ValueError
+        for fn, bad in (
+            (tables.slim_twse_sbl, {"fields": ["未知1", "未知2"], "data": [["a", "b"]]}),
+            (tables.slim_twse_daytrade, {"tables": [{"fields": ["未知1"], "data": [["a"]]}]}),
+            (tables.slim_twse_qfii, {"fields": ["未知1", "未知2"], "data": [["a", "b"]]}),
+            (tables.slim_tpex_index, {"tables": [{"fields": ["未知1"], "data": [["a"]]}]}),
+            (tables.slim_bfiamu, {"fields": ["未知1"], "data": [["a"]]}),
+        ):
+            with self.assertRaises(ValueError):
+                fn(bad)
+
+        # H1: fetch_tpex_index_ohlc merges historical rows across snapshots
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(tables.time, "sleep", lambda *_: None):
+            snap1 = [{"Date": "20261201", "Open": "250", "High": "252", "Low": "249", "Close": "251"}]
+            snap2 = [{"Date": "20261202", "Open": "251", "High": "255", "Low": "250", "Close": "254"}]
+            with patch.object(fetch_data.SESSION, "get", return_value=MagicMock(
+                    status_code=200, text=json.dumps(snap1))):
+                r1 = tables.fetch_tpex_index_ohlc(today=dt_date(2026, 12, 1))
+            self.assertIn("2026-12-01", r1)
+            with patch.object(fetch_data.SESSION, "get", return_value=MagicMock(
+                    status_code=200, text=json.dumps(snap2))):
+                r2 = tables.fetch_tpex_index_ohlc(today=dt_date(2026, 12, 2))
+            self.assertEqual(sorted(r2.keys()), ["2026-12-01", "2026-12-02"])
+
+            # L4: fetch_sector_map only stamps _fetchedOn when both exchanges succeed
+            tw_resp = MagicMock(status_code=200, text=json.dumps([{"公司代號": "2330", "產業別": "24"}]))
+            tp_err = OSError("tpex down")
+            with patch.object(fetch_data.SESSION, "get", side_effect=[tw_resp] + [tp_err] * fetch_data.MAX_RETRIES), \
+                 patch.object(tables, "_tpex_families", {}), patch("sys.stderr"):
+                got = tables.fetch_sector_map(today=dt_date(2026, 12, 2))
+            self.assertEqual(got["2330"], "半導體業")
+            saved = fetch_data.read_cache(fetch_data._cache_path("MOPS_CORP", "sectors"))
+            self.assertNotIn("_fetchedOn", saved)
+            self.assertEqual(saved.get("_twseOn"), "2026-12-02")
+
+        # Quote refs extraction (ex-dividend reference price)
+        q_tw = {"tables": [{"fields": ["證券代號", "證券名稱", "成交股數", "開盤價", "最高價", "最低價", "收盤價", "漲跌(+/-)", "漲跌價差"],
+                            "data": [["2330", "台積電", "1000000", "995", "1005", "990", "1000", "+", "5.00"],
+                                     ["1101", "台泥", "100000", "30", "30", "30", "30", "X", "0.00"]]}]}
+        slim_q = tables.slim_quotes(q_tw)
+        self.assertEqual(slim_q["refs"], {"2330": 995.0})
+        self.assertEqual(slim_q["xCodes"], ["1101"])
 
 
 if __name__ == "__main__":

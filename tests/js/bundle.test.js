@@ -19,7 +19,9 @@ const DIST = path.join(ROOT, "dist");
 // Each bundle and everything bundle.py inlines into it: the page plus every
 // local <script src> it loads, so a change to any of them invalidates the build.
 const BUNDLES = [["taiex-today-standalone.html", "index.html"],
+                 ["taiex-market-standalone.html", "market.html"],
                  ["taiex-atlas-standalone.html", "drawdown.html"]];
+const OPTIONAL = new Set(["data/margin-call.js", "data/screener.js", "data/market-pulse.js"]);
 const sourcesOf = page => {
   const html = fs.readFileSync(path.join(WEB, page), "utf8");
   return [page, ...[...html.matchAll(/<script src="((?!https?:)[^"]+)"/g),
@@ -46,7 +48,9 @@ module.exports = {
       for (const rel of sourcesOf(page)) {
         const src = path.join(WEB, rel);
         if (!fs.existsSync(src)) {
-          t.ok(`${rel} exists`, false, `referenced by ${page} but missing`);
+          if (!OPTIONAL.has(rel)) {
+            t.ok(`${rel} exists`, false, `referenced by ${page} but missing`);
+          }
           continue;
         }
         const age = (mtime(src) - built) / 1000;

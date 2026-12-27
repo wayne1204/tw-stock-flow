@@ -372,6 +372,7 @@ module.exports = {
     await untrustedAndStopped(t);
     await mopsFlow(t, fx);
     await valuationAndAlertFlow(t);
+    await p0FeaturesAndFallbackFlow(t);
   }
 };
 
@@ -900,5 +901,273 @@ async function valuationAndAlertFlow(t) {
     } finally {
       dom2.window.close();
     }
+  }
+}
+
+async function p0FeaturesAndFallbackFlow(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  vc.on("error", (...a) => errors.push(a.join(" ")));
+
+  const fx = fixture(80);
+  const D = fx.stock.daily;
+  const last = D[D.length - 1];
+  const prev = D[D.length - 2];
+
+  // Stock 9999: active disposition ending in 2 weekdays + fullDelivery + R2/R3 daily fields + MOPS
+  const endDt = new Date(Date.parse(last.date + "T00:00:00Z") + 2 * 864e5);
+  while (endDt.getUTCDay() === 0 || endDt.getUTCDay() === 6) endDt.setUTCDate(endDt.getUTCDate() + 1);
+  const endIso = endDt.toISOString().slice(0, 10);
+  fx.stock.punishes = [{
+    announced: prev.date, start: prev.date, end: endIso,
+    measure: "分盤交易", condition: "連續注意", interval: 5
+  }];
+  fx.stock.fullDelivery = true;
+  fx.stock.sector = "半導體業";
+  D.forEach((r, i) => {
+    r.dealerProp = 15 + i;
+    r.dealerHedge = -5;
+    r.marginQuota = 10000;
+    r.shortBalance = 1200 + i;
+    r.shortChange = 30;
+    r.shortQuota = 5000;
+    r.sblShortBalance = 4500 + i;
+    r.sblShortSell = 180;
+    r.dayTradeLots = 350;
+    r.dayTradePct = 34.5;
+    r.foreignHoldPct = 71.25 + i * 0.01;
+    r.fullDelivery = i === D.length - 1;
+  });
+
+  // Stock 7777: warnTomorrow ("明日再注意即處置") without active disposition, no MOPS
+  // Also verifies non-notice asOf + duplicate same-date notices still trigger 10日6次 when 5 distinct days exist in trailing 9 sessions.
+  const warnDaily = fx.other.daily.map((r, i) => ({
+    ...r,
+    dayTradeLots: i < 50 ? 250 : r.dayTradeLots,
+    dayTradePct: i < 50 ? +(250 / r.volume * 100).toFixed(2) : r.dayTradePct
+  }));
+  const warnStock = {
+    ...fx.other,
+    code: "7777",
+    name: "警戒股",
+    daily: warnDaily,
+    notices: [
+      { date: D[D.length - 8].date, count: 1, reason: "第四款注意" },
+      { date: D[D.length - 7].date, count: 2, reason: "第四款注意" },
+      { date: D[D.length - 6].date, count: 3, reason: "第四款注意" },
+      { date: D[D.length - 6].date, count: 3, reason: "重複同日注意" },
+      { date: D[D.length - 4].date, count: 4, reason: "第四款注意" },
+      { date: prev.date, count: 5, reason: "第四款注意" }
+    ],
+    punishes: []
+  };
+  const warnConsecStock = {
+    ...fx.other,
+    code: "7778",
+    name: "連三警戒",
+    daily: fx.other.daily.map(r => ({ ...r })),
+    notices: [
+      { date: prev.date, count: 1, reason: "第一款漲幅異常" },
+      { date: last.date, count: 2, reason: "第一款漲幅異常" }
+    ],
+    punishes: [],
+    disposalForecast: {
+      warnTomorrow: true, consec: 2, n10: 2, n30: 2,
+      triggers: ["連3"],
+      nearThresholds: [{ rule: "連3（第1款）", current: 2, target: 3, need: 1 }]
+    }
+  };
+  // Stock 7779: upcoming disposition (announced <= d < start) suppresses 明日再注意即處置;
+  // also tests prior completed disposition reset, non-Clause 1-8 exclusion, and consec1 vs consec.
+  const upcomingSuppressed = {
+    ...fx.other,
+    code: "7779",
+    name: "預告處置股",
+    daily: fx.other.daily.map(r => ({ ...r })),
+    notices: [
+      { date: prev.date, count: 1, reason: "第一款漲幅異常" },
+      { date: last.date, count: 2, reason: "第一款漲幅異常" }
+    ],
+    punishes: [
+      { announced: prev.date, start: "2099-01-05", end: "2099-01-16", measure: "預告處置", condition: "連三", interval: 5 }
+    ]
+  };
+  // Stock 7780: prior completed disposition resets prior notices, Clause 4+1 does not trigger consec1>=2,
+  // and non-qualifying notice without 第[一..八]款 does not count toward thresholds.
+  const resetAndClauseStock = {
+    ...fx.other,
+    code: "7780",
+    name: "重置測試",
+    daily: fx.other.daily.map(r => ({ ...r })),
+    notices: [
+      { date: D[D.length - 12].date, count: 1, reason: "第一款" },
+      { date: D[D.length - 11].date, count: 2, reason: "第一款" },
+      { date: D[D.length - 10].date, count: 3, reason: "第一款" },
+      { date: D[D.length - 9].date, count: 4, reason: "第一款" },
+      { date: D[D.length - 8].date, count: 5, reason: "第一款" },
+      // After completed punish ends at D[D.length - 7], only 1 Clause-4 + 1 Clause-1 + 1 non-qualifying notice
+      { date: D[D.length - 4].date, count: 1, reason: "未列款次之一般注意" },
+      { date: prev.date, count: 1, reason: "第四款週轉率過高" },
+      { date: last.date, count: 2, reason: "第一款漲幅異常" }
+    ],
+    punishes: [
+      { announced: D[D.length - 10].date, start: D[D.length - 9].date, end: D[D.length - 7].date, measure: "已期滿", condition: "連五", interval: 5 }
+    ]
+  };
+  // Stock 7781: active disposition + later announced disposition extending past end -> 接續處置
+  const nextPunishViaArray = {
+    ...fx.other,
+    code: "7781",
+    name: "接續陣列",
+    daily: fx.other.daily.map(r => ({ ...r })),
+    punishes: [
+      { announced: prev.date, start: prev.date, end: last.date, measure: "第一次處置", condition: "連三", interval: 5 },
+      { announced: last.date, start: "2099-01-05", end: "2099-01-16", measure: "第二次處置", condition: "再注意", interval: 20 }
+    ]
+  };
+  // Stock 7782: active disposition with cached disposalForecast.hasNextPunish: true -> 接續處置
+  const nextPunishViaForecast = {
+    ...fx.other,
+    code: "7782",
+    name: "接續預報",
+    daily: fx.other.daily.map(r => ({ ...r })),
+    punishes: [
+      { announced: prev.date, start: prev.date, end: endIso, measure: "第一次處置", condition: "連三", interval: 5 }
+    ],
+    disposalForecast: { warnTomorrow: false, punishDaysLeft: 1, hasNextPunish: true, triggers: [], nearThresholds: [] }
+  };
+  fx.list.push(
+    { code: "7777", name: "警戒股", end: warnStock.end, tracked: false },
+    { code: "7778", name: "連三警戒", end: warnConsecStock.end, tracked: false },
+    { code: "7779", name: "預告處置股", end: upcomingSuppressed.end, tracked: false },
+    { code: "7780", name: "重置測試", end: resetAndClauseStock.end, tracked: false },
+    { code: "7781", name: "接續陣列", end: nextPunishViaArray.end, tracked: false },
+    { code: "7782", name: "接續預報", end: nextPunishViaForecast.end, tracked: false }
+  );
+
+  let html = buildHtml(fx);
+  html = html.replace(
+    `window.STOCK_DATA={"${fx.stock.code}":`,
+    `window.STOCK_DATA={"${warnStock.code}":${JSON.stringify(warnStock)},"${warnConsecStock.code}":${JSON.stringify(warnConsecStock)},"${upcomingSuppressed.code}":${JSON.stringify(upcomingSuppressed)},"${resetAndClauseStock.code}":${JSON.stringify(resetAndClauseStock)},"${nextPunishViaArray.code}":${JSON.stringify(nextPunishViaArray)},"${nextPunishViaForecast.code}":${JSON.stringify(nextPunishViaForecast)},"${fx.stock.code}":`
+  );
+
+  const dom = new JSDOM(html, {
+    runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/stock.html"
+  });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(1200);
+    const kpis = [...doc.querySelectorAll("#kpis .kpi")];
+    t.eq("[P0 stock] #kpis preserves 8 cards and none start with 自營商",
+      [kpis.length, kpis.some(k => k.querySelector(".k").textContent.startsWith("自營商"))],
+      [8, false]);
+    t.ok("[P0 stock] header badges include 全額交割, 處置 countdown, and disposal link",
+      !!doc.querySelector("#alert-badges .alert-bdg.full-delivery") &&
+      /倒數 \d+ 日出關/.test(doc.querySelector("#alert-badges .alert-bdg.punish").textContent) &&
+      doc.querySelector("#alert-badges a.alert-link").getAttribute("href") === "market.html#disposal",
+      doc.getElementById("alert-badges").innerHTML);
+
+    const extra = doc.getElementById("kpis-extra");
+    t.ok("[P0 stock] #kpis-extra reveals with 5 R2/R3 secondary tiles",
+      !extra.hidden && extra.querySelectorAll(".kpi").length === 5 &&
+      extra.textContent.includes("自營買賣超（自行 / 避險）") &&
+      extra.textContent.includes("券資比") &&
+      extra.textContent.includes("融資使用率") &&
+      extra.textContent.includes("借券賣出") &&
+      extra.textContent.includes("外資持股比率"));
+
+    const mopsJump = doc.querySelector('#qbar-jump a[href="#mops"]');
+    t.eq("[P0 stock] #qbar-jump #mops is visible when MOPS panel has content",
+      [!doc.getElementById("mops").hidden, mopsJump && mopsJump.hidden], [true, false]);
+
+    const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+    t.eq("[P0 stock] default panel toggles yield 9 panels", chart.getOption().grid.length, 9);
+    doc.querySelector('#panel-toggles button[data-pg="credit"]').click();
+    t.eq("[P0 stock] toggling credit expands chart to 11 panels (CREDIT + SBL)",
+      chart.getOption().grid.length, 11);
+    doc.querySelector('#panel-toggles button[data-pg="qfii"]').click();
+    t.eq("[P0 stock] toggling qfii expands chart to 12 panels",
+      chart.getOption().grid.length, 12);
+    doc.querySelector('#panel-toggles button[data-pg="credit"]').click();
+    doc.querySelector('#panel-toggles button[data-pg="qfii"]').click();
+    t.eq("[P0 stock] toggling credit & qfii off restores 9 panels",
+      chart.getOption().grid.length, 9);
+
+    // Switch to 7778 (cached 連3 disposalForecast)
+    window.location.hash = "#7778";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(150);
+    const warnBdg = doc.querySelector("#alert-badges .alert-bdg.warn-dispose");
+    t.ok("[P0 stock] 明日再注意即處置 badge renders with trigger thresholds",
+      warnBdg && warnBdg.textContent.includes("明日再注意即處置（連3）"),
+      warnBdg && warnBdg.textContent);
+
+    // Switch to 7777 (non-notice asOf + duplicate same-date notice -> 10日6次 + no MOPS + split weekly dayTradePct)
+    window.location.hash = "#7777";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(150);
+    const warn10Bdg = doc.querySelector("#alert-badges .alert-bdg.warn-dispose");
+    t.ok("[P0 stock] attentionForecast triggers 10日6次 even when asOf is not a notice day (deduping same-date notices)",
+      warn10Bdg && warn10Bdg.textContent.includes("明日再注意即處置（10日6次）"),
+      warn10Bdg && warn10Bdg.textContent);
+    t.eq("[P0 stock] #qbar-jump #mops hides when #mops is hidden",
+      [doc.getElementById("mops").hidden, mopsJump && mopsJump.hidden], [true, true]);
+
+    // Regression: weekly dayTradePct across split uses unrescaled raw volume
+    doc.querySelector('#panel-toggles button[data-pg="credit"]').click();
+    doc.querySelector('#seg-kperiod button[data-v="W"]').click();
+    const wkDtSer = chart.getOption().series.find(s => s.name === "當沖比");
+    const preSplitMon = warnDaily.findIndex((r, i) => i + 4 < 50 && new Date(r.date + "T00:00:00Z").getUTCDay() === 1);
+    const wkIdx = chart.getOption().xAxis[0].data.indexOf(warnDaily[preSplitMon + 4].date);
+    const rawVolSum = warnDaily.slice(preSplitMon, preSplitMon + 5).reduce((a, r) => a + r.volume, 0);
+    const expectedRawDtPct = +(250 * 5 / rawVolSum * 100).toFixed(2);
+    t.ok("[P0 stock] weekly dayTradePct across split uses unrescaled raw volume",
+      wkDtSer && Math.abs(wkDtSer.data[wkIdx] - expectedRawDtPct) < 0.02,
+      `got ${wkDtSer && wkDtSer.data[wkIdx]}, want ${expectedRawDtPct} (rescaled would be ~${(expectedRawDtPct * 2).toFixed(2)})`);
+    doc.querySelector('#seg-kperiod button[data-v="D"]').click();
+    doc.querySelector('#panel-toggles button[data-pg="credit"]').click();
+
+    // Switch to 7779: upcoming disposition (announced <= d < start) shows 即將處置 and suppresses 明日再注意即處置
+    window.location.hash = "#7779";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(150);
+    t.ok("[P0 stock] upcoming disposition shows 即將處置 and suppresses 明日再注意即處置",
+      !!doc.querySelector("#alert-badges .alert-bdg.punish") &&
+      doc.querySelector("#alert-badges .alert-bdg.punish").textContent.includes("即將處置 5分盤 · 01/05 起") &&
+      !doc.querySelector("#alert-badges .alert-bdg.warn-dispose"),
+      doc.getElementById("alert-badges").innerHTML);
+
+    // Switch to 7780: prior completed disposition resets count, non-Clause 1-8 excluded, Clause 4+1 has consec1=1 (<2)
+    window.location.hash = "#7780";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(150);
+    t.ok("[P0 stock] prior completed punish reset + Clause 4+1 (consec1=1) does not trigger 明日再注意即處置",
+      !doc.querySelector("#alert-badges .alert-bdg.warn-dispose") &&
+      !!doc.querySelector("#alert-badges .alert-bdg.notice"),
+      doc.getElementById("alert-badges").innerHTML);
+
+    // Switch to 7781 & 7782: active disposition with next punishment shows 接續處置 instead of countdown / 明日出關
+    for (const code of ["7781", "7782"]) {
+      window.location.hash = `#${code}`;
+      window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+      await sleep(150);
+      const bdg = doc.querySelector("#alert-badges .alert-bdg.punish");
+      t.ok(`[P0 stock ${code}] active punish with next punish shows 接續處置 instead of countdown`,
+        bdg && bdg.textContent.includes("接續處置") &&
+        !/倒數|明日出關/.test(bdg.textContent),
+        bdg && bdg.textContent);
+    }
+
+    // Switch to legacy 8888 (no R2/R3 fields)
+    window.location.hash = "#8888";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(150);
+    t.ok("[P0 stock] legacy stock hides #kpis-extra cleanly",
+      doc.getElementById("kpis-extra").hidden && doc.getElementById("kpis-extra").innerHTML === "");
+    t.eq("[P0 stock] zero errors", errors, []);
+  } finally {
+    window.close();
   }
 }

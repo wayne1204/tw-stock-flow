@@ -22,6 +22,8 @@ import os
 import time
 from datetime import datetime
 
+import disposal
+import exchange_tables as tables
 import fetch_data as fd
 import stock_files as files
 
@@ -41,6 +43,13 @@ COLS = [
     "cap",                                  # market cap, 億
     "pe", "pb", "yield",                    # valuation (PE, PB, dividend yield %)
     "notice", "punish", "punishEnd",        # latest-session notice count, active disposition interval & end
+    "dp1", "dh1",                           # dealer prop / hedge (lots)
+    "sBal", "sQuota", "mQuota",             # short balance, short quota, margin quota (lots)
+    "shortMarginRatio", "marginUtilPct",    # 券資比 %, 融資使用率 %
+    "sblBal", "sblSell",                    # securities lending short-sale balance & daily sell (lots)
+    "dayTradePct", "fHoldPct",              # day-trade %, foreign shareholding %
+    "sector", "ampPct", "turnoverRate", "newHigh",  # official sector, amplitude %, turnover %, 250/60/20d high
+    "fullDelivery", "warnDispose", "disposeTriggers", "punishDaysLeft", "hasNextPunish",  # disposal forecast & full-delivery
 ]
 
 PRICE = ("open", "high", "low", "close")
@@ -114,11 +123,39 @@ def _r(v, d=2):
     return round(v, d) if d else int(round(v))
 
 
-def summarize(s):
-    """One stock dict (as stock_files writes it) -> {col: value}, or None with no sessions."""
-    rows = restored_tail(s)
+def _new_high_window(rows):
+    """
+    Return 250, 60, 20, or None when the latest restored session clears the
+    prior (win - 1) sessions' restored peak (using high if present, else close).
+    """
     if not rows:
         return None
+    last = rows[-1]
+    close = last.get("close")
+    if close is None or close <= 0:
+        return None
+    today_hi = last.get("high") if last.get("high") is not None else close
+    for win in (250, 60, 20):
+        if len(rows) < win:
+            continue
+        priors = [
+            (r.get("high") if r.get("high") is not None else r.get("close"))
+            for r in rows[-win:-1]
+        ]
+        valid = [p for p in priors if p is not None]
+        if len(valid) < max(1, (win - 1) * 4 // 5):
+            continue
+        if today_hi > max(valid) + 1e-6:
+            return win
+    return None
+
+
+def summarize(s, calendar=None, sector_map=None, altered_codes=None):
+    """One stock dict (as stock_files writes it) -> {col: value}, or None with no sessions."""
+    rows_long = restored_tail(s, 251)
+    if not rows_long:
+        return None
+    rows = rows_long[-TAIL:]
     last = rows[-1]
     close = last.get("close")
     back = lambda n: rows[-1 - n].get("close") if len(rows) > n else None  # noqa: E731
@@ -130,6 +167,9 @@ def summarize(s):
 
     bal = last.get("marginBalance")
     bal5 = rows[-6].get("marginBalance") if len(rows) > 5 else None
+    m_quota = last.get("marginQuota")
+    s_bal = last.get("shortBalance")
+    s_quota = last.get("shortQuota")
 
     holders = s.get("holders") or []
     h1 = holders[-1] if holders else {}
@@ -140,22 +180,60 @@ def summarize(s):
     notice_rec = next((n for n in reversed(s.get("notices") or []) if n.get("date") == last_date), None)
     notice_cnt = (notice_rec.get("count") or 1) if notice_rec else None
     punishes = s.get("punishes") or []
-    active_p = [p for p in punishes if (p.get("start") or "") <= last_date <= (p.get("end") or "")]
-    if active_p:
-        punish_rec = max(active_p, key=lambda p: (p.get("start") or "", p.get("announced") or "", p.get("interval") or 0))
-    else:
-        upcoming = [p for p in punishes if p.get("announced") == last_date]
-        punish_rec = max(upcoming, key=lambda p: (p.get("start") or "", p.get("announced") or "", p.get("interval") or 0)) if upcoming else None
+    p_st = disposal.punish_status(punishes, last_date)
     # 0 marks an active/announced disposition whose matching interval was not parsed;
     # None means no disposition.
-    punish_iv = (punish_rec.get("interval") or 0) if punish_rec else None
-    punish_end = punish_rec.get("end") if punish_rec else None
+    punish_iv = (p_st["punishInterval"] or 0) if p_st else None
+    punish_end = p_st["punishEnd"] if p_st else None
+    punish_days_left = p_st["punishDaysLeft"] if (p_st and p_st["active"]) else None
+
+    if calendar is None and last_date == s.get("end") and isinstance(s.get("disposalForecast"), dict):
+        fc = s["disposalForecast"]
+        triggers = fc.get("triggers") if fc.get("triggers") is not None else fc.get("triggersTomorrow") or []
+    else:
+        cal = calendar if calendar is not None else [r["date"] for r in (s.get("daily") or []) if r.get("date")]
+        fc = disposal.attention_forecast(s.get("notices") or [], punishes, cal, last_date)
+        triggers = fc["triggersTomorrow"]
+    warn_dispose = 1 if fc.get("warnTomorrow") else 0
+    dispose_triggers = ",".join(triggers) if triggers else None
+    active_p_rec = p_st["record"] if (p_st and p_st["active"]) else None
+    is_fd = bool(
+        last.get("fullDelivery")
+        or (last_date == s.get("end") and s.get("fullDelivery"))
+        or disposal.is_full_delivery(s["code"], active_p_rec, altered_codes if last_date == s.get("end") else None)
+    )
+
+    prev_close = back(1)
+    high, low = last.get("high"), last.get("low")
+    amp_pct = (
+        round((high - low) / prev_close * 100, 2)
+        if (high is not None and low is not None and prev_close is not None and prev_close > 0)
+        else None
+    )
+    total_lots = files.latest_lots(s)
+    vol = last.get("volume")
+    turnover_rate = (
+        round(vol / total_lots * 100, 2)
+        if (vol is not None and total_lots is not None and total_lots > 0)
+        else None
+    )
+    short_margin_ratio = (
+        round(s_bal / bal * 100, 2)
+        if (bal is not None and bal > 0 and s_bal is not None)
+        else None
+    )
+    margin_util_pct = (
+        round(bal / m_quota * 100, 2)
+        if (m_quota is not None and m_quota > 0 and bal is not None)
+        else None
+    )
+    sector = s.get("sector") if s.get("sector") is not None else tables.sector_for(s["code"], sector_map)
 
     return {
         "code": s["code"], "name": s.get("name") or s["code"],
         "otc": 1 if s.get("exchange") == "TPEx" else 0, "tracked": 1 if s.get("tracked") else 0,
-        "close": _r(close), "chgPct": _pct(close, back(1)),
-        "volume": _r(last.get("volume"), 0), "avgVol20": _r(avg_vol, 0),
+        "close": _r(close), "chgPct": _pct(close, prev_close),
+        "volume": _r(vol, 0), "avgVol20": _r(avg_vol, 0),
         "ret5": _pct(close, back(5)), "ret20": _pct(close, back(20)),
         "ma20Pct": _pct(close, ma20),
         "f1": _r(last.get("foreign"), 0), "f5": _r(_sum(rows[-5:], "foreign"), 0),
@@ -171,7 +249,7 @@ def summarize(s):
         "hChgPct": _pct(h1.get("holders"), h0.get("holders")),
         "big400Pct": big,
         "big400Chg": _r(big - h0["big400Pct"]) if big is not None and h0.get("big400Pct") is not None else None,
-        "totalLots": _r(files.latest_lots(s), 0),
+        "totalLots": _r(total_lots, 0),
         "cap": files.market_cap(s),
         "pe": _r(last.get("pe")),
         "pb": _r(last.get("pb")),
@@ -179,17 +257,41 @@ def summarize(s):
         "notice": notice_cnt,
         "punish": punish_iv,
         "punishEnd": punish_end,
+        "dp1": _r(last.get("dealerProp"), 0),
+        "dh1": _r(last.get("dealerHedge"), 0),
+        "sBal": _r(s_bal, 0),
+        "sQuota": _r(s_quota, 0),
+        "mQuota": _r(m_quota, 0),
+        "shortMarginRatio": short_margin_ratio,
+        "marginUtilPct": margin_util_pct,
+        "sblBal": _r(last.get("sblShortBalance"), 0),
+        "sblSell": _r(last.get("sblShortSell"), 0),
+        "dayTradePct": _r(last.get("dayTradePct")),
+        "fHoldPct": _r(last.get("foreignHoldPct")),
+        "sector": sector,
+        "ampPct": amp_pct,
+        "turnoverRate": turnover_rate,
+        "newHigh": _new_high_window(rows_long),
+        "fullDelivery": 1 if is_fd else 0,
+        "warnDispose": warn_dispose,
+        "disposeTriggers": dispose_triggers,
+        "punishDaysLeft": punish_days_left,
+        "hasNextPunish": 1 if (p_st and p_st.get("hasNextPunish")) else 0,
     }
 
 
 class Screener:
     """Collects a row per stock, fed one stock at a time, then writes the newest session's."""
 
-    def __init__(self):
+    def __init__(self, calendar=None, sector_map=None, altered_codes=None):
         self.rows = []          # (end date, row dict)
+        self.calendar = calendar
+        self.sector_map = sector_map
+        self.altered_codes = altered_codes
 
     def add(self, s):
-        row = summarize(s)
+        row = summarize(s, calendar=self.calendar, sector_map=self.sector_map,
+                        altered_codes=self.altered_codes)
         if row:
             self.rows.append((s["daily"][-1]["date"], row))
 
@@ -214,7 +316,9 @@ def main():
     if not os.path.isdir(files.OUT_DIR) or not files.built_codes():
         raise SystemExit("ERROR: no built stocks; run pipeline/fetch_stocks.py first.")
     t0 = time.time()
-    sc = Screener()
+    sector_map = tables.fetch_sector_map(rebuild_only=True)
+    altered_codes = tables.fetch_altered_snapshot(rebuild_only=True)
+    sc = Screener(sector_map=sector_map, altered_codes=altered_codes)
     for code in files.built_codes():
         s = files.load_previous(code)
         if s.get("daily"):

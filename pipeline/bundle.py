@@ -26,7 +26,7 @@ CDN_RE = re.compile(r'<script src="(https://cdn\.jsdelivr\.net/[^"]+)"[^>]*></sc
 STYLE_RE = re.compile(r'<link rel="stylesheet" href="((?!https?:)[^"]+)">')
 LOCAL_RE = re.compile(r'<script src="((?!https?:)[^"]+)"></script>')
 # Scripts a page runs without (it shows — instead): dropped when not built.
-OPTIONAL = {"data/margin-call.js", "data/screener.js"}
+OPTIONAL = {"data/margin-call.js", "data/screener.js", "data/market-pulse.js"}
 
 
 def read(path):
@@ -72,6 +72,7 @@ def echarts_source(url):
 # page -> standalone file. The correction-analysis page keeps the original
 # bundle name; the daily dashboard gets its own.
 PAGES = [("index.html", "taiex-today-standalone.html"),
+         ("market.html", "taiex-market-standalone.html"),
          ("drawdown.html", "taiex-atlas-standalone.html")]
 
 

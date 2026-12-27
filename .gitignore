@@ -14,6 +14,8 @@ web/data/market-backtest-*.js
 web/data/margin-call.js
 # One row per stock for screener.html (pipeline/screener.py)
 web/data/screener.js
+# Market pulse aggregates for market.html (pipeline/market_pulse.py)
+web/data/market-pulse.js
 
 # Build artifacts of the fetcher
 fetch.log

@@ -60,8 +60,10 @@ import sys
 import time
 from datetime import date, datetime
 
+import disposal
 import exchange_tables as tables
 import fetch_data as fd
+import market_pulse
 import screener
 import stock_files as files
 import stock_pages as pages
@@ -176,7 +178,9 @@ def warmup_months(start_ym, count=13):
 
 def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange="TWSE",
                 broker_from=None, adjustments=None, dividends=None, reference=None,
-                valuations=None, notices=None, punishes=None, margin_warmup=None):
+                valuations=None, notices=None, punishes=None, margin_warmup=None,
+                dealer_splits=None, credits=None, sbl=None, daytrades=None,
+                qfii=None, altered_codes=None, sector_map=None):
     """
     market: {date: (quotes, t86_rows, margin_rows)} shared across stocks.
     `tracked` adds the per-stock broker data (main force, broker tables).
@@ -237,12 +241,36 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
                 continue
             prev_bal, bal = wmg.get(code) or [None, None]
             book.step(code, prev_bal, bal, wq.get(code))
+    latest_cal = calendar[-1]
     daily = []
     for d in days:
         quotes, inst, mg = market[d]
         o, h, lo, c, vol = quotes[code]
         f, t, dl = inst.get(code) or [None, None, None]
+        dp, dh = (dealer_splits.get(d) or {}).get(code) or [None, None] if dealer_splits else [None, None]
         prev_bal, bal = mg.get(code) or [None, None]
+        m_quota, s_prev, s_bal, s_quota, _note = (
+            (credits.get(d) or {}).get(code) or [None, None, None, None, None]
+            if credits else [None, None, None, None, None]
+        )
+        sbl_sell, sbl_bal, _sbl_quota = (
+            (sbl.get(d) or {}).get(code) or [None, None, None]
+            if sbl else [None, None, None]
+        )
+        dt_lots = (daytrades.get(d) or {}).get(code) if daytrades else None
+        dt_pct = (
+            round(dt_lots / vol * 100, 2)
+            if (dt_lots is not None and vol is not None and vol > 0)
+            else None
+        )
+        hold_pct, _limit_pct = (
+            (qfii.get(d) or {}).get(code) or [None, None]
+            if qfii else [None, None]
+        )
+        p_day = disposal.punish_status(punishes, d)
+        active_p_rec = p_day["record"] if (p_day and p_day["active"]) else None
+        is_fd_day = disposal.is_full_delivery(code, active_p_rec, altered_codes if d == latest_cal else None)
+        full_deliv_val = True if is_fd_day else (False if (d == latest_cal and altered_codes is not None) else None)
         pe, pb, div_yield = (valuations.get(d) or {}).get(code) or [None, None, None] if valuations else [None, None, None]
         if d == days[-1]:
             margin_before = book.state(code)
@@ -250,9 +278,20 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         daily.append({
             "date": d, "open": o, "high": h, "low": lo, "close": c, "volume": vol,
             "foreign": lots(f), "trust": lots(t), "dealer": lots(dl),
+            "dealerProp": lots(dp), "dealerHedge": lots(dh),
             "marginBalance": bal,
             "marginChange": bal - prev_bal if bal is not None and prev_bal is not None else None,
             "marginRatio": book.ratio(code),
+            "marginQuota": m_quota,
+            "shortBalance": s_bal,
+            "shortChange": s_bal - s_prev if s_bal is not None and s_prev is not None else None,
+            "shortQuota": s_quota,
+            "sblShortBalance": sbl_bal,
+            "sblShortSell": sbl_sell,
+            "dayTradeLots": dt_lots,
+            "dayTradePct": dt_pct,
+            "foreignHoldPct": hold_pct,
+            "fullDelivery": full_deliv_val,
             "mainForce": main.get(d),
             "pe": pe, "pb": pb, "yield": div_yield,
         })
@@ -283,18 +322,41 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
     adj_dates = {e["date"] for e in adjs}
     divs = [e for e in divs if e["date"] not in adj_dates]
 
+    stock_notices = notice_events(daily, notices)
+    stock_punishes = punish_events(daily, punishes)
+    fc = disposal.attention_forecast(stock_notices, stock_punishes, calendar, days[-1])
+    latest_p_st = disposal.punish_status(stock_punishes, days[-1])
+    latest_active_rec = latest_p_st["record"] if (latest_p_st and latest_p_st["active"]) else None
+    full_deliv_top = bool(
+        disposal.is_full_delivery(code, latest_active_rec, altered_codes if days[-1] == latest_cal else None)
+    )
+    disposal_forecast = {
+        "warnTomorrow": fc["warnTomorrow"],
+        "consec": fc["consec"],
+        "n10": fc["n10"],
+        "n30": fc["n30"],
+        "triggers": fc["triggersTomorrow"],
+        "nearThresholds": fc["nearThresholds"],
+        "punishDaysLeft": latest_p_st["punishDaysLeft"] if (latest_p_st and latest_p_st["active"]) else None,
+        "hasNextPunish": latest_p_st["hasNextPunish"] if (latest_p_st and latest_p_st["active"]) else False,
+        "exitSoon": latest_p_st["exitSoon"] if latest_p_st else False,
+    }
+
     return {
         "code": code, "name": name or prev.get("name") or code, "tracked": tracked,
         "exchange": exchange_on(exchange, days[-1]), "delisted": delisted,
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "start": days[0], "end": days[-1],
         "marginBefore": margin_before,      # fd.MarginBook before the last session, for patch_margin
+        "sector": tables.sector_for(code, sector_map),
+        "fullDelivery": full_deliv_top,
+        "disposalForecast": disposal_forecast,
         "daily": daily, "holders": holders, "brokers": brokers,
         "brokerDaily": broker_daily,
         "adjustments": adjs,
         "dividends": divs,
-        "notices": notice_events(daily, notices),
-        "punishes": punish_events(daily, punishes),
+        "notices": stock_notices,
+        "punishes": stock_punishes,
     }
 
 
@@ -328,23 +390,45 @@ def punish_events(daily, listed):
     )
 
 
-def patch_margin(s, rows):
+def patch_margin(s, rows, credit=None, sbl=None, qfii=None):
     """
     Put the last session's margin (`rows`: {code: [prev_balance, balance]})
-    into an already-built stock `s`, in place. The maintenance ratio takes up
-    fd.MarginBook where build_stock left it before that session, warm-up
-    included. A file from before that was kept replays its own rows instead:
-    each has its balance and change, so its previous balance is recoverable.
+    and optional `credit`, `sbl`, `qfii` into an already-built stock `s`, in place.
+    Normalizes uniform DAILY_KEYS across ALL rows of `s["daily"]` so
+    TWPack.packRows never sees mismatched keys.
     Returns True if the last row changed.
     """
     code, daily = s["code"], s.get("daily") or []
     if not daily:
         return False
+    daily[:] = files.normalize_daily_rows(daily)
     last = daily[-1]
-    before = (last.get("marginBalance"), last.get("marginChange"), last.get("marginRatio"))
+    before = (
+        last.get("marginBalance"), last.get("marginChange"), last.get("marginRatio"),
+        last.get("marginQuota"), last.get("shortBalance"),
+        last.get("shortChange"), last.get("shortQuota"),
+        last.get("sblShortBalance"), last.get("sblShortSell"),
+        last.get("foreignHoldPct"),
+    )
     prev_bal, bal = rows.get(code) or [None, None]
     last["marginBalance"] = bal
     last["marginChange"] = bal - prev_bal if bal is not None and prev_bal is not None else None
+    if credit is not None:
+        m_quota, s_prev, s_bal, s_quota, _note = credit.get(code) or [None, None, None, None, None]
+        last["marginQuota"] = m_quota
+        last["shortBalance"] = s_bal
+        last["shortChange"] = s_bal - s_prev if s_bal is not None and s_prev is not None else None
+        last["shortQuota"] = s_quota
+    if sbl is not None and code in sbl:
+        sbl_sell, sbl_bal, _sbl_quota = sbl[code]
+        if sbl_sell is not None:
+            last["sblShortSell"] = sbl_sell
+        if sbl_bal is not None:
+            last["sblShortBalance"] = sbl_bal
+    if qfii is not None and code in qfii:
+        hold_pct, _limit_pct = qfii[code]
+        if hold_pct is not None:
+            last["foreignHoldPct"] = hold_pct
     book = fd.MarginBook(fd.FINANCING_RATE[s.get("exchange", "TWSE")])
     state = s.get("marginBefore")
     if state is not None:
@@ -353,7 +437,14 @@ def patch_margin(s, rows):
         b, chg = r.get("marginBalance"), r.get("marginChange")
         book.step(code, b - chg if b is not None and chg is not None else None, b, r["close"])
     last["marginRatio"] = book.ratio(code)
-    return (last["marginBalance"], last["marginChange"], last["marginRatio"]) != before
+    after = (
+        last["marginBalance"], last["marginChange"], last["marginRatio"],
+        last["marginQuota"], last["shortBalance"],
+        last["shortChange"], last["shortQuota"],
+        last["sblShortBalance"], last["sblShortSell"],
+        last["foreignHoldPct"],
+    )
+    return after != before
 
 
 def margin_only():
@@ -368,15 +459,30 @@ def margin_only():
         raise SystemExit("ERROR: no built stocks; run fetch_stocks.py without --margin-only first.")
     d = max(ends)
     ymd = d.replace("-", "")
-    rows = {"TWSE": tables.fetch_margin_all_day(ymd), "TPEx": tables.fetch_tpex_day(ymd)[3]}
+    rows = {
+        "TWSE": tables.fetch_margin_all_day(ymd, min_version=2),
+        "TPEx": tables.fetch_tpex_day(ymd, min_version=2)[3],
+    }
     print(f"[MARGIN] {d}: TWSE {len(rows['TWSE'])} / TPEx {len(rows['TPEx'])} margin rows")
+    # Read v2 credit, SBL, and QFII details from cached payloads without extra requests.
+    _, tw_credit = tables.fetch_margin_all_detail_day(ymd, rebuild_only=True)
+    tp_credit = tables.fetch_tpex_detail_day(ymd, rebuild_only=True).get("credit") or {}
+    credit = {**tw_credit, **tp_credit}
+    sbl_rows = tables.fetch_sbl_day(ymd, rebuild_only=True)
+    qfii_map = tables.fetch_qfii_day(ymd, rebuild_only=True)
     # Merged as build_stock merges them: a code is on one exchange at a time
     mg = {**rows["TWSE"], **rows["TPEx"]}
     unpublished = [ex for ex, r in rows.items() if not r]
 
+    sector_map = tables.fetch_sector_map(rebuild_only=True)
+    altered_codes = tables.fetch_altered_snapshot(ymd, rebuild_only=True)
+
     # One stock in memory at a time: the built files add up to a few hundred MB.
     patched = total = 0
-    tally, ranks = files.MarginCallTally(), screener.Screener()
+    tally = files.MarginCallTally()
+    ranks = screener.Screener(sector_map=sector_map, altered_codes=altered_codes)
+    pulse = market_pulse.MarketPulse(
+        sector_map=sector_map, altered_codes=altered_codes, qfii_map=qfii_map)
     for code in files.built_codes():
         s = files.load_previous(code)
         if not s.get("daily"):
@@ -385,14 +491,18 @@ def margin_only():
         # A code missing while an exchange has not published yet may just be
         # unpublished: leave its margin alone rather than blank it.
         if (s["daily"][-1]["date"] == d and not (s["code"] not in mg and unpublished)
-                and patch_margin(s, mg)):
+                and patch_margin(s, mg, credit=credit or None,
+                                 sbl=sbl_rows or None, qfii=qfii_map or None)):
             s["generatedAt"] = datetime.now().isoformat(timespec="seconds")
             files.write_stock(s)
             patched += 1
         tally.add(s)
         ranks.add(s)
+        pulse.add(s)
     mc = tally.write()
     print(screener.line(ranks.write()))
+    if total:
+        print(market_pulse.line(market_pulse.build(mp=pulse)))
     print(f"  patched {patched} of {total} stock(s)"
           + (f" · not published yet: {', '.join(unpublished)}" if unpublished else "")
           + f" · {time.time() - t0:.0f} s")
@@ -414,6 +524,10 @@ def parse_args(argv=None):
                     help=f"first month of history YYYY-MM (default {DEFAULT_START})")
     ap.add_argument("--rebuild", action="store_true",
                     help="issue no requests; rebuild outputs from the cache only")
+    ap.add_argument("--upgrade-cache", action="store_true",
+                    help="upgrade cached v1 payloads to v2 schemas when not in --rebuild")
+    ap.add_argument("--backfill-days", type=int, default=fd.DEFAULT_BACKFILL_DAYS,
+                    help=f"sessions from latest to fetch new daily endpoints (default {fd.DEFAULT_BACKFILL_DAYS})")
     ap.add_argument("--broker-months", type=int, default=DEFAULT_BROKER_MONTHS,
                     help=f"months of broker day tables to fetch (default {DEFAULT_BROKER_MONTHS})")
     ap.add_argument("--refresh-top", action="store_true",
@@ -472,22 +586,78 @@ def main():
     print(f"  {len(calendar)} trading days; quotes + institutional + margin from "
           "TWSE and TPEx, six whole-market queries per day")
 
+    backfill_n = max(0, args.backfill_days)
+    backfill_cutoff = (
+        calendar[-backfill_n] if backfill_n and len(calendar) > backfill_n
+        else (calendar[0] if backfill_n else "9999-99-99")
+    )
+
     # Both exchanges share the trading calendar, and a code is listed on only
     # one of them at a time, so their tables merge into one dict per day.
     # `listed`: each code's exchange and since when, one entry unless it moved.
     market, names, listed = {}, {}, {}
+    dealer_splits, credits, sbl, daytrades, qfii = {}, {}, {}, {}, {}
+    # Avoid double-fetching by calling *_detail_day once when plain helpers
+    # are unpatched; honor patched plain helpers in unit/property tests.
+    use_tpex_detail = getattr(tables.fetch_tpex_day, "__name__", "") == "fetch_tpex_day"
+    use_t86_detail = getattr(tables.fetch_t86_day, "__name__", "") == "fetch_t86_day"
+    use_mg_detail = getattr(tables.fetch_margin_all_day, "__name__", "") == "fetch_margin_all_day"
+
     for i, d in enumerate(calendar, 1):
         ymd = d.replace("-", "")
+        in_backfill = d >= backfill_cutoff
+        ro_new = args.rebuild or (not in_backfill)
+        upgrade_v2 = (not args.rebuild) and (args.upgrade_cache or in_backfill)
+        mv = 2 if upgrade_v2 else None
+
         quotes, nm = tables.fetch_quotes_day(ymd, args.rebuild)
-        tq, tnm, tinst, tmg = tables.fetch_tpex_day(ymd, args.rebuild)
+        if use_tpex_detail:
+            tp_det = tables.fetch_tpex_detail_day(ymd, args.rebuild, min_version=mv)
+            tq, tnm, tinst, tmg = tp_det["quotes"], tp_det["names"], tp_det["inst"], tp_det["margin"]
+        else:
+            tq, tnm, tinst, tmg = tables.fetch_tpex_day(ymd, args.rebuild)
+            tp_det = tables.fetch_tpex_detail_day(ymd, args.rebuild, min_version=mv)
+
+        if use_t86_detail:
+            tw_inst, tw_split = tables.fetch_t86_detail_day(ymd, args.rebuild, min_version=mv)
+        else:
+            tw_inst = tables.fetch_t86_day(ymd, args.rebuild)
+            _, tw_split = tables.fetch_t86_detail_day(ymd, args.rebuild, min_version=mv)
+
+        if use_mg_detail:
+            tw_mg, tw_credit = tables.fetch_margin_all_detail_day(ymd, args.rebuild, min_version=mv)
+        else:
+            tw_mg = tables.fetch_margin_all_day(ymd, args.rebuild)
+            _, tw_credit = tables.fetch_margin_all_detail_day(ymd, args.rebuild, min_version=mv)
+
         names.update(nm)                     # later days win: current names
         names.update(tnm)
         note_exchanges(listed, d, quotes, tq)
         market[d] = ({**quotes, **tq},
-                     {**tables.fetch_t86_day(ymd, args.rebuild), **tinst},
-                     {**tables.fetch_margin_all_day(ymd, args.rebuild), **tmg})
+                     {**tw_inst, **tinst},
+                     {**tw_mg, **tmg})
+
+        ds = {**tw_split, **(tp_det.get("dealerSplit") or {})}
+        if ds:
+            dealer_splits[d] = ds
+        cr = {**tw_credit, **(tp_det.get("credit") or {})}
+        if cr:
+            credits[d] = cr
+        sbl_d = tables.fetch_sbl_day(ymd, rebuild_only=ro_new)
+        if sbl_d:
+            sbl[d] = sbl_d
+        dt_d, _, _ = tables.fetch_daytrade_day(ymd, rebuild_only=ro_new)
+        if dt_d:
+            daytrades[d] = dt_d
+        qf_d = tables.fetch_qfii_day(ymd, rebuild_only=ro_new)
+        if qf_d:
+            qfii[d] = qf_d
+
         if i % 25 == 0 or i == len(calendar):
             print(f"  {d}  {i}/{len(calendar)}  {(time.time() - t0) / 60:.1f} min", flush=True)
+
+    altered_codes = tables.fetch_altered_snapshot(today.strftime("%Y%m%d"), rebuild_only=args.rebuild)
+    sector_map = tables.fetch_sector_map(rebuild_only=args.rebuild, today=today)
 
     # Pre-start quotes + margin to warm up MarginBook so marginRatio starts on
     # calendar[0] (e.g. 2017-01-03) instead of leaving the first 60 days blank.
@@ -557,7 +727,11 @@ def main():
     # Only a whole-market build can count the market; a partial one leaves the
     # last tally alone.
     tally = None if explicit or args.watchlist_only else files.MarginCallTally()
-    ranks = screener.Screener() if tally else None    # screener.html's rows, likewise
+    ranks = screener.Screener(
+        calendar=calendar, sector_map=sector_map, altered_codes=altered_codes) if tally else None
+    pulse = market_pulse.MarketPulse(
+        calendar=calendar, sector_map=sector_map, altered_codes=altered_codes,
+        qfii_map=qfii.get(calendar[-1])) if tally else None
     built = failed = 0
     for i, code in enumerate(codes, 1):
         try:
@@ -567,7 +741,10 @@ def main():
                             dividends=dividends.get(code), reference=reference,
                             valuations=valuations, notices=notices.get(code),
                             punishes=punishes.get(code),
-                            margin_warmup=(warmup_cal, warmup_market))
+                            margin_warmup=(warmup_cal, warmup_market),
+                            dealer_splits=dealer_splits, credits=credits,
+                            sbl=sbl, daytrades=daytrades, qfii=qfii,
+                            altered_codes=altered_codes, sector_map=sector_map)
         except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
             failed += 1
             print(f"  !! {code} failed: {e}", file=sys.stderr)
@@ -581,6 +758,7 @@ def main():
         if tally:
             tally.add(s)
             ranks.add(s)
+            pulse.add(s)
         if s["tracked"]:
             d = s["daily"]
             cov = lambda k: sum(1 for r in d if r[k] is not None)  # noqa: E731
@@ -595,6 +773,8 @@ def main():
     if tally:
         print(files.margin_call_line(tally.write()))
         print(screener.line(ranks.write()))
+        if built:
+            print(market_pulse.line(market_pulse.build(mp=pulse)))
     st = fd._stats
     print(f"  built {built}, failed {failed} · index: {len(entries)} stock(s) · "
           f"{st['requests']} requests / {st['cache_hits']} cache hits / "

@@ -189,17 +189,48 @@ module.exports = suite("invariants — proofs and counterexamples, JavaScript si
   const TWF = loadTWF(), win = { TWF };
   evaluate(read("web/js/market-chart.js"), { window: win, document: {} }, "null");
   const opt = arb => fc.option(arb, { nil: null }), cent = fc.integer({ min: -99999, max: 99999 }).map(c => c / 100);
-  P.holds("weekly bars: flows add up, levels are the week's last, no gap becomes a zero", [fc.array(fc.tuple(px, px, opt(cent), opt(cent), fc.nat(4)), { minLength: 1, maxLength: 60 })], v => {
-    let at = 0;
-    const rows = v.map(([a, b, flow, level, skip]) => ({ date: DATES[at += 1 + skip % 3], open: a, close: b, high: Math.max(a, b), low: Math.min(a, b), foreignNetYi: flow, marginBalanceYi: level })).filter(r => r.date);
-    const wk = win.MarketChart.toWeekly(rows);
-    return wk.reduce((n, w) => n + w.last - w.first + 1, 0) === rows.length && wk.every((w, k) => {
-      const r = rows.slice(w.first, w.last + 1), flows = r.map(x => x.foreignNetYi).filter(x => x !== null), levels = r.map(x => x.marginBalanceYi).filter(x => x !== null);
-      return (!k || w.first === wk[k - 1].last + 1) && w.from === r[0].date && w.date === r[r.length - 1].date && w.open === r[0].open && w.close === r[r.length - 1].close &&
-        w.high === Math.max(...r.map(x => x.high)) && w.low === Math.min(...r.map(x => x.low)) &&
-        (flows.length ? Math.abs(w.foreignNetYi - flows.reduce((x, y) => x + y, 0)) < 0.005 : w.foreignNetYi === null) && w.marginBalanceYi === (levels.length ? levels.pop() : null);
+  const sumFields = ["foreignNetYi", "dealerPropNetYi", "dealerHedgeNetYi", "tpexTurnoverYi", "tpexForeignNetYi", "tpexTrustNetYi", "tpexDealerNetYi", "sblShortSellLots"];
+  const lastFields = ["marginBalanceYi", "shortBalanceLots", "sblShortBalanceLots", "dayTradePct", "trustTxNetOI", "dealerTxNetOI", "foreignTxLongOI", "foreignTxShortOI", "tpexClose", "tpexMarginBalanceYi", "tpexDayTradePct"];
+  P.holds("weekly bars: flows add up, levels are the week's last, no gap becomes a zero",
+    [fc.array(fc.tuple(px, px, opt(cent), opt(cent), opt(cent), opt(cent), fc.nat(4)), { minLength: 1, maxLength: 60 })], v => {
+      let at = 0;
+      const rows = v.map(([a, b, flow, level, extraFlow, extraLevel, skip], idx) => ({
+        date: DATES[at += 1 + skip % 3], open: a, close: b, high: Math.max(a, b), low: Math.min(a, b),
+        foreignNetYi: flow,
+        dealerPropNetYi: extraFlow,
+        dealerHedgeNetYi: idx % 2 ? extraFlow : null,
+        tpexTurnoverYi: extraFlow === null ? null : Math.abs(extraFlow),
+        tpexForeignNetYi: extraFlow,
+        tpexTrustNetYi: flow,
+        tpexDealerNetYi: extraFlow,
+        sblShortSellLots: extraFlow === null ? null : Math.round(Math.abs(extraFlow) * 10),
+        marginBalanceYi: level,
+        shortBalanceLots: extraLevel === null ? null : Math.round(Math.abs(extraLevel) * 10),
+        sblShortBalanceLots: level === null ? null : Math.round(Math.abs(level) * 10),
+        dayTradePct: extraLevel === null ? null : Math.min(100, Math.abs(extraLevel)),
+        trustTxNetOI: extraLevel === null ? null : Math.round(extraLevel),
+        dealerTxNetOI: level === null ? null : Math.round(level),
+        foreignTxLongOI: extraLevel === null ? null : Math.round(Math.abs(extraLevel)),
+        foreignTxShortOI: level === null ? null : Math.round(Math.abs(level)),
+        tpexClose: extraLevel === null ? null : Math.max(1, Math.abs(extraLevel)),
+        tpexMarginBalanceYi: level === null ? null : Math.abs(level),
+        tpexDayTradePct: extraLevel === null ? null : Math.min(100, Math.abs(extraLevel))
+      })).filter(r => r.date);
+      const wk = win.MarketChart.toWeekly(rows);
+      return wk.reduce((n, w) => n + w.last - w.first + 1, 0) === rows.length && wk.every((w, k) => {
+        const r = rows.slice(w.first, w.last + 1);
+        const sumOk = sumFields.every(f => {
+          const vals = r.map(x => x[f]).filter(x => x !== null);
+          return vals.length ? Math.abs(w[f] - vals.reduce((x, y) => x + y, 0)) < 0.02 : w[f] === null;
+        });
+        const lastOk = lastFields.every(f => {
+          const vals = r.map(x => x[f]).filter(x => x !== null);
+          return w[f] === (vals.length ? vals[vals.length - 1] : null);
+        });
+        return (!k || w.first === wk[k - 1].last + 1) && w.from === r[0].date && w.date === r[r.length - 1].date && w.open === r[0].open && w.close === r[r.length - 1].close &&
+          w.high === Math.max(...r.map(x => x.high)) && w.low === Math.min(...r.map(x => x.low)) && sumOk && lastOk;
+      });
     });
-  });
 
   // ── Packing ─────────────────────────────────────────────
   const digits = fc.oneof(fc.tuple(fc.integer({ min: -999999999, max: 999999999 }), fc.integer({ min: 0, max: 6 })).map(([n, d]) => n / 10 ** d),

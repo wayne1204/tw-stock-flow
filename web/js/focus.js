@@ -21,9 +21,17 @@
   function pick(S) {
     if (!S || !Array.isArray(S.rows) || !S.rows.length) return null;
     const idx = Object.fromEntries(S.cols.map((c, i) => [c, i]));
+    const wIdx = idx.warnDispose ?? -1, dIdx = idx.punishDaysLeft ?? -1, fIdx = idx.fullDelivery ?? -1, hnpIdx = idx.hasNextPunish ?? -1;
+    const hasDisposal = wIdx >= 0 || dIdx >= 0 || fIdx >= 0;
+    let warnN = 0, exitN = 0, fdN = 0;
     const stocks = [];
     let up = 0, down = 0, flat = 0;
     for (const a of S.rows) {
+      if (hasDisposal) {
+        if (wIdx >= 0 && a[wIdx] === 1) warnN++;
+        if (dIdx >= 0 && has(a[dIdx]) && a[dIdx] >= 0 && a[dIdx] <= 3 && !(hnpIdx >= 0 && a[hnpIdx])) exitN++;
+        if (fIdx >= 0 && a[fIdx] === 1) fdN++;
+      }
       const code = a[idx.code];
       if (!code || /^00/.test(code)) continue;                 // stocks only, no ETFs
       const close = a[idx.close], chgPct = a[idx.chgPct], f1 = a[idx.f1], t1 = a[idx.t1];
@@ -39,8 +47,10 @@
       .sort((a, b) => (a[key] - b[key]) * dir)
       .slice(0, TOP)
       .map(r => ({ code: r.code, name: r.name, chgPct: r.chgPct, amt: r[key] }));
-    return { date: S.date, up, down, flat,
+    const out = { date: S.date, up, down, flat,
       lists: { fBuy: top("fAmt", -1), fSell: top("fAmt", 1), tBuy: top("tAmt", -1), tSell: top("tAmt", 1) } };
+    if (hasDisposal) out.disposalSummary = { date: S.date || null, warnN, exitN, fdN };
+    return out;
   }
 
   return { pick };

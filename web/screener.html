@@ -23,9 +23,10 @@
   .f-pair{display:flex;gap:8px 20px;min-width:0}
   .f-pair .f + .f > :first-child{flex-basis:auto}
   @media (min-width: 1580px){ .f-set{grid-template-columns:repeat(3,minmax(0,1fr))} }
-  .filters input[type=search]{appearance:none;background:var(--surface);border:1px solid var(--line);color:var(--ink);
+  .filters input[type=search],.filters select{appearance:none;background:var(--surface);border:1px solid var(--line);color:var(--ink);
     border-radius:var(--r-s);padding:5px 10px;font-size:13px;font-family:inherit;flex:0 1 20em;min-width:0}
-  .filters input[type=search]:focus{border-color:var(--ink-3)}
+  .filters select{appearance:auto;flex:0 1 14em}
+  .filters input[type=search]:focus,.filters select:focus{border-color:var(--ink-3)}
   .xfilters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:30px}
   /* What the table shows, and how */
   .tbl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 12px}
@@ -74,7 +75,10 @@
   .tag{font-size:12px;padding:1px 5px;border-radius:4px;background:var(--tag2-bg);color:var(--tag2-ink);
     border:1px solid var(--tag2-line)}
   .tag-notice{background:var(--notice-bg);color:var(--notice-ink);border-color:var(--notice-line)}
+  .tag-warn{background:var(--notice-bg);color:var(--notice-ink);border-color:var(--notice-line)}
   .tag-punish{background:var(--punish-bg);color:var(--punish-ink);border-color:var(--punish-line)}
+  .tag-fd{background:var(--punish-bg);color:var(--punish-ink);border-color:var(--punish-line)}
+  .tag-exit{background:var(--tag2-bg);color:var(--tag2-ink);border-color:var(--tag2-line)}
   .tbl{border:1px solid var(--line);border-radius:var(--r-s);overflow:auto;max-height:75vh;max-height:75dvh;
     margin:0 10px 10px;box-shadow:var(--card-shadow)}
   .more{display:flex;justify-content:center;padding:4px 0 12px}
@@ -115,6 +119,7 @@
     .filters .f:has(#seg-market) > :first-child,.filters .f:has(#seg-type) > :first-child,
     .filters .f:has(#q) > :first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
     .filters input[type=search]{font-size:16px;padding:8px 12px;flex:1 1 100%}
+    .filters select{font-size:16px;padding:8px 12px;flex:1 1 100%}
     .filters .seg button{padding:6px 9px}
     .xfilters{gap:5px}
     .tbl-bar{padding:8px 10px}
@@ -139,7 +144,7 @@
     .more .btn{width:calc(100% - 8px);padding:10px}
   }
   @media (max-width: 720px), (pointer: coarse){
-    .preset-tabs button,.preset-grp .seg button,.chip,.filters input[type=search]{min-height:44px}
+    .preset-tabs button,.preset-grp .seg button,.chip,.filters input[type=search],.filters select{min-height:44px}
     .preset-tabs button{min-width:44px}
     th[data-key] button{min-height:44px;padding:6px 7px}
   }
@@ -150,7 +155,7 @@
   <a class="skip-link" href="#main">跳至主要內容</a>
   <div class="appbar">
     <span class="brand"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8L11 14L14 12L18 25" stroke="var(--c-down)"/><path d="M18 25L23 16L28 7" stroke="var(--c-up)"/></svg><span>TW Stock Flow</span></span>
-    <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>全市場回測</a></nav>
+    <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="market.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 8.5h2.5l2-5 3 9 2-4h3.5"/></svg>市場脈動</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg><span class="tab-long">全</span>市場回測</a></nav>
     <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
   </div>
 
@@ -163,6 +168,7 @@
   </header>
 
   <div id="app" hidden>
+    <div id="wl-bar" hidden></div>
     <div class="panel">
       <!-- Filled by js/screener.js from its PRESETS -->
       <div class="f-row"><span class="f-name">排行</span><div class="f-set" id="presets"></div></div>
@@ -183,6 +189,8 @@
             <div class="seg" id="seg-value" role="group" aria-label="當日成交值下限">
               <button data-v="0">不限</button><button data-v="0.5" aria-pressed="true">≥ 0.5 億</button><button data-v="1">≥ 1 億</button><button data-v="10">≥ 10 億</button>
             </div></div>
+          <div class="f" id="f-sector-wrap" hidden><label for="f-sector">產業</label>
+            <select id="f-sector"><option value="all">全部產業</option></select></div>
           <div class="f"><label for="q">搜尋</label>
             <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="代號或名稱"></div>
         </div></div>
@@ -205,8 +213,8 @@
         <p><strong>怎麼讀</strong>：每一列是該股最新交易日的籌碼。<strong>連續</strong> = 到最新交易日為止連續買超（連買）或賣超（連賣）的天數；
         <strong>5 日 / 20 日</strong> = 近 5 / 20 個交易日買賣超合計。買賣超可切換為張數、金額（張數 × 最新收盤價，估算值）或佔總發行量的比例（依最新集保總股東人數 × 平均張數推估），
         後者讓大小型股可以放在一起比。<strong>量比</strong> = 當日成交量 ÷ 前 20 日均量。</p>
-        <p><strong>融資 5 日</strong> = 融資餘額較 5 個交易日前的增減 %；<strong>維持率</strong>為估計值（見個股頁說明），低於 130% 會被追繳。
-        <strong>估值</strong>（本益比、淨值比、殖利率）取自證交所與櫃買中心每日公告；<strong>注意／處置</strong>標記代表最新交易日列入注意股或處置中（含當日公告之處置）。
+        <p><strong>融資 5 日</strong> = 融資餘額較 5 個交易日前的增減 %；<strong>維持率</strong>為估計值（見個股頁說明），低於 130% 會被追繳；<strong>券資比</strong> = 融券餘額 ÷ 融資餘額、<strong>資使用率</strong> = 融資餘額 ÷ 融資限額，另有借券賣出餘額與當沖比。
+        <strong>估值</strong>（本益比、淨值比、殖利率）取自證交所與櫃買中心每日公告；<strong>注意／處置／警戒／全額交割</strong>標記包含當日注意與處置狀態、明日再注意即處置警戒、出關倒數日與變更交易方法。</p>
         <strong>主力</strong>只有追蹤股（觀察清單 + 成交值前 450 名）。<strong>大戶</strong> = 集保持股 &gt; 400 張者，每週更新一次，
         「週增減」是持股比與前一週的差（百分點）。停牌或已下市的股票不列入。</p>
         <p>資料來源同個股頁：臺灣證券交易所、證券櫃檯買賣中心、神秘金字塔（集保股權分散）、富邦 e-Broker（主力）。
@@ -223,6 +231,7 @@
 <script src="js/pack.js"></script>
 <script src="data/screener.js"></script>
 <script src="js/common.js"></script>
+<script src="js/watchlist.js"></script>
 <script src="js/screener.js"></script>
 </body>
 </html>

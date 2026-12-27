@@ -574,6 +574,156 @@ module.exports = {
       } finally { dom.window.close(); }
     }
 
+    // ── R2/R3/R4 tiles, #seg-desk split, #seg-fut-desk, #t-pulse & legacy fallback ─
+    {
+      const enriched = D.map((r, i) => i < D.length - 25 ? { ...r } : {
+        ...r,
+        dealerPropNetYi: 12.5,
+        dealerHedgeNetYi: -6.2,
+        shortBalanceLots: 220000 + i,
+        shortChangeLots: 1500,
+        sblShortBalanceLots: 11500000,
+        sblShortSellLots: 420000,
+        dayTradePct: 33.4,
+        trustTxNetOI: 18500 + (i - (D.length - 25)) * 10,
+        dealerTxNetOI: -4200,
+        foreignTxLongOI: 42000,
+        foreignTxShortOI: 139085,
+        trustTxLongOI: 31000,
+        trustTxShortOI: 12500,
+        dealerTxLongOI: 9000,
+        dealerTxShortOI: 13200,
+        tpexClose: 254.6 + (i - (D.length - 25)) * 0.4,
+        tpexTurnoverYi: 980.5,
+        tpexDayTradePct: 31.2,
+        advancing: 920,
+        declining: 710,
+        flat: 85,
+        limitUp: 24,
+        limitDown: 3,
+        medianChgPct: 0.42
+      });
+      const scPulse = {
+        date: last.date,
+        cols: ["code", "name", "close", "chgPct", "f1", "t1", "warnDispose", "punishDaysLeft", "fullDelivery"],
+        rows: [
+          ["2330", "台積電", 1000, 2.5, 5000, 1200, 0, null, 0],
+          ["2317", "鴻海", 200, -1.2, -8000, -900, 1, null, 0],
+          ["2454", "聯發科", 1200, 0, 1000, 300, 0, 2, 0],
+          ["9103", "全額股", 15, -2.0, -100, 0, 0, 0, 1]
+        ]
+      };
+      const { dom, doc, window, errors } = await boot(asJs(META, enriched), "",
+        `window.SCREENER=${JSON.stringify(scPulse)};`);
+      try {
+        t.eq("R2-R4: KPI group counts stay [6, 4, 3, 2]",
+          ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length),
+          [6, 4, 3, 2]);
+        const dealerSub = tileText(doc, "自營商").n;
+        t.ok("R3: 自營商 tile subtext includes 自行 and 避險",
+          dealerSub.includes("自行 +12.5 億") && dealerSub.includes("避險 -6.2 億"), dealerSub);
+        const marginSub = tileText(doc, "融資餘額（排除 ETF）").n;
+        t.ok("R2: 融資餘額 tile subtext includes 融券張數 and change",
+          marginSub.includes("融券") && marginSub.includes("+1,500"), marginSub);
+        const futTile = tileText(doc, "外資台指期淨未平倉").n;
+        const fut20Tile = tileText(doc, "近 20 日增減").n;
+        t.ok("R3: futures tiles show long/short OI and trust/dealer net OI",
+          futTile.includes("多 42,000 / 空 139,085") &&
+          fut20Tile.includes("投信 +18,740") && fut20Tile.includes("自營 -4,200"),
+          `${futTile} | ${fut20Tile}`);
+
+        const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+        t.eq("R2-R4: MarketChart keeps 8 grids and 12 series",
+          [chart.getOption().grid.length, chart.getOption().series.length], [8, 12]);
+        doc.querySelector("#seg-desk button[data-v='dealerProp']").click();
+        t.eq("R3: #seg-desk dealerProp switches daily flow series",
+          chart.getOption().series[2].name, "自營自行買賣超");
+        doc.querySelector("#seg-desk button[data-v='dealerHedge']").click();
+        t.eq("R3: #seg-desk dealerHedge switches daily flow series",
+          chart.getOption().series[2].name, "自營避險買賣超");
+        doc.querySelector("#seg-desk button[data-v='foreign']").click();
+
+        const futSeg = doc.getElementById("seg-fut-desk");
+        t.ok("R3: #seg-fut-desk reveals when trust/dealer OI exists", !futSeg.hidden);
+        futSeg.querySelector("button[data-v='trust']").click();
+        let futOpt = chart.getOption();
+        t.ok("R3: #seg-fut-desk trust switches panel title and series",
+          futOpt.title.some(x => x.text === "投信台指期淨未平倉（口）") &&
+          futOpt.series[7].name === "投信台指期淨未平倉" &&
+          futOpt.series[7].data[enriched.length - 1] === enriched[enriched.length - 1].trustTxNetOI);
+        futSeg.querySelector("button[data-v='dealer']").click();
+        futOpt = chart.getOption();
+        t.ok("R3: #seg-fut-desk dealer switches panel title and series",
+          futOpt.title.some(x => x.text === "自營商台指期淨未平倉（口）") &&
+          futOpt.series[7].data[enriched.length - 1] === -4200);
+        futSeg.querySelector("button[data-v='foreign']").click();
+
+        const pulse = doc.getElementById("t-pulse");
+        const links = [...pulse.querySelectorAll("a.pulse-item")].map(a => a.getAttribute("href"));
+        t.ok("R4/R1: #t-pulse renders 4 summary links when R1-R4 fields exist",
+          !pulse.hidden && links.length === 4 &&
+          links.includes("market.html#tpex") && links.includes("market.html#breadth") &&
+          links.includes("market.html#credit") && links.includes("market.html#disposal"),
+          links.join(", "));
+        t.ok("R4/R1: #t-pulse shows TPEx close, breadth counts, SBL/day-trade, and disposal counts",
+          pulse.textContent.includes("264.20") &&
+          pulse.textContent.includes("漲 920 / 跌 710") &&
+          pulse.textContent.includes("當沖 33.4%") &&
+          pulse.textContent.includes("明日預警 1") &&
+          pulse.textContent.includes("即將出關 2") &&
+          pulse.textContent.includes("全額交割 1"),
+          pulse.textContent);
+        t.eq("R2-R4: zero errors", errors, []);
+      } finally { dom.window.close(); }
+
+      // Optimized home page: SCREENER_FOCUS.disposalSummary drives disposal pulse card & hides when viewing earlier dates
+      const focusJs = `window.SCREENER_FOCUS=${JSON.stringify({
+        date: last.date, up: 2, down: 1, flat: 0,
+        lists: { fBuy: [], fSell: [], tBuy: [], tSell: [] },
+        disposalSummary: { date: last.date, warnN: 3, exitN: 2, fdN: 1 }
+      })};`;
+      const optDom = await boot(asJs(META, enriched), "", focusJs);
+      try {
+        const pulse = optDom.doc.getElementById("t-pulse");
+        const dispCard = () => pulse.querySelector('a[href="market.html#disposal"]');
+        t.ok("SCREENER_FOCUS: renders disposal pulse card without full SCREENER",
+          !pulse.hidden && dispCard() &&
+          dispCard().textContent.includes("明日預警 3") &&
+          dispCard().textContent.includes("即將出關 2") &&
+          dispCard().textContent.includes("全額交割 1"));
+        optDom.doc.getElementById("d-prev").click();
+        t.ok("SCREENER_FOCUS: hides disposal pulse card when ds.date > latestDate (historical view)",
+          !dispCard());
+        optDom.doc.getElementById("d-latest").click();
+        t.ok("SCREENER_FOCUS: restores disposal pulse card when returning to latest session",
+          !!dispCard());
+        t.eq("SCREENER_FOCUS: zero errors", optDom.errors, []);
+      } finally { optDom.dom.window.close(); }
+
+      // Legacy snapshot fallback: all R2/R3/R4 fields null/absent
+      const legacy = D.slice(-60).map(r => ({
+        date: r.date, open: r.open, high: r.high, low: r.low, close: r.close,
+        turnoverYi: r.turnoverYi, foreignNetYi: r.foreignNetYi, trustNetYi: r.trustNetYi, dealerNetYi: r.dealerNetYi,
+        marginBalanceYi: r.marginBalanceYi, marginRatio: r.marginRatio,
+        marginBalanceExEtfYi: r.marginBalanceExEtfYi, marginRatioExEtf: r.marginRatioExEtf,
+        foreignTxNetOI: r.foreignTxNetOI
+      }));
+      const leg = await boot(asJs(META, legacy));
+      try {
+        t.ok("legacy fallback: #t-pulse and #seg-fut-desk stay hidden",
+          leg.doc.getElementById("t-pulse").hidden && leg.doc.getElementById("seg-fut-desk").hidden);
+        t.eq("legacy fallback: KPI counts stay [6, 4, 3, 2]",
+          ["t-index", "t-flow", "t-margin", "t-fut"].map(id => leg.doc.querySelectorAll(`#${id} .kpi`).length),
+          [6, 4, 3, 2]);
+        const legChart = leg.window.echarts.getInstanceByDom(leg.doc.getElementById("chart"));
+        const legOpt = legChart.getOption();
+        t.eq("legacy fallback: chart keeps 8 grids, 12 series, and 外資台指期 title",
+          [legOpt.grid.length, legOpt.series.length, legOpt.title.some(x => x.text === "外資台指期淨未平倉（口）")],
+          [8, 12, true]);
+        t.eq("legacy fallback: zero errors", leg.errors, []);
+      } finally { leg.dom.window.close(); }
+    }
+
     // ── No data: the banner, not an empty shell ──────────────────────────
     {
       const { dom, doc } = await boot(asJs({}, []));

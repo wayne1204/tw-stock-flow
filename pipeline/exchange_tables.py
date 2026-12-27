@@ -23,7 +23,9 @@ Note: Chinese string literals below are matched against response payloads
 
 import calendar as calendar_mod
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 import html
+import json
 import os
 import re
 import sys
@@ -63,7 +65,8 @@ def _col(fields, test):
 
 def slim_t86(payload):
     """
-    T86 -> {"rows": {code: [foreign, trust, dealer]}} in shares.
+    T86 -> {"rows": {code: [foreign, trust, dealer]}, "_v": 2,
+    "dealerSplit": {code: [dealer_prop, dealer_hedge]}} in shares.
 
     Columns are located by header name, not position: TWSE inserted the
     外資自營商 columns in late 2017, shifting everything after them. Foreign
@@ -74,7 +77,9 @@ def slim_t86(payload):
     fgn_dealer = _col(fields, lambda f: f.startswith("外資自營商買賣超"))
     trust = _col(fields, lambda f: f.startswith("投信買賣超"))
     dealer = _col(fields, lambda f: f.startswith("自營商買賣超") and "(" not in f)
-    rows = {}
+    dealer_prop = _col(fields, lambda f: f.startswith("自營商買賣超") and "自行買賣" in f)
+    dealer_hedge = _col(fields, lambda f: f.startswith("自營商買賣超") and "避險" in f)
+    rows, dealer_split = {}, {}
     for r in payload.get("data") or []:
         code = str(r[0]).strip()
 
@@ -86,70 +91,141 @@ def slim_t86(payload):
         if f is not None and fdlr is not None:
             f += fdlr
         rows[code] = [f, num(trust), num(dealer)]
-    return _slim_result(rows)
+        dp, dh = num(dealer_prop), num(dealer_hedge)
+        if dp is not None or dh is not None:
+            dealer_split[code] = [dp, dh]
+    return _slim_result(rows, _v=2, dealerSplit=dealer_split)
 
 
 def slim_margin(payload):
-    """MI_MARGN (selectType=ALL) -> {"rows": {code: [prev_balance, balance]}} in lots."""
-    rows = {}
+    """
+    MI_MARGN (selectType=ALL) -> {
+        "rows": {code: [prev_balance, balance]},
+        "_v": 2,
+        "credit": {code: [margin_quota, short_prev, short_bal, short_quota, note]},
+    } in lots.
+    """
+    rows, credit = {}, {}
     for t in payload.get("tables") or []:
-        fields = t.get("fields") or []
-        if not fields or str(fields[0]).strip() != "代號":
+        fields = [str(f).strip() for f in t.get("fields") or []]
+        if not fields or fields[0] != "代號":
             continue
-        # 融資 comes first: 買進 賣出 現金償還 前日餘額 今日餘額 ...
-        prev_i = _col(fields, lambda f: f == "前日餘額")
-        bal_i = _col(fields, lambda f: f == "今日餘額")
+        # 融資 comes first: 買進 賣出 現金償還 前日餘額 今日餘額 次一營業日限額; 融券 follows.
+        prev_cols = [i for i, f in enumerate(fields) if f == "前日餘額"]
+        bal_cols = [i for i, f in enumerate(fields) if f == "今日餘額"]
+        quota_cols = [i for i, f in enumerate(fields) if f == "次一營業日限額"]
+        note_i = _col(fields, lambda f: f in ("註記", "備註"))
+        prev_i = prev_cols[0] if prev_cols else None
+        bal_i = bal_cols[0] if bal_cols else None
+        m_quota_i = quota_cols[0] if quota_cols else None
+        s_prev_i = prev_cols[1] if len(prev_cols) > 1 else None
+        s_bal_i = bal_cols[1] if len(bal_cols) > 1 else None
+        s_quota_i = quota_cols[1] if len(quota_cols) > 1 else None
         for r in t.get("data") or []:
             if prev_i is None or bal_i is None or len(r) <= bal_i:
                 continue
-            rows[str(r[0]).strip()] = [fd.parse_num(r[prev_i]), fd.parse_num(r[bal_i])]
-    return _slim_result(rows)
+            code = str(r[0]).strip()
+            rows[code] = [fd.parse_num(r[prev_i]), fd.parse_num(r[bal_i])]
+            num = lambda idx: fd.parse_num(r[idx]) if idx is not None and idx < len(r) else None  # noqa: E731
+            note = str(r[note_i]).strip() if note_i is not None and note_i < len(r) else ""
+            credit[code] = [
+                num(m_quota_i), num(s_prev_i), num(s_bal_i), num(s_quota_i),
+                note or None,
+            ]
+    return _slim_result(rows, _v=2, credit=credit)
 
 
-def fetch_t86_day(ymd, rebuild_only=False):
+def fetch_t86_day(ymd, rebuild_only=False, min_version=None):
     p = fd.fetch("T86", "fund/T86",
                  {"date": ymd, "selectType": "ALLBUT0999", "response": "json"},
-                 ymd, rebuild_only, slim=slim_t86)
+                 ymd, rebuild_only, slim=slim_t86, min_version=min_version)
     return (p or {}).get("rows") or {}
 
 
-def fetch_margin_all_day(ymd, rebuild_only=False, session=None):
+def fetch_t86_detail_day(ymd, rebuild_only=False, min_version=None):
+    p = fd.fetch("T86", "fund/T86",
+                 {"date": ymd, "selectType": "ALLBUT0999", "response": "json"},
+                 ymd, rebuild_only, slim=slim_t86, min_version=min_version)
+    p = p or {}
+    return p.get("rows") or {}, p.get("dealerSplit") or {}
+
+
+def fetch_margin_all_day(ymd, rebuild_only=False, session=None, min_version=None):
     p = fd.fetch("MI_MARGN_ALL", "marginTrading/MI_MARGN",
                  {"date": ymd, "selectType": "ALL", "response": "json"},
-                 ymd, rebuild_only, slim=slim_margin, session=session)
+                 ymd, rebuild_only, slim=slim_margin, session=session,
+                 min_version=min_version)
     return (p or {}).get("rows") or {}
+
+
+def fetch_margin_all_detail_day(ymd, rebuild_only=False, session=None, min_version=None):
+    p = fd.fetch("MI_MARGN_ALL", "marginTrading/MI_MARGN",
+                 {"date": ymd, "selectType": "ALL", "response": "json"},
+                 ymd, rebuild_only, slim=slim_margin, session=session,
+                 min_version=min_version)
+    p = p or {}
+    return p.get("rows") or {}, p.get("credit") or {}
 
 
 def slim_quotes(payload):
     """
     MI_INDEX (type=ALLBUT0999) -> {"rows": {code: [open, high, low, close, lots]},
-    "names": {code: name}}. The quote table is found by its header, among the
-    index and statistics tables that share the payload.
+    "names": {code: name}, "refs": {code: prev_ref}, "_v": 2}.
+    The quote table is found by its header, among the index and statistics
+    tables that share the payload.
     """
-    rows, names = {}, {}
+    rows, names, refs, x_codes = {}, {}, {}, []
     for t in payload.get("tables") or []:
         fields = [str(f) for f in t.get("fields") or []]
         if "證券代號" not in fields or "收盤價" not in fields:
             continue
         ix = {k: fields.index(k) for k in ("證券代號", "證券名稱", "成交股數",
-                                            "開盤價", "最高價", "最低價", "收盤價")
+                                            "開盤價", "最高價", "最低價", "收盤價",
+                                            "漲跌(+/-)", "漲跌價差")
               if k in fields}
         for r in t.get("data") or []:
             code = str(r[ix["證券代號"]]).strip()
-            num = lambda k: fd.parse_num(r[ix[k]]) if k in ix else None  # noqa: E731
+            num = lambda k: fd.parse_num(r[ix[k]]) if k in ix and ix[k] < len(r) else None  # noqa: E731
             shares = num("成交股數")
-            rows[code] = [num("開盤價"), num("最高價"), num("最低價"), num("收盤價"),
+            close = num("收盤價")
+            rows[code] = [num("開盤價"), num("最高價"), num("最低價"), close,
                           round(shares / LOTS) if shares is not None else None]
-            if "證券名稱" in ix:
+            if "證券名稱" in ix and ix["證券名稱"] < len(r):
                 names[code] = str(r[ix["證券名稱"]]).strip()
-    return _slim_result(rows, names=names)
+            if close is not None and "漲跌(+/-)" in ix and "漲跌價差" in ix:
+                sign_str = str(r[ix["漲跌(+/-)"]]) if ix["漲跌(+/-)"] < len(r) else ""
+                if "X" in sign_str:
+                    x_codes.append(code)
+                else:
+                    diff = num("漲跌價差")
+                    sign = -1 if "-" in sign_str else 1 if "+" in sign_str else 0 if diff == 0 else None
+                    if diff is not None and sign is not None:
+                        ref = round(close - sign * diff, 4)
+                        if ref > 0:
+                            refs[code] = ref
+    extra = {"_v": 2, "names": names}
+    if refs:
+        extra["refs"] = refs
+    if x_codes:
+        extra["xCodes"] = x_codes
+    return _slim_result(rows, **extra)
 
 
-def fetch_quotes_day(ymd, rebuild_only=False, session=None):
+def fetch_quotes_day(ymd, rebuild_only=False, session=None, min_version=None):
     p = fd.fetch("MI_INDEX", "afterTrading/MI_INDEX",
                  {"date": ymd, "type": "ALLBUT0999", "response": "json"},
-                 ymd, rebuild_only, slim=slim_quotes, session=session)
+                 ymd, rebuild_only, slim=slim_quotes, session=session,
+                 min_version=min_version)
     return (p or {}).get("rows") or {}, (p or {}).get("names") or {}
+
+
+def fetch_quotes_detail_day(ymd, rebuild_only=False, session=None, min_version=None):
+    p = fd.fetch("MI_INDEX", "afterTrading/MI_INDEX",
+                 {"date": ymd, "type": "ALLBUT0999", "response": "json"},
+                 ymd, rebuild_only, slim=slim_quotes, session=session,
+                 min_version=min_version)
+    p = p or {}
+    return p.get("rows") or {}, p.get("names") or {}, p.get("refs") or {}, set(p.get("xCodes") or ())
 
 
 # --------------------------------------------------------------------------
@@ -563,16 +639,29 @@ def slim_tpex_quotes(payload):
     fields, data = _tpex_table(payload)
     ix = {k: _col(fields, lambda f, k=k: f.startswith(k))
           for k in ("代號", "名稱", "開盤", "最高", "最低", "收盤", "成交股數")}
-    rows, names = {}, {}
+    diff_i = _col(fields, lambda f: f.startswith("漲跌"))
+    rows, names, refs = {}, {}, {}
     if None in ix.values():
+        if data:
+            raise ValueError(f"unrecognized TPEx quote headers: {fields[:8]}")
         return _slim_result(rows)
     for r in data:
         code = str(r[ix["代號"]]).strip()
         shares = fd.parse_num(r[ix["成交股數"]])
-        rows[code] = [fd.parse_num(r[ix[k]]) for k in ("開盤", "最高", "最低", "收盤")] + [
-            round(shares / LOTS) if shares is not None else None]
+        close = fd.parse_num(r[ix["收盤"]])
+        rows[code] = [fd.parse_num(r[ix[k]]) for k in ("開盤", "最高", "最低")] + [
+            close, round(shares / LOTS) if shares is not None else None]
         names[code] = str(r[ix["名稱"]]).strip()
-    return _slim_result(rows, names=names)
+        if close is not None and diff_i is not None and diff_i < len(r):
+            diff = fd.parse_num(r[diff_i])
+            if diff is not None:
+                ref = round(close - diff, 4)
+                if ref > 0:
+                    refs[code] = ref
+    extra = {"_v": 2, "names": names}
+    if refs:
+        extra["refs"] = refs
+    return _slim_result(rows, **extra)
 
 
 # insti/dailyTrade repeats 買進/賣出/買賣超股數 under group headers the JSON
@@ -588,37 +677,79 @@ def slim_tpex_quotes(payload):
 # Each is checked by arithmetic on every row: the three nets must add up to
 # the total, or the row is skipped.
 TPEX_INST_LAYOUTS = (
-    (24, {"foreign": 10, "trust": 13, "dealer": 22, "total": 23}),
-    (16, {"foreign": 4, "trust": 7, "dealer": 8, "total": 15}),
+    (24, {"foreign": 10, "trust": 13, "dealer": 22, "total": 23, "prop": 16, "hedge": 19}),
+    (16, {"foreign": 4, "trust": 7, "dealer": 8, "total": 15, "prop": 11, "hedge": 14}),
 )
 
 
 def slim_tpex_inst(payload):
     fields, data = _tpex_table(payload)
-    rows = {}
+    rows, dealer_split = {}, {}
     cols = next((c for n, c in TPEX_INST_LAYOUTS
                  if len(fields) == n and fields[-1].startswith("三大法人")), None)
     if cols is None:
         return _slim_result(rows)
     for r in data:
-        v = {k: fd.parse_num(r[i]) for k, i in cols.items()}
-        parts = [v["foreign"], v["trust"], v["dealer"]]
-        if None not in parts and v["total"] is not None and abs(sum(parts) - v["total"]) > 1:
+        v = {k: fd.parse_num(r[i]) for k, i in cols.items() if i < len(r)}
+        parts = [v.get("foreign"), v.get("trust"), v.get("dealer")]
+        if None not in parts and v.get("total") is not None and abs(sum(parts) - v["total"]) > 1:
             continue
-        rows[str(r[0]).strip()] = parts
-    return _slim_result(rows)
+        code = str(r[0]).strip()
+        rows[code] = parts
+        prop, hedge, dlr = v.get("prop"), v.get("hedge"), v.get("dealer")
+        if (prop is not None and hedge is not None
+                and (dlr is None or abs((prop + hedge) - dlr) <= 1)):
+            dealer_split[code] = [prop, hedge]
+    return _slim_result(rows, _v=2, dealerSplit=dealer_split)
 
 
 def slim_tpex_margin(payload):
-    """margin/balance -> {code: [prev_balance, balance]} in lots, like slim_margin."""
+    """
+    margin/balance -> {
+        "rows": {code: [prev_balance, balance]},
+        "_v": 2,
+        "credit": {code: [margin_quota, short_prev, short_bal, short_quota, note]},
+        "marketMarginYi": float | None,
+    } in lots, like slim_margin.
+    """
     fields, data = _tpex_table(payload)
     prev_i = _col(fields, lambda f: f.startswith("前資餘額"))
     bal_i = _col(fields, lambda f: f == "資餘額")
-    rows = {}
+    m_quota_i = _col(fields, lambda f: f.startswith("資限額"))
+    s_prev_i = _col(fields, lambda f: f.startswith("前券餘額"))
+    s_bal_i = _col(fields, lambda f: f == "券餘額" or (f.startswith("券餘額") and not f.startswith("前券")))
+    s_quota_i = _col(fields, lambda f: f.startswith("券限額"))
+    note_i = _col(fields, lambda f: f.startswith("備註") or f.startswith("註記"))
+    rows, credit = {}, {}
     if prev_i is not None and bal_i is not None:
         for r in data:
-            rows[str(r[0]).strip()] = [fd.parse_num(r[prev_i]), fd.parse_num(r[bal_i])]
-    return _slim_result(rows)
+            if len(r) <= bal_i:
+                continue
+            code = str(r[0]).strip()
+            rows[code] = [fd.parse_num(r[prev_i]), fd.parse_num(r[bal_i])]
+            num = lambda idx: fd.parse_num(r[idx]) if idx is not None and idx < len(r) else None  # noqa: E731
+            note = str(r[note_i]).strip() if note_i is not None and note_i < len(r) else ""
+            credit[code] = [
+                num(m_quota_i), num(s_prev_i), num(s_bal_i), num(s_quota_i),
+                note or None,
+            ]
+    market_margin_yi = None
+    for t in payload.get("tables") or []:
+        for srow in t.get("summary") or []:
+            if not isinstance(srow, list):
+                continue
+            lbl_i = next((i for i in range(min(2, len(srow))) if "融資金" in str(srow[i])), None)
+            if lbl_i is not None and len(srow) > lbl_i + 5:
+                val = fd.parse_num(srow[lbl_i + 5])
+                if val is not None:
+                    market_margin_yi = round(val / 1e5, 2)
+                    break
+        if market_margin_yi is not None:
+            break
+    extra = {"_v": 2, "credit": credit}
+    if market_margin_yi is not None:
+        extra["marketMarginYi"] = market_margin_yi
+    return _slim_result(rows, **extra)
 
 
 # TPEx drops connections from some networks outright. Each endpoint family
@@ -1118,17 +1249,18 @@ def fetch_margin_warmup(days, rebuild_only=False):
     return merged
 
 
-def fetch_tpex_day(ymd, rebuild_only=False):
-    """-> (quotes, names, inst, margin) for one session, shaped like the TWSE ones."""
+def fetch_tpex_detail_day(ymd, rebuild_only=False, min_version=None):
+    """Fetch TPEx quotes, inst (incl. dealerSplit), and margin (incl. credit + marketMarginYi)."""
     d = _tpex_date(ymd)
     cache_only = rebuild_only or _tpex_offline("quotes")
     outs = [{}, {}, {}]
-    get = lambda name, path, params, slim, o: fd.fetch(  # noqa: E731
+    get = lambda name, path, params, slim, o, mv=None: fd.fetch(  # noqa: E731
         name, path, {**params, "date": d, "response": "json"}, ymd, cache_only,
-        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS, outcome=o)
-    q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes, outs[0])
-    i = get("TPEX_INST", "insti/dailyTrade", {"type": "Daily", "sect": "AL"}, slim_tpex_inst, outs[1])
-    m = get("TPEX_MARGIN", "margin/balance", {}, slim_tpex_margin, outs[2])
+        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS, outcome=o, min_version=mv)
+    q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes, outs[0], min_version)
+    i = get("TPEX_INST", "insti/dailyTrade", {"type": "Daily", "sect": "AL"},
+            slim_tpex_inst, outs[1], min_version)
+    m = get("TPEX_MARGIN", "margin/balance", {}, slim_tpex_margin, outs[2], min_version)
     if not cache_only:
         statuses = [o.get("status", "fail" if r is None else "ok") for o, r in zip(outs, (q, i, m))]
         if all(s == "fail" for s in statuses):
@@ -1136,7 +1268,585 @@ def fetch_tpex_day(ymd, rebuild_only=False):
         elif any(s == "ok" for s in statuses):
             _record_tpex("ok", family="quotes")
     q, i, m = q or {}, i or {}, m or {}
-    return q.get("rows") or {}, q.get("names") or {}, i.get("rows") or {}, m.get("rows") or {}
+    return {
+        "quotes": q.get("rows") or {},
+        "names": q.get("names") or {},
+        "refs": q.get("refs") or {},
+        "inst": i.get("rows") or {},
+        "dealerSplit": i.get("dealerSplit") or {},
+        "margin": m.get("rows") or {},
+        "credit": m.get("credit") or {},
+        "marketMarginYi": m.get("marketMarginYi"),
+    }
+
+
+def fetch_tpex_day(ymd, rebuild_only=False, min_version=None):
+    """-> (quotes, names, inst, margin) for one session, shaped like the TWSE ones."""
+    res = fetch_tpex_detail_day(ymd, rebuild_only=rebuild_only, min_version=min_version)
+    return res["quotes"], res["names"], res["inst"], res["margin"]
+
+
+# --------------------------------------------------------------------------
+# Securities Lending Short-Sale (借券賣出): TWT93U (TWSE) & margin/sbl (TPEx)
+# --------------------------------------------------------------------------
+
+def _unit_divisor(fields, col_i):
+    """Return 1 when headers specify lots (張), else LOTS (1000) for shares (股)."""
+    if col_i is not None and col_i < len(fields):
+        h = fields[col_i]
+        if "張" in h and "股" not in h:
+            return 1
+        if "股" in h:
+            return LOTS
+    if any("張" in f and "股" not in f for f in fields):
+        return 1
+    return LOTS
+
+
+def _slim_sbl_rows(fields, data):
+    """
+    Parse TWSE TWT93U or TPEx margin/sbl -> {"rows": {code: [sell_lots, bal_lots, quota_lots]}}.
+    Dynamically checks `股` vs `張` in headers and converts to lots (張).
+    """
+    code_i = _col(fields, lambda f: f == "代號" or f.startswith("證券代號") or f.startswith("股票代號"))
+    sell_i = _col(fields, lambda f: "當日賣出" in f)
+    # Two balance groups exist: 1st is 融券, 2nd is 借券賣出. Prefer the one after 當日賣出.
+    bal_i = None
+    for idx, f in enumerate(fields):
+        if "當日餘額" in f or "餘額" in f:
+            if sell_i is None or idx > sell_i:
+                bal_i = idx
+                if "當日餘額" in f:
+                    break
+    if bal_i is None:
+        bal_cols = [i for i, f in enumerate(fields) if "當日餘額" in f]
+        bal_i = bal_cols[-1] if bal_cols else None
+    quota_i = _col(fields, lambda f: "次一營業日可" in f and "限額" in f)
+    if quota_i is None:
+        quota_cols = [i for i, f in enumerate(fields) if "限額" in f]
+        quota_i = quota_cols[-1] if quota_cols else None
+    if code_i is None or (sell_i is None and bal_i is None):
+        if data:
+            raise ValueError(f"unrecognized SBL headers: {fields[:8]}")
+        return _slim_result({})
+
+    div_sell = _unit_divisor(fields, sell_i)
+    div_bal = _unit_divisor(fields, bal_i)
+    div_quota = _unit_divisor(fields, quota_i)
+    rows = {}
+    for r in data:
+        if code_i >= len(r):
+            continue
+        code = str(r[code_i]).strip()
+        if not code:
+            continue
+
+        def to_lots(idx, div):
+            if idx is None or idx >= len(r):
+                return None
+            v = fd.parse_num(r[idx])
+            return round(v / div) if v is not None else None
+
+        entry = [to_lots(sell_i, div_sell), to_lots(bal_i, div_bal), to_lots(quota_i, div_quota)]
+        if any(x is not None for x in entry):
+            rows[code] = entry
+    return _slim_result(rows, _v=2)
+
+
+def slim_twse_sbl(payload):
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    return _slim_sbl_rows(fields, payload.get("data") or [])
+
+
+def slim_tpex_sbl(payload):
+    fields, data = _tpex_table(payload)
+    return _slim_sbl_rows(fields, data)
+
+
+def fetch_twse_sbl_day(ymd, rebuild_only=False, session=None):
+    p = fd.fetch("TWT93U", "marginTrading/TWT93U",
+                 {"date": ymd, "response": "json"},
+                 ymd, rebuild_only, slim=slim_twse_sbl, session=session)
+    return (p or {}).get("rows") or {}
+
+
+def fetch_tpex_sbl_day(ymd, rebuild_only=False, session=None):
+    cache_only = rebuild_only or _tpex_offline("sbl")
+    out = {}
+    p = fd.fetch("TPEX_SBL", "margin/sbl",
+                 {"date": _tpex_date(ymd), "response": "json"},
+                 ymd, cache_only, slim=slim_tpex_sbl,
+                 base=TPEX_BASE, headers=TPEX_HEADERS, session=session, outcome=out)
+    if not cache_only:
+        _record_tpex(out.get("status", "fail" if p is None else "ok"), family="sbl")
+    return (p or {}).get("rows") or {}
+
+
+def fetch_sbl_day(ymd, rebuild_only=False):
+    return {**fetch_twse_sbl_day(ymd, rebuild_only), **fetch_tpex_sbl_day(ymd, rebuild_only)}
+
+
+# --------------------------------------------------------------------------
+# Day-Trading (當日沖銷): TWTB4U (TWSE) & intraday/stat (TPEx)
+# --------------------------------------------------------------------------
+
+def _slim_daytrade(payload):
+    """
+    Parse TWSE dayTrading/TWTB4U or TPEx intraday/stat ->
+    {"rows": {code: dt_lots}, "marketPct": float|None, "_v": 2}.
+    """
+    market_pct = None
+    rows = {}
+    for t in payload.get("tables") or []:
+        fields = [str(f).strip() for f in t.get("fields") or []]
+        data = t.get("data") or []
+        if not fields or not data:
+            continue
+        pct_i = _col(fields, lambda f: "成交股數占市場比重" in f or "成交股數佔市場比重" in f)
+        if pct_i is None:
+            pct_i = _col(fields, lambda f: "占市場比重" in f or "佔市場比重" in f)
+        if pct_i is not None and _col(fields, lambda f: "代號" in f) is None:
+            raw_pct = str(data[0][pct_i]).strip().rstrip("%") if pct_i < len(data[0]) else ""
+            market_pct = fd.parse_num(raw_pct)
+            continue
+        code_i = _col(fields, lambda f: f.startswith("證券代號") or f.startswith("股票代號") or f == "代號")
+        vol_i = _col(fields, lambda f: "當日沖銷" in f and ("股數" in f or "張數" in f))
+        if vol_i is None:
+            vol_i = _col(fields, lambda f: "成交" in f and ("股數" in f or "張數" in f))
+        if code_i is not None and vol_i is not None:
+            div = _unit_divisor(fields, vol_i)
+            for r in data:
+                if code_i >= len(r) or vol_i >= len(r):
+                    continue
+                code = str(r[code_i]).strip()
+                v = fd.parse_num(r[vol_i])
+                if code and v is not None:
+                    rows[code] = round(v / div)
+        else:
+            raise ValueError(f"unrecognized daytrade headers: {fields[:8]}")
+    extra = {"_v": 2}
+    if market_pct is not None:
+        extra["marketPct"] = market_pct
+    return _slim_result(rows, **extra)
+
+
+slim_twse_daytrade = _slim_daytrade
+slim_tpex_daytrade = _slim_daytrade
+
+
+def fetch_twse_daytrade_day(ymd, rebuild_only=False, session=None):
+    p = fd.fetch("TWTB4U", "dayTrading/TWTB4U",
+                 {"date": ymd, "selectType": "All", "response": "json"},
+                 ymd, rebuild_only, slim=slim_twse_daytrade, session=session)
+    p = p or {}
+    return p.get("rows") or {}, p.get("marketPct")
+
+
+def fetch_tpex_daytrade_day(ymd, rebuild_only=False, session=None):
+    cache_only = rebuild_only or _tpex_offline("daytrade")
+    out = {}
+    p = fd.fetch("TPEX_DAYTRADE", "intraday/stat",
+                 {"type": "Daily", "date": _tpex_date(ymd), "response": "json"},
+                 ymd, cache_only, slim=slim_tpex_daytrade,
+                 base=TPEX_BASE, headers=TPEX_HEADERS, session=session, outcome=out)
+    if not cache_only:
+        _record_tpex(out.get("status", "fail" if p is None else "ok"), family="daytrade")
+    p = p or {}
+    return p.get("rows") or {}, p.get("marketPct")
+
+
+def fetch_daytrade_day(ymd, rebuild_only=False):
+    tw_rows, tw_pct = fetch_twse_daytrade_day(ymd, rebuild_only)
+    tp_rows, tp_pct = fetch_tpex_daytrade_day(ymd, rebuild_only)
+    return {**tw_rows, **tp_rows}, tw_pct, tp_pct
+
+
+# --------------------------------------------------------------------------
+# Foreign Shareholding % (外資持股比率): MI_QFIIS (TWSE) & insti/qfii (TPEx)
+# --------------------------------------------------------------------------
+
+def _slim_qfii_rows(fields, data):
+    code_i = _col(fields, lambda f: f.startswith("證券代號") or f.startswith("股票代號") or f == "代號")
+    hold_i = _col(fields, lambda f: "全體外資及陸資持股比率" in f or "僑外資及陸資持股比率" in f
+                  or "目前持股比率" in f or "持股比率" in f)
+    limit_i = _col(fields, lambda f: "共用法令投資上限比率" in f or "法令投資上限比率" in f
+                   or "投資上限比率" in f)
+    if code_i is None or hold_i is None:
+        if data:
+            raise ValueError(f"unrecognized QFII headers: {fields[:8]}")
+        return _slim_result({})
+    rows = {}
+    for r in data:
+        if code_i >= len(r):
+            continue
+        code = str(r[code_i]).strip()
+        if not code:
+            continue
+
+        def pct(idx):
+            if idx is None or idx >= len(r) or r[idx] is None:
+                return None
+            return fd.parse_num(str(r[idx]).strip().rstrip("%"))
+
+        hold, lim = pct(hold_i), pct(limit_i)
+        if hold is not None or lim is not None:
+            rows[code] = [hold, lim]
+    return _slim_result(rows, _v=2)
+
+
+def slim_twse_qfii(payload):
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    return _slim_qfii_rows(fields, payload.get("data") or [])
+
+
+def slim_tpex_qfii(payload):
+    fields, data = _tpex_table(payload)
+    return _slim_qfii_rows(fields, data)
+
+
+def fetch_twse_qfii_day(ymd, rebuild_only=False, session=None):
+    p = fd.fetch("MI_QFIIS", "fund/MI_QFIIS",
+                 {"date": ymd, "selectType": "ALLBUT0999", "response": "json"},
+                 ymd, rebuild_only, slim=slim_twse_qfii, session=session)
+    return (p or {}).get("rows") or {}
+
+
+def fetch_tpex_qfii_day(ymd, rebuild_only=False, session=None):
+    cache_only = rebuild_only or _tpex_offline("qfii")
+    out = {}
+    p = fd.fetch("TPEX_QFII", "insti/qfii",
+                 {"date": _tpex_date(ymd), "response": "json"},
+                 ymd, cache_only, slim=slim_tpex_qfii,
+                 base=TPEX_BASE, headers=TPEX_HEADERS, session=session, outcome=out)
+    if not cache_only:
+        _record_tpex(out.get("status", "fail" if p is None else "ok"), family="qfii")
+    return (p or {}).get("rows") or {}
+
+
+def fetch_qfii_day(ymd, rebuild_only=False):
+    return {**fetch_twse_qfii_day(ymd, rebuild_only), **fetch_tpex_qfii_day(ymd, rebuild_only)}
+
+
+# --------------------------------------------------------------------------
+# OpenAPI snapshots: Altered Trading (全額交割), TPEx Index OHLC, Sector Map
+# --------------------------------------------------------------------------
+
+TWSE_OPENAPI = "https://openapi.twse.com.tw/v1"
+TPEX_OPENAPI = "https://www.tpex.org.tw/openapi/v1"
+
+
+def _fetch_openapi_list(url, headers=None):
+    """Fetch a JSON array from TWSE/TPEx OpenAPI with retry/backoff."""
+    delay = 2.0
+    last_err = None
+    for attempt in range(fd.MAX_RETRIES):
+        try:
+            fd._stat_inc("requests")
+            r = fd.SESSION.get(url, timeout=30, headers=headers)
+            if r.status_code == 429 or r.status_code >= 500:
+                raise requests.HTTPError(f"HTTP {r.status_code}")
+            r.raise_for_status()
+            body = r.text.lstrip()
+            if body.startswith("<"):
+                raise ValueError("got HTML instead of JSON")
+            data = json.loads(body)
+            if not isinstance(data, list):
+                raise ValueError(f"expected JSON list, got {type(data).__name__}")
+            time.sleep(fd.SLEEP_BASE)
+            return data, "ok"
+        except Exception as err:  # noqa: BLE001
+            last_err = err
+            fd._stat_inc("retries")
+            if attempt < fd.MAX_RETRIES - 1:
+                time.sleep(delay)
+                delay *= 2
+    print(f"  !! OpenAPI {url} failed after {fd.MAX_RETRIES} attempts: {last_err}",
+          file=sys.stderr)
+    return None, "fail"
+
+
+def _latest_cached_file(endpoint):
+    d = os.path.join(fd.RAW_DIR, endpoint)
+    if not os.path.isdir(d):
+        return None
+    files = sorted((f for f in os.listdir(d) if f.endswith(".json")), reverse=True)
+    for name in files:
+        p = fd.read_cache(os.path.join(d, name))
+        if p is not None:
+            return p
+    return None
+
+
+def fetch_altered_snapshot(today_ymd=None, rebuild_only=False):
+    """
+    Current altered-trading / full-delivery stock codes from:
+      - TWSE openapi/v1/exchangeReport/TWT85U
+      - TPEx openapi/v1/tpex_cmode (AlteredTrading == 'Ｙ'/'Y')
+    Cached once per day under TWSE_ALTERED/<YYYYMMDD>.json & TPEX_ALTERED/<YYYYMMDD>.json.
+    Returns None when neither exchange has live data or cached snapshot.
+    """
+    today_ymd = today_ymd or date.today().strftime("%Y%m%d")
+    today_iso = fd.parse_twse_date(today_ymd) or date.today().isoformat()
+    codes = set()
+    got_any = False
+
+    for endpoint, url, is_tpex in (
+        ("TWSE_ALTERED", f"{TWSE_OPENAPI}/exchangeReport/TWT85U", False),
+        ("TPEX_ALTERED", f"{TPEX_OPENAPI}/tpex_cmode", True),
+    ):
+        cp = fd._cache_path(endpoint, today_ymd)
+        cached = fd.read_cache(cp)
+        if cached is not None and (rebuild_only or cached.get("_fetchedOn") == today_iso):
+            fd._stat_inc("cache_hits")
+            codes.update(cached.get("codes") or ())
+            got_any = True
+            continue
+        if rebuild_only or (is_tpex and _tpex_offline("altered")):
+            fallback = cached or _latest_cached_file(endpoint)
+            if fallback is not None:
+                codes.update(fallback.get("codes") or ())
+                got_any = True
+            continue
+
+        data, status = _fetch_openapi_list(url, headers=TPEX_HEADERS if is_tpex else None)
+        if is_tpex:
+            _record_tpex(status, family="altered")
+        if data is not None:
+            found = set()
+            for r in data:
+                if not isinstance(r, dict):
+                    continue
+                if is_tpex:
+                    if str(r.get("AlteredTrading", "")).strip() not in ("Y", "Ｙ"):
+                        continue
+                    code = str(r.get("SecuritiesCompanyCode") or r.get("Code") or "").strip()
+                else:
+                    code = str(r.get("Code") or r.get("SecuritiesCompanyCode") or "").strip()
+                if code:
+                    found.add(code)
+            fd.write_atomic(cp, json.dumps(
+                {"_fetchedOn": today_iso, "codes": sorted(found)}, ensure_ascii=False))
+            codes.update(found)
+            got_any = True
+        else:
+            fallback = cached or _latest_cached_file(endpoint)
+            if fallback is not None:
+                codes.update(fallback.get("codes") or ())
+                got_any = True
+    return codes if got_any else None
+
+
+# --------------------------------------------------------------------------
+# TPEx Index (afterTrading/tradingIndex monthly + openapi/v1/tpex_index OHLC)
+# --------------------------------------------------------------------------
+
+def slim_tpex_index(payload):
+    """afterTrading/tradingIndex -> {"rows": {iso_date: [close, turnover_yi]}, "_v": 2}."""
+    fields, data = _tpex_table(payload)
+    date_i = _col(fields, lambda f: f == "日期")
+    val_i = _col(fields, lambda f: f.startswith("金額") or f.startswith("成交金額"))
+    close_i = _col(fields, lambda f: f.startswith("櫃買指數"))
+    rows = {}
+    if date_i is None or close_i is None:
+        if data:
+            raise ValueError(f"unrecognized TPEx index headers: {fields[:8]}")
+        return _slim_result(rows)
+    val_div = 1e8 if (val_i is not None and "元" in fields[val_i] and "仟" not in fields[val_i]) else 1e5
+    for r in data:
+        if date_i >= len(r) or close_i >= len(r):
+            continue
+        d = fd.parse_twse_date(r[date_i])
+        close = fd.parse_num(r[close_i])
+        if not d or close is None:
+            continue
+        amt = fd.parse_num(r[val_i]) if val_i is not None and val_i < len(r) else None
+        rows[d] = [close, round(amt / val_div, 2) if amt is not None else None]
+    return _slim_result(rows, _v=2)
+
+
+def fetch_tpex_index_month(ym, rebuild_only=False):
+    """{iso_date: {"tpexClose": float, "tpexTurnoverYi": float|None}} for one YYYYMM."""
+    cache_only = rebuild_only or _tpex_offline("tpex_index_m")
+    out = {}
+    p = fd.fetch("TPEX_INDEX", "afterTrading/tradingIndex",
+                 {"date": _tpex_date(ym + "01"), "response": "json"},
+                 ym, cache_only, slim=slim_tpex_index,
+                 base=TPEX_BASE, headers=TPEX_HEADERS, outcome=out)
+    if not cache_only:
+        _record_tpex(out.get("status", "fail" if p is None else "ok"), family="tpex_index_m")
+    rows = (p or {}).get("rows") or {}
+    return {d: {"tpexClose": v[0], "tpexTurnoverYi": v[1]} for d, v in rows.items()}
+
+
+def fetch_tpex_index_ohlc(rebuild_only=False, today=None):
+    """
+    Recent TPEx index OHLC snapshot from openapi/v1/tpex_index.
+    Returns {iso_date: {"tpexOpen": o, "tpexHigh": h, "tpexLow": l, "tpexClose": c}}.
+    """
+    today = today or date.today()
+    today_iso = today.isoformat()
+    cp = fd._cache_path("TPEX_INDEX_OHLC", "latest")
+    cached = fd.read_cache(cp)
+    if cached is not None and (rebuild_only or cached.get("_fetchedOn") == today_iso):
+        fd._stat_inc("cache_hits")
+        raw = cached.get("rows") or {}
+    elif rebuild_only or _tpex_offline("tpex_index"):
+        raw = (cached or {}).get("rows") or {}
+    else:
+        data, status = _fetch_openapi_list(f"{TPEX_OPENAPI}/tpex_index", headers=TPEX_HEADERS)
+        _record_tpex(status, family="tpex_index")
+        if data is not None:
+            raw = dict((cached or {}).get("rows") or {})
+            for r in data:
+                if not isinstance(r, dict):
+                    continue
+                d = fd.parse_twse_date(r.get("Date"))
+                if not d:
+                    continue
+                o, h, lo, c = (fd.parse_num(r.get(k)) for k in ("Open", "High", "Low", "Close"))
+                if c is not None or o is not None:
+                    raw[d] = [o, h, lo, c]
+            fd.write_atomic(cp, json.dumps({"_fetchedOn": today_iso, "rows": raw}, ensure_ascii=False))
+        else:
+            raw = (cached or {}).get("rows") or {}
+    return {
+        d: {"tpexOpen": v[0], "tpexHigh": v[1], "tpexLow": v[2], "tpexClose": v[3]}
+        for d, v in raw.items()
+    }
+
+
+# --------------------------------------------------------------------------
+# Official Sector Indices (BFIAMU) & Company-to-Sector Map (MOPS t187ap03)
+# --------------------------------------------------------------------------
+
+def slim_bfiamu(payload):
+    """afterTrading/BFIAMU -> {"rows": {index_name: [turnover_yi, chg_pts]}, "_v": 2}."""
+    fields = [str(f).strip() for f in payload.get("fields") or []]
+    data = payload.get("data") or []
+    if not fields:
+        fields, data = _tpex_table(payload)
+    name_i = _col(fields, lambda f: "分類指數名稱" in f or "指數名稱" in f)
+    amt_i = _col(fields, lambda f: "成交金額" in f)
+    chg_i = _col(fields, lambda f: "漲跌指數" in f or "漲跌點數" in f)
+    rows = {}
+    if name_i is None or (amt_i is None and chg_i is None):
+        if data:
+            raise ValueError(f"unrecognized BFIAMU headers: {fields[:8]}")
+        return _slim_result(rows)
+    for r in data:
+        if name_i >= len(r):
+            continue
+        name = str(r[name_i]).strip()
+        if not name:
+            continue
+        amt = fd.parse_num(r[amt_i]) if amt_i is not None and amt_i < len(r) else None
+        chg = fd.parse_num(r[chg_i]) if chg_i is not None and chg_i < len(r) else None
+        rows[name] = [round(amt / 1e8, 2) if amt is not None else None, chg]
+    return _slim_result(rows, _v=2)
+
+
+def fetch_bfiamu_day(ymd, rebuild_only=False):
+    p = fd.fetch("BFIAMU", "afterTrading/BFIAMU",
+                 {"date": ymd, "response": "json"},
+                 ymd, rebuild_only, slim=slim_bfiamu)
+    rows = (p or {}).get("rows") or {}
+    return {k: {"turnoverYi": v[0], "chgPts": v[1]} for k, v in rows.items()}
+
+
+INDUSTRY_CODES = {
+    "01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維",
+    "05": "電機機械", "06": "電器電纜", "07": "化學生技醫療", "08": "玻璃陶瓷",
+    "09": "造紙工業", "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業",
+    "13": "電子工業", "14": "建材營造", "15": "航運業", "16": "觀光餐旅",
+    "17": "金融保險業", "18": "貿易百貨", "19": "綜合", "20": "其他",
+    "21": "化學工業", "22": "生技醫療業", "23": "油電燃氣業", "24": "半導體業",
+    "25": "電腦及週邊設備業", "26": "光電業", "27": "通信網路業", "28": "電子零組件業",
+    "29": "電子通路業", "30": "資訊服務業", "31": "其他電子業", "32": "文化創意業",
+    "33": "農業科技業", "34": "電子商務", "35": "綠能環保", "36": "數位雲端",
+    "37": "運動休閒", "38": "居家生活", "80": "管理股票", "91": "存託憑證",
+}
+
+
+def _normalize_sector(raw):
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return INDUSTRY_CODES.get(s.zfill(2))
+    return s
+
+
+def fetch_sector_map(rebuild_only=False, today=None):
+    """
+    Official company-to-sector mapping from TWSE t187ap03_L & TPEx mopsfin_t187ap03_O,
+    cached daily in MOPS_CORP/sectors.json. Returns {stock_code: sector_name}.
+    """
+    today = today or date.today()
+    today_iso = today.isoformat()
+    cp = fd._cache_path("MOPS_CORP", "sectors")
+    cached = fd.read_cache(cp)
+    if cached is not None and (rebuild_only or cached.get("_fetchedOn") == today_iso):
+        fd._stat_inc("cache_hits")
+        return cached.get("sectors") or {}
+    if rebuild_only:
+        return (cached or {}).get("sectors") or {}
+
+    sectors = {}
+    tw_on = (cached or {}).get("_twseOn")
+    tp_on = (cached or {}).get("_tpexOn")
+    got_any = False
+
+    if tw_on != today_iso:
+        tw_data, _ = _fetch_openapi_list(f"{TWSE_OPENAPI}/opendata/t187ap03_L")
+        if tw_data is not None:
+            got_any = True
+            tw_on = today_iso
+            for raw in tw_data:
+                if not isinstance(raw, dict):
+                    continue
+                r = {str(k).strip(): v for k, v in raw.items()}
+                code = str(r.get("公司代號") or r.get("SecuritiesCompanyCode") or "").strip()
+                sec = _normalize_sector(r.get("產業別") or r.get("SecuritiesIndustryCode"))
+                if code and sec:
+                    sectors[code] = sec
+
+    if tp_on != today_iso and not _tpex_offline("mops_corp"):
+        tp_data, status = _fetch_openapi_list(
+            f"{TPEX_OPENAPI}/mopsfin_t187ap03_O", headers=TPEX_HEADERS)
+        _record_tpex(status, family="mops_corp")
+        if tp_data is not None:
+            got_any = True
+            tp_on = today_iso
+            for raw in tp_data:
+                if not isinstance(raw, dict):
+                    continue
+                r = {str(k).strip(): v for k, v in raw.items()}
+                code = str(r.get("SecuritiesCompanyCode") or r.get("公司代號") or "").strip()
+                sec = _normalize_sector(r.get("SecuritiesIndustryCode") or r.get("產業別"))
+                if code and sec:
+                    sectors[code] = sec
+
+    if got_any:
+        merged = {**((cached or {}).get("sectors") or {}), **sectors}
+        payload = {"sectors": merged}
+        if tw_on:
+            payload["_twseOn"] = tw_on
+        if tp_on:
+            payload["_tpexOn"] = tp_on
+        if tw_on == today_iso and tp_on == today_iso:
+            payload["_fetchedOn"] = today_iso
+        fd.write_atomic(cp, json.dumps(payload, ensure_ascii=False))
+        return merged
+    return (cached or {}).get("sectors") or {}
+
+
+def sector_for(code, sector_map):
+    """Map stock code -> official sector name, 'ETF' for 00xx funds, or None."""
+    if str(code).startswith("00"):
+        return "ETF"
+    return (sector_map or {}).get(code)
 
 
 # The quote table of each exchange, by cache endpoint. fetch_stocks.py takes its

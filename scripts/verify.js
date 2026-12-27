@@ -44,6 +44,33 @@ check("margin balance >= 99%", cov("marginBalanceYi") / rows.length >= 0.99,
 check("dates strictly ascending, no dupes",
       rows.every((r, i) => i === 0 || r.date > rows[i - 1].date));
 check("high >= low on every day", rows.every(r => r.high >= r.low));
+const keySig = Object.keys(rows[0]).join("\n");
+check("uniform keys across all rows", rows.every(r => Object.keys(r).join("\n") === keySig));
+
+const hasVal = v => v !== null && v !== undefined;
+const isFin = v => typeof v === "number" && Number.isFinite(v);
+check("dealer prop + hedge matches dealerNetYi when present",
+      rows.every(r => !(hasVal(r.dealerPropNetYi) && hasVal(r.dealerHedgeNetYi) && hasVal(r.dealerNetYi))
+        || (isFin(r.dealerPropNetYi) && isFin(r.dealerHedgeNetYi)
+            && Math.abs((r.dealerPropNetYi + r.dealerHedgeNetYi) - r.dealerNetYi) <= 0.05)));
+check("tpexClose > 0 and tpexHigh >= tpexLow when present",
+      rows.every(r => (!hasVal(r.tpexClose) || (isFin(r.tpexClose) && r.tpexClose > 0))
+        && (!(hasVal(r.tpexHigh) && hasVal(r.tpexLow)) || (isFin(r.tpexHigh) && isFin(r.tpexLow) && r.tpexHigh >= r.tpexLow))
+        && (!hasVal(r.tpexTurnoverYi) || (isFin(r.tpexTurnoverYi) && r.tpexTurnoverYi >= 0))));
+check("dayTradePct / tpexDayTradePct in [0, 100] when present",
+      rows.every(r => (!hasVal(r.dayTradePct) || (isFin(r.dayTradePct) && r.dayTradePct >= 0 && r.dayTradePct <= 100))
+        && (!hasVal(r.tpexDayTradePct) || (isFin(r.tpexDayTradePct) && r.tpexDayTradePct >= 0 && r.tpexDayTradePct <= 100))));
+check("credit / SBL / futures OI non-negative when present",
+      rows.every(r => ["marginLots", "shortBalanceLots", "sblShortBalanceLots", "sblShortSellLots",
+        "foreignTxLongOI", "foreignTxShortOI", "trustTxLongOI", "trustTxShortOI",
+        "dealerTxLongOI", "dealerTxShortOI"].every(k => !hasVal(r[k]) || (isFin(r[k]) && r[k] >= 0))));
+check("market breadth counts consistent when present",
+      rows.every(r => (!(hasVal(r.advancing) && hasVal(r.declining) && hasVal(r.flat))
+        || (Number.isInteger(r.advancing) && r.advancing >= 0
+            && Number.isInteger(r.declining) && r.declining >= 0
+            && Number.isInteger(r.flat) && r.flat >= 0
+            && (!hasVal(r.limitUp) || (Number.isInteger(r.limitUp) && r.limitUp >= 0 && r.limitUp <= r.advancing))
+            && (!hasVal(r.limitDown) || (Number.isInteger(r.limitDown) && r.limitDown >= 0 && r.limitDown <= r.declining))))));
 
 // ── Known single-day records from the spec ─────────────────────────────────
 console.log("\nKnown single-session records (sanity check)");

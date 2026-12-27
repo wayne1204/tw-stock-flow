@@ -143,6 +143,9 @@ export function cleanFavourites(codes) {
   if (!Array.isArray(codes)) throw new Error("codes must be an array");
   const out = [];
   for (const c of codes) {
+    if (typeof c !== "string" && typeof c !== "number") {
+      throw new Error(`not a stock code: ${String(c).slice(0, 12)}`);
+    }
     const code = String(c).trim().toUpperCase();
     if (!CODE_RE.test(code)) throw new Error(`not a stock code: ${String(c).slice(0, 12)}`);
     if (!out.includes(code)) out.push(code);
@@ -181,12 +184,31 @@ export function cleanGroups(groups) {
 
 // Legacy rows store a flat array of stock codes (e.g. ["2330", "6488"]);
 // group rows store [{ name, codes }, ...]. Both normalise to groups on read.
+function parseCodesArray(rawCodes) {
+  if (!Array.isArray(rawCodes)) return [];
+  const out = [];
+  for (const c of rawCodes) {
+    if (typeof c !== "string" && typeof c !== "number") continue;
+    const code = String(c).trim().toUpperCase();
+    if (CODE_RE.test(code) && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
 function parseGroups(raw) {
   let data;
   try { data = JSON.parse(raw || "[]"); } catch { return [{ name: DEFAULT_GROUP, codes: [] }]; }
   if (!Array.isArray(data) || data.length === 0) return [{ name: DEFAULT_GROUP, codes: [] }];
-  if (typeof data[0] === "string") return [{ name: DEFAULT_GROUP, codes: data }];
-  return data;
+  if (typeof data[0] === "string") return [{ name: DEFAULT_GROUP, codes: parseCodesArray(data) }];
+  const out = data.filter(g => g && typeof g === "object").map(g => {
+    const entry = {
+      name: String(g.name || DEFAULT_GROUP),
+      codes: parseCodesArray(g.codes)
+    };
+    if (g.color && GROUP_COLORS.has(String(g.color))) entry.color = String(g.color);
+    return entry;
+  });
+  return out.length ? out : [{ name: DEFAULT_GROUP, codes: [] }];
 }
 
 function flattenGroups(groups) {

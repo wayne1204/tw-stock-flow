@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from prop_fixes_test import DAY0, ROOT, Resp, cache, cents, fd, files, fs, iso, mops, pages, tables  # noqa: E402
 
 import bundle  # noqa: E402
+import disposal  # noqa: E402
 import export_daily as export  # noqa: E402
 import screener  # noqa: E402
 
@@ -716,6 +717,39 @@ class TwoLanguages(unittest.TestCase):
             for a, b in zip(screener.restored_tail(s), js["rows"]):
                 for k in screener.PRICE + screener.LOT_FIELDS:
                     self.assertTrue(a[k] is b[k] is None or abs(a[k] - b[k]) <= (6e-5 if k in screener.PRICE else 0.5001), (k, a[k], b[k]))
+
+
+class DisposalAndBreadthInvariants(unittest.TestCase):
+
+    @given(st.integers(0, 30), st.integers(0, 30), st.integers(0, 30))
+    def test_business_days_between_is_additive_and_skips_weekends(self, a, b, c):
+        d1, d2, d3 = sorted([iso(a), iso(b), iso(c)])
+        self.assertEqual(disposal.business_days_between(d2, d1), 0 if d1 < d2 else 0)
+        self.assertEqual(
+            disposal.business_days_between(d1, d2) + disposal.business_days_between(d2, d3),
+            disposal.business_days_between(d1, d3),
+        )
+        # Fri -> Sun is 0 business days; Fri -> Mon is 1
+        self.assertEqual(disposal.business_days_between("2026-12-11", "2026-12-13"), 0)
+        self.assertEqual(disposal.business_days_between("2026-12-11", "2026-12-14"), 1)
+
+    @given(st.lists(st.tuples(cents(1000, 50000), st.integers(-10, 10)), min_size=1, max_size=40))
+    def test_breadth_counts_and_median_invariants(self, pairs):
+        prev = {str(1100 + i): p for i, (p, _) in enumerate(pairs)}
+        quotes = {}
+        for i, (p, mv) in enumerate(pairs):
+            code = str(1100 + i)
+            c = round(p * (1 + mv / 100.0), 2)
+            quotes[code] = [c, c, c, c, 100]
+        quotes["0050"] = [50, 55, 50, 55, 1000]  # ETF excluded
+        prev["0050"] = 50.0
+        br = fd.compute_breadth_day(quotes, {}, prev)
+        self.assertEqual(br["advancing"] + br["declining"] + br["flat"], len(pairs))
+        self.assertLessEqual(br["limitUp"], br["advancing"])
+        self.assertLessEqual(br["limitDown"], br["declining"])
+        chgs = [(quotes[c][3] / prev[c] - 1) * 100 for c in prev if c != "0050"]
+        self.assertGreaterEqual(br["medianChgPct"], round(min(chgs), 2) - 0.01)
+        self.assertLessEqual(br["medianChgPct"], round(max(chgs), 2) + 0.01)
 
 
 if __name__ == "__main__":

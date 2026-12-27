@@ -13,8 +13,8 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..", "..");
 const read = p => fs.readFileSync(path.join(ROOT, p), "utf8");
 const count = (s, needle) => s.split(needle).length - 1;
-const PAGES = ["index.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
-const TABS = ["index.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const TABS = ["index.html", "market.html", "stock.html", "screener.html", "backtest.html"];
 
 module.exports = {
   name: "deploy — footer marker, shipped scripts, page tabs",
@@ -40,7 +40,7 @@ module.exports = {
       const srcs = [...html.matchAll(/<script src="([^"]+)"/g),
                     ...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m => m[1])
         .filter(src => !/^https?:/.test(src) && !src.startsWith("data/stocks/") && src !== "data/market-backtest.js"
-          && src !== "data/margin-call.js" && src !== "data/screener.js");
+          && src !== "data/margin-call.js" && src !== "data/screener.js" && src !== "data/market-pulse.js");
       const missing = srcs.filter(src => !listed.includes(src));
       t.ok(`run.sh deploys every local script and stylesheet ${page} loads`, missing.length === 0,
         missing.length ? `missing: ${missing.join(", ")}` : srcs.join(", "));
@@ -98,8 +98,12 @@ module.exports = {
       run.includes("files+=(data/screener.js)"));
     t.ok("run.sh deploys the margin-call tally once it is built",
       run.includes("files+=(data/margin-call.js)"));
+    t.ok("run.sh deploys the market-pulse summary once it is built",
+      run.includes("files+=(data/market-pulse.js)"));
+    t.ok("run.sh deploys js/watchlist.js and js/market.js",
+      listed.includes("js/watchlist.js") && listed.includes("js/market.js"));
     t.ok("run.sh stamps every staged page",
-      run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"'));
+      run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/market.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"'));
     t.ok("run.sh puts the package.json version in the stamp",
       run.includes("package.json") && run.includes("${version:+v$version · }"));
     for (const page of PAGES) {

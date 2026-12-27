@@ -35,9 +35,11 @@ data, not user-facing text, and must not be translated.
 
 import argparse
 import json
+import math
 import os
 import random
 import re
+import statistics
 import sys
 import threading
 import time
@@ -230,7 +232,7 @@ NO_DATA_RE = re.compile("沒有符合條件|查無資料|無符合")
 
 
 def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
-          headers=None, session=None, outcome=None):
+          headers=None, session=None, outcome=None, min_version=None):
     """
     Cached GET with exponential backoff. Returns a dict, or None when that
     day/month has no data. A cache hit issues no request at all - this is what
@@ -246,14 +248,17 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
     (requests.Session is not thread-safe).
     `outcome`, when a dict is passed, records outcome["status"] as "cache",
     "ok", or "fail" so callers can drive per-host circuit breakers accurately.
+    `min_version`, when set, forces a refresh of cached payloads whose `_v`
+    is below `min_version` when `not rebuild_only`.
     """
     cp = _cache_path(endpoint, key)
     today = date.today()
     cached = read_cache(cp)
     if cached is not None:
+        v_ok = (min_version is None) or bool(cached.get("_empty")) or ((cached.get("_v") or 1) >= min_version)
         # In rebuild mode there are no requests to fall back on, so a stale
         # entry is still the best available answer.
-        if rebuild_only or not is_stale(key, cached):
+        if rebuild_only or (not is_stale(key, cached) and v_ok):
             _stat_inc("cache_hits")
             if outcome is not None:
                 outcome["status"] = "cache"
@@ -286,9 +291,9 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
             payload = r.json()
             stat = payload.get("stat", "")
             if str(stat).upper() != "OK":      # TPEx answers "ok"
-                # A transient non-OK on a monthly refresh must not overwrite
-                # a populated cache (especially on the first run after month-end).
-                if re.fullmatch(r"\d{6}", key) and cached is not None and not cached.get("_empty"):
+                # A transient non-OK on a refresh must not overwrite any
+                # populated cache (monthly or daily v1->v2 upgrade).
+                if cached is not None and not cached.get("_empty"):
                     if outcome is not None:
                         outcome["status"] = "fail"
                     return cached
@@ -299,10 +304,9 @@ def fetch(endpoint, path, params, key, rebuild_only=False, slim=None, base=BASE,
                 payload = {"stat": stat, "_empty": True}
             elif slim is not None:
                 payload = slim(payload)
-                # Also guard populated monthly caches against an "OK" response
-                # that unexpectedly carries zero rows (e.g. transient TPEx glitch).
-                if (re.fullmatch(r"\d{6}", key) and payload.get("_empty")
-                        and cached is not None and not cached.get("_empty")):
+                # Also guard any populated cache against an "OK" response
+                # that unexpectedly carries zero rows (e.g. transient glitch).
+                if payload.get("_empty") and cached is not None and not cached.get("_empty"):
                     if outcome is not None:
                         outcome["status"] = "fail"
                     return cached
@@ -358,7 +362,15 @@ def merge_with_existing(path, fetched):
     fetched_dates = {r["date"] for r in fetched}
     carried = sum(1 for d in by_date if d not in fetched_dates)
     by_date.update({r["date"]: r for r in fetched})
-    return [by_date[d] for d in sorted(by_date)], carried
+    merged = [by_date[d] for d in sorted(by_date)]
+    if fetched:
+        keys = list(dict.fromkeys([
+            *(k for r in fetched for k in r.keys()),
+            *(k for r in merged for k in r.keys()),
+        ]))
+        if any(len(r) != len(keys) or any(k not in r for k in keys) for r in merged):
+            merged = [{k: r.get(k) for k in keys} for r in merged]
+    return merged, carried
 
 
 def month_range(start_ym, end_ym):
@@ -486,15 +498,43 @@ def fetch_institutions_day(ymd, rebuild_only=False):
             for d, v in totals.items()}
 
 
+def fetch_dealer_split_day(ymd, rebuild_only=False):
+    """
+    Domestic dealer proprietary vs. hedging split from BFI82U, in NT$100M.
+    Returns {"dealerPropNetYi": ..., "dealerHedgeNetYi": ...} or None.
+    """
+    p = fetch("BFI82U", "fund/BFI82U",
+              {"dayDate": ymd, "type": "day", "response": "json"}, ymd, rebuild_only)
+    rows = rows_of(p)
+    if not rows:
+        return None
+    prop = hedge = None
+    for row in rows:
+        if len(row) < 4:
+            continue
+        label = str(row[0])
+        if "外資" in label or "自營商" not in label:
+            continue
+        v = parse_num(row[3])
+        if v is None:
+            continue
+        if "自行買賣" in label:
+            prop = (prop or 0) + v
+        elif "避險" in label:
+            hedge = (hedge or 0) + v
+    if prop is None and hedge is None:
+        return None
+    return {
+        "dealerPropNetYi": round(prop / 1e8, 2) if prop is not None else None,
+        "dealerHedgeNetYi": round(hedge / 1e8, 2) if hedge is not None else None,
+    }
+
+
 def fetch_margin_day(ymd, rebuild_only=False):
     """
     Margin & short statistics (selectType=MS).
     Columns: item, buy, sell, cash redemption, prev balance, today's balance.
     We need today's margin balance in NT$ thousands.
-
-    The short balance on the same row set is deliberately not carried into the
-    merged output: nothing consumes it. The raw responses are cached under
-    data/raw/MI_MARGN/, so adding it back is a two-line change plus --rebuild.
     """
     p = fetch("MI_MARGN", "marginTrading/MI_MARGN",
               {"date": ymd, "selectType": "MS", "response": "json"}, ymd, rebuild_only)
@@ -510,6 +550,41 @@ def fetch_margin_day(ymd, rebuild_only=False):
         if today_bal is not None:
             return {"marginBalanceYi": round(today_bal / 1e5, 2)}   # 仟元 -> 億元
     return None
+
+
+def fetch_margin_credit_day(ymd, rebuild_only=False):
+    """
+    Market-wide margin & short-sale lots from MI_MARGN (selectType=MS).
+    Returns {"marginLots": ..., "shortBalanceLots": ..., "shortChangeLots": ...} or None.
+    """
+    p = fetch("MI_MARGN", "marginTrading/MI_MARGN",
+              {"date": ymd, "selectType": "MS", "response": "json"}, ymd, rebuild_only)
+    rows = rows_of(p)
+    if not rows:
+        return None
+    margin_lots = short_bal = short_chg = None
+    for row in rows:
+        if len(row) < 6:
+            continue
+        label = str(row[0])
+        if "融資(交易單位)" in label:
+            today_bal = parse_num(row[5])
+            if today_bal is not None:
+                margin_lots = int(round(today_bal))
+        elif "融券(交易單位)" in label:
+            prev_bal = parse_num(row[4])
+            today_bal = parse_num(row[5])
+            if today_bal is not None:
+                short_bal = int(round(today_bal))
+                if prev_bal is not None:
+                    short_chg = int(round(today_bal - prev_bal))
+    if margin_lots is None and short_bal is None:
+        return None
+    return {
+        "marginLots": margin_lots,
+        "shortBalanceLots": short_bal,
+        "shortChangeLots": short_chg,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -539,6 +614,8 @@ TAIFEX_RETENTION_YEARS = 3
 TAIFEX_ENDPOINT = "TAIFEX_FUT"
 # 身份別 labels. Older files say 外資 rather than 外資及陸資.
 FUT_DESKS = (("外資", "foreign"), ("投信", "trust"), ("自營商", "dealer"))
+FUT_LONG_OI_COL = 9          # 多方未平倉口數
+FUT_SHORT_OI_COL = 11        # 空方未平倉口數
 FUT_NET_OI_COL = 13          # 多空未平倉口數淨額
 
 
@@ -578,6 +655,33 @@ def parse_fut_csv(text):
     return _published(out)
 
 
+def parse_fut_csv_detail(text):
+    """
+    The 區分各期貨契約 CSV -> {iso_date: {"foreignLong": .., "foreignShort": .., ...}}.
+    Drops unpublished all-zero sessions consistent with parse_fut_csv.
+    """
+    net_days = parse_fut_csv(text)
+    out = {}
+    for line in text.splitlines()[1:]:
+        cols = [c.strip() for c in line.split(",")]
+        if len(cols) <= FUT_NET_OI_COL:
+            continue
+        d = parse_twse_date(cols[0])
+        if d not in net_days:
+            continue
+        desk = next((k for label, k in FUT_DESKS if label in cols[2]), None)
+        if desk is None:
+            continue
+        lng = parse_num(cols[FUT_LONG_OI_COL])
+        sht = parse_num(cols[FUT_SHORT_OI_COL])
+        rec = out.setdefault(d, {})
+        if lng is not None:
+            rec[f"{desk}Long"] = int(lng)
+        if sht is not None:
+            rec[f"{desk}Short"] = int(sht)
+    return {d: v for d, v in out.items() if v}
+
+
 def parse_fut_api(records):
     """The OpenAPI's 區分各期貨契約 records, to the same shape as parse_fut_csv."""
     out = {}
@@ -590,6 +694,29 @@ def parse_fut_api(records):
         if d is not None and desk is not None and v is not None:
             out.setdefault(d, {})[desk] = int(v)
     return _published(out)
+
+
+def parse_fut_api_detail(records):
+    """The OpenAPI's 區分各期貨契約 records -> {iso_date: {"foreignLong": .., ...}}."""
+    net_days = parse_fut_api(records)
+    out = {}
+    for r in records:
+        if r.get("ContractCode") != "臺股期貨":
+            continue
+        d = parse_twse_date(r.get("Date"))
+        if d not in net_days:
+            continue
+        desk = next((k for label, k in FUT_DESKS if label in r.get("Item", "")), None)
+        if desk is None:
+            continue
+        lng = parse_num(r.get("OpenInterest(Long)"))
+        sht = parse_num(r.get("OpenInterest(Short)"))
+        rec = out.setdefault(d, {})
+        if lng is not None:
+            rec[f"{desk}Long"] = int(lng)
+        if sht is not None:
+            rec[f"{desk}Short"] = int(sht)
+    return {d: v for d, v in out.items() if v}
 
 
 def _published(days):
@@ -625,35 +752,32 @@ def _taifex_get(start, end):
     raise ValueError("unexpected HTML from TAIFEX (maintenance page?)")
 
 
-def _taifex_latest():
-    """The newest session from TAIFEX's OpenAPI, {} when it cannot be had."""
+def _taifex_latest_raw():
+    """Fetch TAIFEX OpenAPI records, or [] on failure."""
     _stats["requests"] += 1
     try:
         r = SESSION.get(TAIFEX_API_URL, timeout=30)
         r.raise_for_status()
-        return parse_fut_api(json.loads(r.content.decode("utf-8-sig")))
+        return json.loads(r.content.decode("utf-8-sig"))
     except Exception as err:  # noqa: BLE001 - a fallback: the caller keeps what it has
         print(f"  !! TAIFEX OpenAPI failed: {err}", file=sys.stderr)
-        return {}
+        return []
 
 
-def fetch_futures_month(ym, rebuild_only=False, today=None):
-    """
-    Institutional net open interest in 臺股期貨 for one month, keyed by ISO date.
+def _taifex_latest():
+    """The newest session from TAIFEX's OpenAPI, {} when it cannot be had."""
+    return parse_fut_api(_taifex_latest_raw())
 
-    Cached under data/raw/TAIFEX_FUT/<YYYYMM>.json with the same staleness rule
-    as the TWSE monthly queries (see is_stale). A month entirely before the
-    retention window is not asked for: what the cache holds of it is final.
-    When the download fails, the newest session comes from the OpenAPI; the
-    entry stays stale, so the whole month is asked for again next time.
-    """
+
+def _fetch_futures_payload(ym, rebuild_only=False, today=None, upgrade_cache=False):
     today = today or date.today()
     cp = _cache_path(TAIFEX_ENDPOINT, ym)
     cached = read_cache(cp)
     if cached is not None:
-        if rebuild_only or not is_stale(ym, cached):
+        v_ok = (not upgrade_cache) or bool(cached.get("_empty")) or ((cached.get("_v") or 1) >= 2)
+        if rebuild_only or (not is_stale(ym, cached) and v_ok):
             _stats["cache_hits"] += 1
-            return cached.get("rows", {})
+            return cached
         _stats["refreshed"] += 1
     if rebuild_only:
         return {}
@@ -662,7 +786,7 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     start, end = max(first, taifex_earliest(today)), min(last, today)
     if start > end:
-        return cached.get("rows", {}) if cached else {}
+        return cached or {}
 
     last_err = None
     for attempt in range(MAX_RETRIES):
@@ -676,12 +800,26 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
                 status, text = _taifex_get(start, e)
             if status == "range":
                 # Nothing published in this range yet; do not cache a guess.
-                return cached.get("rows", {}) if cached else {}
-            payload = ({"stat": "OK", "rows": parse_fut_csv(text)} if status == "ok"
-                       else {"stat": "查無資料", "_empty": True, "rows": {}})
+                return cached or {}
+            if status == "ok":
+                new_rows = parse_fut_csv(text)
+                new_detail = parse_fut_csv_detail(text)
+                if not new_rows and cached is not None and not cached.get("_empty") and cached.get("rows"):
+                    return cached
+                old_rows = dict(cached.get("rows") or {}) if cached else {}
+                old_detail = dict(cached.get("detail") or {}) if cached else {}
+                payload = {
+                    "stat": "OK", "_v": 2,
+                    "rows": {**old_rows, **new_rows},
+                    "detail": {**old_detail, **new_detail},
+                }
+            else:
+                if cached is not None and not cached.get("_empty") and cached.get("rows"):
+                    return cached
+                payload = {"stat": "查無資料", "_empty": True, "_v": 2, "rows": {}, "detail": {}}
             payload["_fetchedOn"] = today.isoformat()
             write_atomic(cp, json.dumps(payload, ensure_ascii=False))
-            return payload["rows"]
+            return payload
         except Exception as err:  # noqa: BLE001 - same retry policy as fetch()
             last_err = err
             if getattr(getattr(err, "response", None), "status_code", None) == 403:
@@ -692,15 +830,43 @@ def fetch_futures_month(ym, rebuild_only=False, today=None):
     print(f"  !! {TAIFEX_ENDPOINT} {ym} failed after {attempt + 1} attempt(s): {last_err}",
           file=sys.stderr)
     rows = dict(cached.get("rows", {})) if cached else {}
+    detail = dict(cached.get("detail", {})) if cached else {}
     if (today - last).days > 7:        # the newest session cannot be in this month
-        return rows
-    new = {d: v for d, v in _taifex_latest().items() if first.isoformat() <= d <= last.isoformat()}
-    if new:
-        rows.update(new)
+        return {"rows": rows, "detail": detail}
+    records = _taifex_latest_raw()
+    new_rows = {d: v for d, v in parse_fut_api(records).items()
+                if first.isoformat() <= d <= last.isoformat()}
+    new_detail = {d: v for d, v in parse_fut_api_detail(records).items()
+                  if first.isoformat() <= d <= last.isoformat()}
+    if new_rows:
+        rows.update(new_rows)
+        detail.update(new_detail)
         # Dated inside the month, so is_stale() never takes it for the whole month
-        write_atomic(cp, json.dumps({"stat": "OK", "rows": rows, "_fetchedOn": min(new)}, ensure_ascii=False))
-        print(f"  -> TAIFEX OpenAPI: {', '.join(new)}")
-    return rows
+        write_atomic(cp, json.dumps(
+            {"stat": "OK", "_v": 2, "rows": rows, "detail": detail,
+             "_fetchedOn": min(new_rows)}, ensure_ascii=False))
+        print(f"  -> TAIFEX OpenAPI: {', '.join(new_rows)}")
+    return {"rows": rows, "detail": detail}
+
+
+def fetch_futures_month(ym, rebuild_only=False, today=None):
+    """
+    Institutional net open interest in 臺股期貨 for one month, keyed by ISO date.
+    """
+    return _fetch_futures_payload(ym, rebuild_only=rebuild_only, today=today).get("rows", {})
+
+
+def fetch_futures_detail_month(ym, rebuild_only=False, today=None, upgrade_cache=False):
+    """
+    All-institution net + long/short open interest in 臺股期貨 for one month.
+    Returns {iso_date: {"foreign": .., "trust": .., "dealer": ..,
+                        "foreignLong": .., "foreignShort": .., ...}}.
+    """
+    p = _fetch_futures_payload(
+        ym, rebuild_only=rebuild_only, today=today, upgrade_cache=upgrade_cache)
+    rows = p.get("rows") or {}
+    detail = p.get("detail") or {}
+    return {d: {**rows[d], **(detail.get(d) or {})} for d in rows}
 
 
 # The maintenance ratio needs every listed stock's margin lots and close, one
@@ -917,8 +1083,144 @@ def margin_ratio(collateral_yi, balance_yi):
 
 
 # --------------------------------------------------------------------------
+# Market breadth & TPEx institutional flow aggregates
+# --------------------------------------------------------------------------
+
+ORDINARY_STOCK_RE = re.compile(r"[1-9]\d{3}")
+PRICE_TICKS = ((10, 0.01), (50, 0.05), (100, 0.1), (500, 0.5), (1000, 1), (float("inf"), 5))
+
+
+def _tick_of(px):
+    for top, tick in PRICE_TICKS:
+        if px < top:
+            return tick
+    return 5
+
+
+def limit_up_price(ref):
+    p = ref * 1.1
+    t = _tick_of(p)
+    return round(math.floor(p / t + 1e-6) * t, 2)
+
+
+def limit_down_price(ref):
+    p = ref * 0.9
+    t = _tick_of(p)
+    return round(math.ceil(p / t - 1e-6) * t, 2)
+
+
+def compute_breadth_day(twse_quotes, tpex_quotes, prev_closes, refs=None,
+                        session_idx=None, x_codes=None):
+    """
+    Compute market breadth over ordinary stocks ([1-9]\\d{3}) across TWSE + TPEx.
+    Uses published exchange reference price `refs` when available (preventing
+    ex-dividend / ex-rights skew), falling back to `prev_closes` (checking
+    consecutive `session_idx` when `(prev_idx, close)` tuples are supplied).
+    Returns {advancing, declining, flat, limitUp, limitDown, medianChgPct}
+    (all None if no stock has both close and prior reference).
+    """
+    merged = {**(twse_quotes or {}), **(tpex_quotes or {})}
+    adv = dec = flt = lim_up = lim_dn = 0
+    chgs = []
+    for code, q in merged.items():
+        if not ORDINARY_STOCK_RE.fullmatch(code):
+            continue
+        if not q or len(q) < 4:
+            continue
+        if x_codes and code in x_codes:
+            continue
+        high, low, close = q[1], q[2], q[3]
+        if close is None or close <= 0:
+            continue
+        ref_px = refs.get(code) if refs else None
+        if ref_px is not None and ref_px > 0:
+            prev = ref_px
+        else:
+            prev_entry = (prev_closes or {}).get(code)
+            if isinstance(prev_entry, tuple):
+                p_idx, prev = prev_entry
+                if session_idx is not None and p_idx != session_idx - 1:
+                    prev = None
+            else:
+                prev = prev_entry
+        if prev is None or prev <= 0:
+            continue
+        chg_pct = (close / prev - 1.0) * 100.0
+        chgs.append(chg_pct)
+        if close > prev:
+            adv += 1
+        elif close < prev:
+            dec += 1
+        else:
+            flt += 1
+        if high is not None and abs(close - high) <= 1e-6 and abs(close - limit_up_price(prev)) <= 1e-4:
+            lim_up += 1
+        if low is not None and abs(close - low) <= 1e-6 and abs(close - limit_down_price(prev)) <= 1e-4:
+            lim_dn += 1
+    if not chgs:
+        return {
+            "advancing": None, "declining": None, "flat": None,
+            "limitUp": None, "limitDown": None, "medianChgPct": None,
+        }
+    return {
+        "advancing": adv,
+        "declining": dec,
+        "flat": flt,
+        "limitUp": lim_up,
+        "limitDown": lim_dn,
+        "medianChgPct": round(statistics.median(chgs), 2),
+    }
+
+
+def compute_tpex_inst_flows(tpex_inst, tpex_quotes, tpex_dealer_split=None):
+    """
+    Aggregate TPEx institutional net buying in NT$100M (億元) using
+    sum(shares * close) / 1e8. Returns all None when quotes or inst missing.
+    """
+    keys = ("tpexForeignNetYi", "tpexTrustNetYi", "tpexDealerNetYi",
+            "tpexDealerPropNetYi", "tpexDealerHedgeNetYi")
+    if not tpex_inst or not tpex_quotes:
+        return {k: None for k in keys}
+    sums = [0.0, 0.0, 0.0]
+    counts = [0, 0, 0]
+    split_sums = [0.0, 0.0]
+    split_counts = [0, 0]
+    for code, inst in tpex_inst.items():
+        q = tpex_quotes.get(code)
+        close = q[3] if q and len(q) >= 4 else None
+        if close is None or close <= 0:
+            continue
+        for idx in range(3):
+            v = inst[idx] if idx < len(inst) else None
+            if v is not None:
+                sums[idx] += v * close
+                counts[idx] += 1
+        if tpex_dealer_split and code in tpex_dealer_split:
+            sp = tpex_dealer_split[code]
+            for idx in range(2):
+                v = sp[idx] if idx < len(sp) else None
+                if v is not None:
+                    split_sums[idx] += v * close
+                    split_counts[idx] += 1
+    return {
+        "tpexForeignNetYi": round(sums[0] / 1e8, 2) if counts[0] else None,
+        "tpexTrustNetYi": round(sums[1] / 1e8, 2) if counts[1] else None,
+        "tpexDealerNetYi": round(sums[2] / 1e8, 2) if counts[2] else None,
+        "tpexDealerPropNetYi": round(split_sums[0] / 1e8, 2) if split_counts[0] else None,
+        "tpexDealerHedgeNetYi": round(split_sums[1] / 1e8, 2) if split_counts[1] else None,
+    }
+
+
+def _has_cache(endpoint, key):
+    return os.path.exists(_cache_path(endpoint, key))
+
+
+# --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
+
+DEFAULT_BACKFILL_DAYS = 60
+
 
 def main():
     ap = argparse.ArgumentParser(
@@ -928,7 +1230,15 @@ def main():
     ap.add_argument("--end", default=None, help="end month YYYY-MM (default: today)")
     ap.add_argument("--rebuild", action="store_true",
                     help="issue no requests; rebuild outputs from the cache only")
+    ap.add_argument("--upgrade-cache", action="store_true",
+                    help="upgrade cached v1 payloads to v2 schemas when not in --rebuild")
+    ap.add_argument("--backfill-days", type=int, default=DEFAULT_BACKFILL_DAYS,
+                    help=f"sessions from latest to fetch new daily endpoints (default {DEFAULT_BACKFILL_DAYS})")
     args = ap.parse_args()
+
+    if __name__ in sys.modules:
+        sys.modules.setdefault("fetch_data", sys.modules[__name__])
+    import exchange_tables as tables
 
     today = date.today()
     end_ym = args.end or f"{today.year:04d}-{today.month:02d}"
@@ -940,12 +1250,13 @@ def main():
     mode = "REBUILD (no requests)" if args.rebuild else "FETCH"
     print(f"[{mode}] range {args.start} -> {end_ym} ({len(months)} months)")
 
-    # --- Stage 1: monthly queries (OHLC + turnover) --------------------------
+    # --- Stage 1: monthly queries (OHLC + turnover + TPEx index) ------------
     print("\n[1/3] TAIEX daily OHLC + market turnover (monthly queries)")
-    index_data, turnover_data = {}, {}
+    index_data, turnover_data, tpex_index_data = {}, {}, {}
     for i, ym in enumerate(months, 1):
         index_data.update(fetch_index_month(ym, args.rebuild))
         turnover_data.update(fetch_turnover_month(ym, args.rebuild))
+        tpex_index_data.update(tables.fetch_tpex_index_month(ym, args.rebuild))
         print(f"  {ym}  {len(index_data)} trading days so far   ({i}/{len(months)})",
               flush=True)
 
@@ -954,32 +1265,117 @@ def main():
             "ERROR: no TAIEX OHLC data retrieved. Check connectivity, or whether "
             "the endpoint changed shape. Aborting rather than emitting partial data.")
 
+    tpex_ohlc_data = tables.fetch_tpex_index_ohlc(args.rebuild, today=today)
+
     # The OHLC series defines the trading calendar; everything else left-joins onto it
     trading_days = sorted(index_data.keys())
     print(f"  -> {len(trading_days)} trading days "
           f"({trading_days[0]} to {trading_days[-1]})")
 
-    # --- Stage 2: daily queries (foreign flow + margin) ----------------------
-    # TWSE offers these two only as single-day queries - there is no monthly
-    # rollup and the OpenAPI resources carry no date parameter - so we walk the
-    # trading calendar one day at a time.
+    backfill_n = max(0, args.backfill_days)
+    backfill_cutoff = (
+        trading_days[-backfill_n] if backfill_n and len(trading_days) > backfill_n
+        else (trading_days[0] if backfill_n else "9999-99-99")
+    )
+
+    # --- Stage 2: daily queries (foreign flow + margin + SBL + daytrade) ----
     todo = len(trading_days) * 2
     if not args.rebuild:
         eta = todo * (SLEEP_BASE + SLEEP_JITTER / 2) / 60
         print(f"\n[2/3] Foreign net + margin balance (daily queries, {todo} requests, "
-              f"~{eta:.0f} min when uncached)")
+              f"~{eta:.0f} min when uncached; new endpoints backfill from {backfill_cutoff})")
     else:
         print("\n[2/3] Foreign net + margin balance (daily queries, rebuild mode)")
 
-    flows, margin = {}, {}
+    flows, dealer_splits, margin, margin_credits = {}, {}, {}, {}
+    sbl_stats, daytrade_stats, tpex_flows, tpex_margin_bal, breadth_stats = {}, {}, {}, {}, {}
+    prev_closes = {}
+    # Seed prev_closes from the cached session immediately preceding --start (M1).
+    y0, m0 = int(args.start[:4]), int(args.start[5:7])
+    py, pm = (y0 - 1, 12) if m0 == 1 else (y0, m0 - 1)
+    prev_idx = fetch_index_month(f"{py:04d}{pm:02d}", rebuild_only=True)
+    prev_day = max((d for d in prev_idx if d < trading_days[0]), default=None)
+    if prev_day:
+        p_ymd = prev_day.replace("-", "")
+        tw_prev, _ = tables.fetch_quotes_day(p_ymd, rebuild_only=True)
+        tp_prev = tables.fetch_tpex_detail_day(p_ymd, rebuild_only=True)["quotes"]
+        for code, q in {**tw_prev, **tp_prev}.items():
+            if q and len(q) >= 4 and q[3] is not None and q[3] > 0:
+                prev_closes[code] = (0, q[3])
+    seeded_prev_closes = bool(prev_closes)
+    day0_had_both = False
+
     for i, d in enumerate(trading_days, 1):
         ymd = d.replace("-", "")
         f = fetch_institutions_day(ymd, args.rebuild)
         if f is not None:
             flows[d] = f
+        ds = fetch_dealer_split_day(ymd, args.rebuild)
+        if ds is not None:
+            dealer_splits[d] = ds
         m = fetch_margin_day(ymd, args.rebuild)
         if m is not None:
             margin[d] = m
+        mc = fetch_margin_credit_day(ymd, args.rebuild)
+        if mc is not None:
+            margin_credits[d] = mc
+
+        in_backfill = d >= backfill_cutoff
+        ro_new = args.rebuild or (not in_backfill)
+        upgrade_v2 = (not args.rebuild) and (args.upgrade_cache or in_backfill)
+
+        tw_ro = args.rebuild or (
+            not in_backfill and not (args.upgrade_cache and _has_cache("MI_INDEX", ymd))
+        )
+        tw_quotes, _, tw_refs, tw_xcodes = tables.fetch_quotes_detail_day(
+            ymd, rebuild_only=tw_ro if not in_backfill else args.rebuild,
+            min_version=2 if upgrade_v2 else None)
+        tp_ro = args.rebuild or (
+            not in_backfill
+            and not (args.upgrade_cache and (
+                _has_cache("TPEX_INST", ymd) or _has_cache("TPEX_MARGIN", ymd)
+                or _has_cache("TPEX_QUOTES", ymd)))
+        )
+        tp_res = tables.fetch_tpex_detail_day(
+            ymd, rebuild_only=tp_ro, min_version=2 if upgrade_v2 else None)
+        tp_quotes = tp_res["quotes"]
+        if i == 1:
+            day0_had_both = bool(tw_quotes and tp_quotes)
+        # M2: combined breadth requires BOTH TWSE and TPEx quote tables.
+        if tw_quotes and tp_quotes:
+            refs = {**tw_refs, **tp_res["refs"]}
+            if prev_closes or refs:
+                breadth_stats[d] = compute_breadth_day(
+                    tw_quotes, tp_quotes, prev_closes, refs=refs,
+                    session_idx=i, x_codes=tw_xcodes)
+        for code, q in {**tw_quotes, **tp_quotes}.items():
+            if q and len(q) >= 4 and q[3] is not None and q[3] > 0:
+                prev_closes[code] = (i, q[3])
+
+        tpex_flows[d] = compute_tpex_inst_flows(
+            tp_res["inst"], tp_quotes, tp_res["dealerSplit"])
+        if tp_res["marketMarginYi"] is not None:
+            tpex_margin_bal[d] = tp_res["marketMarginYi"]
+
+        # M2: combined SBL totals require BOTH TWSE and TPEx SBL tables.
+        tw_sbl = tables.fetch_twse_sbl_day(ymd, rebuild_only=ro_new)
+        tp_sbl = tables.fetch_tpex_sbl_day(ymd, rebuild_only=ro_new)
+        if tw_sbl and tp_sbl:
+            sbl_rows = {**tw_sbl, **tp_sbl}
+            sells = [v[0] for v in sbl_rows.values() if v[0] is not None]
+            bals = [v[1] for v in sbl_rows.values() if v[1] is not None]
+            sbl_stats[d] = {
+                "sblShortSellLots": int(sum(sells)) if sells else None,
+                "sblShortBalanceLots": int(sum(bals)) if bals else None,
+            }
+
+        _, dt_tw_pct, dt_tp_pct = tables.fetch_daytrade_day(ymd, rebuild_only=ro_new)
+        if dt_tw_pct is not None or dt_tp_pct is not None:
+            daytrade_stats[d] = {
+                "dayTradePct": dt_tw_pct,
+                "tpexDayTradePct": dt_tp_pct,
+            }
+
         if i % 25 == 0 or i == len(trading_days):
             pct = i / len(trading_days) * 100
             el = (time.time() - t0) / 60
@@ -996,11 +1392,14 @@ def main():
 
     # TAIFEX keeps ~3 years, so only the months inside that window are asked;
     # older ones are skipped without a request and stay null in the output.
-    print("\n      Foreign net open interest in TAIEX futures (TAIFEX, monthly, "
+    print("\n      All-institution OI in TAIEX futures (TAIFEX, monthly, "
           f"from {taifex_earliest(today).isoformat()[:7]})", flush=True)
     futures = {}
+    cutoff_ym = backfill_cutoff[:7].replace("-", "")
     for ym in months:
-        futures.update(fetch_futures_month(ym, args.rebuild, today))
+        up_fut = (not args.rebuild) and (args.upgrade_cache or ym >= cutoff_ym)
+        futures.update(fetch_futures_detail_month(
+            ym, args.rebuild, today, upgrade_cache=up_fut))
     print(f"  -> {len(futures)} sessions with futures positioning", flush=True)
 
     # --- Stage 3: merge and write -------------------------------------------
@@ -1011,6 +1410,15 @@ def main():
         k = index_data[d]
         t = turnover_data.get(d, {})
         m = margin.get(d, {})
+        ds = dealer_splits.get(d, {})
+        mc = margin_credits.get(d, {})
+        sbl = sbl_stats.get(d, {})
+        dt = daytrade_stats.get(d, {})
+        fut = futures.get(d, {})
+        ti = tpex_index_data.get(d, {})
+        tohlc = tpex_ohlc_data.get(d, {})
+        tf = tpex_flows.get(d, {})
+        br = breadth_stats.get(d, {})
 
         # Cross-check: the close reported by FMTQIK should match the OHLC close
         cc = t.get("closeCheck")
@@ -1021,11 +1429,45 @@ def main():
             "date": d,
             "open": k["open"], "high": k["high"], "low": k["low"], "close": k["close"],
             "turnoverYi": t.get("turnoverYi"),
-            **{k: flows.get(d, {}).get(k)
-               for k in ("foreignNetYi", "trustNetYi", "dealerNetYi")},
+            **{key: flows.get(d, {}).get(key)
+               for key in ("foreignNetYi", "trustNetYi", "dealerNetYi")},
+            "dealerPropNetYi": ds.get("dealerPropNetYi"),
+            "dealerHedgeNetYi": ds.get("dealerHedgeNetYi"),
             "marginBalanceYi": m.get("marginBalanceYi"),
             **margin_fields(mkt.get(d), m.get("marginBalanceYi")),
-            "foreignTxNetOI": futures.get(d, {}).get("foreign"),
+            "marginLots": mc.get("marginLots"),
+            "shortBalanceLots": mc.get("shortBalanceLots"),
+            "shortChangeLots": mc.get("shortChangeLots"),
+            "sblShortBalanceLots": sbl.get("sblShortBalanceLots"),
+            "sblShortSellLots": sbl.get("sblShortSellLots"),
+            "dayTradePct": dt.get("dayTradePct"),
+            "foreignTxNetOI": fut.get("foreign"),
+            "trustTxNetOI": fut.get("trust"),
+            "dealerTxNetOI": fut.get("dealer"),
+            "foreignTxLongOI": fut.get("foreignLong"),
+            "foreignTxShortOI": fut.get("foreignShort"),
+            "trustTxLongOI": fut.get("trustLong"),
+            "trustTxShortOI": fut.get("trustShort"),
+            "dealerTxLongOI": fut.get("dealerLong"),
+            "dealerTxShortOI": fut.get("dealerShort"),
+            "tpexOpen": tohlc.get("tpexOpen"),
+            "tpexHigh": tohlc.get("tpexHigh"),
+            "tpexLow": tohlc.get("tpexLow"),
+            "tpexClose": ti.get("tpexClose") if ti.get("tpexClose") is not None else tohlc.get("tpexClose"),
+            "tpexTurnoverYi": ti.get("tpexTurnoverYi"),
+            "tpexForeignNetYi": tf.get("tpexForeignNetYi"),
+            "tpexTrustNetYi": tf.get("tpexTrustNetYi"),
+            "tpexDealerNetYi": tf.get("tpexDealerNetYi"),
+            "tpexDealerPropNetYi": tf.get("tpexDealerPropNetYi"),
+            "tpexDealerHedgeNetYi": tf.get("tpexDealerHedgeNetYi"),
+            "tpexMarginBalanceYi": tpex_margin_bal.get(d),
+            "tpexDayTradePct": dt.get("tpexDayTradePct"),
+            "advancing": br.get("advancing"),
+            "declining": br.get("declining"),
+            "flat": br.get("flat"),
+            "limitUp": br.get("limitUp"),
+            "limitDown": br.get("limitDown"),
+            "medianChgPct": br.get("medianChgPct"),
         })
 
     # Fold this run's range into whatever the previous run wrote. --start names
@@ -1033,6 +1475,23 @@ def main():
     # current month with `--start 2026-07` would replace a seven-year series
     # with twenty days. Freshly fetched days win on collision.
     out_json = os.path.join(DATA_DIR, "taiex-daily.json")
+    if (not seeded_prev_closes and day0_had_both and fetched
+            and fetched[0].get("advancing") is None and os.path.exists(out_json)):
+        try:
+            with open(out_json, "r", encoding="utf-8") as f:
+                prior_rows = json.load(f)
+            if isinstance(prior_rows, list):
+                prior_day0 = next(
+                    (r for r in prior_rows
+                     if isinstance(r, dict) and r.get("date") == fetched[0]["date"]),
+                    None,
+                )
+                if prior_day0 and prior_day0.get("advancing") is not None:
+                    for bk in ("advancing", "declining", "flat",
+                               "limitUp", "limitDown", "medianChgPct"):
+                        fetched[0][bk] = prior_day0.get(bk)
+        except (OSError, ValueError):
+            pass
     merged, carried = merge_with_existing(out_json, fetched)
     if carried:
         print(f"  carried over {carried} day(s) from the existing output "
@@ -1055,6 +1514,12 @@ def main():
             "margin": sum(1 for r in merged if r["marginBalanceYi"] is not None),
             "marginRatio": sum(1 for r in merged if r.get("marginRatio") is not None),
             "futures": sum(1 for r in merged if r.get("foreignTxNetOI") is not None),
+            "tpexClose": sum(1 for r in merged if r.get("tpexClose") is not None),
+            "shortBalance": sum(1 for r in merged if r.get("shortBalanceLots") is not None),
+            "sblShort": sum(1 for r in merged if r.get("sblShortBalanceLots") is not None),
+            "dayTrade": sum(1 for r in merged if r.get("dayTradePct") is not None),
+            "dealerSplit": sum(1 for r in merged if r.get("dealerPropNetYi") is not None),
+            "futuresAll": sum(1 for r in merged if r.get("trustTxLongOI") is not None),
         },
     }
     out_js = os.path.join(DATA_DIR, "taiex-daily.js")

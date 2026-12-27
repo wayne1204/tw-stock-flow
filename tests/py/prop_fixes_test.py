@@ -29,6 +29,7 @@ from hypothesis import strategies as st
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "pipeline"))
 
+import disposal  # noqa: E402
 import exchange_tables as tables  # noqa: E402
 import fetch_announcements as mops  # noqa: E402
 import fetch_data as fd  # noqa: E402
@@ -452,6 +453,80 @@ class Announcements(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             r = subprocess.run([sys.executable, "-S", "-c", code, d], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
+
+
+class DisposalAndSchemas(unittest.TestCase):
+
+    @given(st.lists(st.tuples(
+        st.integers(0, 39), st.integers(1, 20),
+        st.sampled_from(["第一款", "第1款", "第三款", "第8款", "第九款", "第11款", ""])), max_size=25),
+        st.booleans())
+    def test_cumulative_count_never_inflates_consec_and_punish_suppresses_warn(self, raw_notices, has_punish):
+        cal = [iso(i) for i in range(40)]
+        as_of = cal[-1]
+        notices = sorted([{"date": cal[idx], "count": cnt, "reason": rsn}
+                          for idx, cnt, rsn in raw_notices], key=lambda x: x["date"])
+        punishes = [{"announced": cal[-3], "start": cal[-2], "end": iso(50), "interval": 5}] if has_punish else []
+        fc = disposal.attention_forecast(notices, punishes, cal, as_of)
+        qual_dates = {n["date"] for n in notices if disposal._is_qualifying_notice(n["reason"])}
+        c1_dates = {n["date"] for n in notices if disposal.CLAUSE1_RE.search(n["reason"])}
+        expected_consec = 0
+        for d in reversed(cal):
+            if d in qual_dates:
+                expected_consec += 1
+            else:
+                break
+        expected_c1 = 0
+        for d in reversed(cal):
+            if d in c1_dates:
+                expected_c1 += 1
+            else:
+                break
+        self.assertEqual(fc["consec"], expected_consec)
+        self.assertEqual(fc["consec1"], expected_c1)
+        today_notices = [n for n in notices if n["date"] == as_of]
+        if today_notices:
+            self.assertEqual(fc["noticeCount"], max(n["count"] for n in today_notices))
+            if any("第一款" in n["reason"] or "第1款" in n["reason"] for n in today_notices):
+                self.assertTrue(fc["clause1"])
+        if has_punish:
+            self.assertFalse(fc["warnTomorrow"])
+            self.assertEqual(fc["triggersTomorrow"], [])
+        else:
+            self.assertEqual("連3" in fc["triggersTomorrow"], expected_c1 >= 2)
+            self.assertEqual("連5" in fc["triggersTomorrow"], expected_consec >= 4)
+            self.assertEqual("10日6次" in fc["triggersTomorrow"], fc["n9"] >= 5)
+            self.assertEqual("30日12次" in fc["triggersTomorrow"], fc["n29"] >= 11)
+
+    @given(st.lists(st.integers(0, 10).map(iso), min_size=1, max_size=8, unique=True),
+           st.lists(st.integers(11, 20).map(iso), min_size=1, max_size=8, unique=True))
+    def test_merge_with_existing_produces_uniform_keys(self, old_dates, new_dates):
+        prior = [{"date": d, "close": 100.0} for d in sorted(old_dates)]
+        fetched = [{"date": d, "close": 105.0, "tpexClose": 250.0, "advancing": 400}
+                   for d in sorted(new_dates)]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "taiex.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(prior, f)
+            merged, carried = fd.merge_with_existing(p, fetched)
+        self.assertEqual(carried, len(old_dates))
+        sigs = {tuple(r.keys()) for r in merged}
+        self.assertEqual(len(sigs), 1)
+        for r in merged:
+            if r["date"] in old_dates:
+                self.assertIsNone(r["tpexClose"])
+                self.assertIsNone(r["advancing"])
+
+    @given(st.integers(7, 16))
+    def test_slim_margin_handles_short_fixtures_without_error(self, ncols):
+        full_fields = ["代號", "名稱", "買進", "賣出", "現金償還", "前日餘額", "今日餘額",
+                       "次一營業日限額", "買進", "賣出", "現券償還", "前日餘額", "今日餘額",
+                       "次一營業日限額", "資券互抵", "註記"]
+        full_row = ["2330", "台積電", "1", "2", "0", "100", "110",
+                    "1000", "5", "6", "0", "20", "21", "500", "0", "*"]
+        out = tables.slim_margin({"tables": [{"fields": full_fields[:ncols], "data": [full_row[:ncols]]}]})
+        self.assertEqual(out["rows"]["2330"], [100.0, 110.0])
+        self.assertEqual(len(out["credit"]["2330"]), 5)
 
 
 if __name__ == "__main__":

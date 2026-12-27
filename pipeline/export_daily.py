@@ -404,6 +404,19 @@ def cut_at(s, d):
                holders=keep(s.get("holders")))
     if "dividends" in s:
         out["dividends"] = keep(s.get("dividends"))
+    if "notices" in s:
+        out["notices"] = keep(s.get("notices"))
+    if "punishes" in s:
+        out["punishes"] = [
+            p for p in (s.get("punishes") or [])
+            if (p.get("announced") or p.get("start") or "") <= d
+        ]
+    end = s.get("end") or (s["daily"][-1]["date"] if s.get("daily") else "")
+    if d < end:
+        out.pop("disposalForecast", None)
+        out.pop("fullDelivery", None)
+        if "end" in out and out["daily"]:
+            out["end"] = out["daily"][-1]["date"]
     return out
 
 

@@ -46,13 +46,20 @@
   const DEFAULT_CODE = '2330';
   const UNIT_KEY = 'atlas-stock-unit';
   const PANEL_KEY = 'atlas-stock-panels';
-  const panelOn = { main:true, margin:true, holders:true, pe:false };
+  const SYNC_KEY = 'atlas-watchlist-sync';
+  const panelOn = { main:true, margin:true, holders:true, pe:false, credit:false, qfii:false };
   try {
     const savedPanels = JSON.parse(localStorage.getItem(PANEL_KEY) || 'null');
     if(savedPanels && typeof savedPanels === 'object'){
       for(const k of Object.keys(panelOn)) if(typeof savedPanels[k] === 'boolean') panelOn[k] = savedPanels[k];
     }
   } catch {}
+  const notifyWatchlistSync = () => {
+    try { localStorage.setItem(SYNC_KEY, String(Date.now())); } catch {}
+    if(window.TWFWatchlist && typeof window.TWFWatchlist.notifyUpdated === 'function'){
+      window.TWFWatchlist.notifyUpdated({ skipFetch: false });
+    }
+  };
 
   // ── Units ─────────────────────────────────────────────────
   // 法人 and 主力 net buying arrive in lots, which says little across stocks
@@ -267,15 +274,16 @@
       ohlc: rows.map(r => [r.open,r.close,r.low,r.high].every(has) ? [r.open,r.close,r.low,r.high] : '-'),
       instTotal: rows.map(r => sumOf([r.foreign, r.trust, r.dealer])) };
   }
-  const W_SUM = ['volume','foreign','trust','dealer','mainForce','marginChange'];
-  const W_LAST = ['marginBalance','marginRatio'];
+  const W_SUM = ['volume','foreign','trust','dealer','dealerProp','dealerHedge','mainForce','marginChange','shortChange','sblShortSell','dayTradeLots'];
+  const W_LAST = ['marginBalance','marginRatio','marginQuota','shortBalance','shortQuota','sblShortBalance','dayTradePct','foreignHoldPct'];
   function toWeeklyRows(daily){
     const out = [], viewOf = new Array(daily.length);
-    let w = null, key = null;
+    let w = null, key = null, dtLots = 0, dtRawVol = 0;
     daily.forEach((r, i) => {
       const k = weekOf(r.date);
       if(k !== key){
         key = k;
+        dtLots = 0; dtRawVol = 0;
         w = { from:r.date, first:i, open:null, high:null, low:null, close:null,
               pe:null, pb:null, yield:null, raw:{ close:null, volume:null } };
         for(const f of W_SUM.concat(W_LAST)) w[f] = null;
@@ -299,6 +307,11 @@
       const rr = r.raw || r;
       if(has(rr.close)) w.raw.close = rr.close;
       if(has(rr.volume)) w.raw.volume = (w.raw.volume || 0) + rr.volume;
+      if(has(r.dayTradeLots) && has(rr.volume)){
+        dtLots += r.dayTradeLots;
+        dtRawVol += rr.volume;
+      }
+      if(has(w.dayTradeLots)) w.dayTradePct = dtRawVol > 0 ? +(dtLots / dtRawVol * 100).toFixed(2) : null;
     });
     return { rows: out, viewOf };
   }
@@ -312,6 +325,103 @@
 
   const MARGIN_CALL = 130;          // a position below this gets a margin call
 
+  function bizDaysBetween(d1Iso, d2Iso){
+    if(!d1Iso || !d2Iso || d2Iso <= d1Iso) return 0;
+    const d1 = Date.parse(d1Iso + 'T00:00:00Z');
+    const d2 = Date.parse(d2Iso + 'T00:00:00Z');
+    if(!Number.isFinite(d1) || !Number.isFinite(d2) || d2 <= d1) return 0;
+    const total = Math.round((d2 - d1) / 864e5);
+    const weeks = Math.floor(total / 7), rem = total % 7;
+    let biz = weeks * 5;
+    const wd1 = new Date(d1).getUTCDay();
+    for(let off = 1; off <= rem; off++){
+      const wd = (wd1 + off) % 7;
+      if(wd !== 0 && wd !== 6) biz++;
+    }
+    return biz;
+  }
+
+  // Historical scrubber uses S.dates as its calendar; S.stock.end uses precomputed
+  // S.stock.disposalForecast (built in Python with the full market calendar).
+  function attentionForecast(asOf){
+    if(asOf === S.stock.end && S.stock.disposalForecast && typeof S.stock.disposalForecast === 'object'){
+      const df = S.stock.disposalForecast;
+      return {
+        warnTomorrow: !!df.warnTomorrow,
+        triggersTomorrow: Array.isArray(df.triggers) ? df.triggers : (Array.isArray(df.triggersTomorrow) ? df.triggersTomorrow : []),
+        nearThresholds: Array.isArray(df.nearThresholds) ? df.nearThresholds : [],
+        consec: df.consec || 0, n10: df.n10 || 0, n30: df.n30 || 0
+      };
+    }
+    const notices = S.stock.notices || [];
+    if(!notices.length) return null;
+    const byDate = new Map();
+    for(const n of notices){
+      if(!n.date || n.date > asOf) continue;
+      const reason = n.reason || '';
+      const prev = byDate.get(n.date);
+      if(!prev){
+        byDate.set(n.date, { date: n.date, count: n.count, reasons: reason ? [reason] : [] });
+      } else {
+        if(reason && !prev.reasons.includes(reason)) prev.reasons.push(reason);
+        if(has(n.count) && (!has(prev.count) || n.count > prev.count)) prev.count = n.count;
+      }
+    }
+    for(const rec of byDate.values()) rec.reason = rec.reasons.join('；');
+
+    const noticedToday = byDate.has(asOf);
+    const calUpto = S.dates.filter(d => d <= asOf);
+
+    let resetDate = '';
+    for(const p of S.stock.punishes || []){
+      if(p.start && p.end && p.end < asOf && p.end > resetDate) resetDate = p.end;
+    }
+    const clause1Re = /第[一1]款/;
+    const qualifyingRe = /第[一二三四五六七八1-8]款/;
+    const qualifyingDates = new Set();
+    const clause1Dates = new Set();
+    for(const [d, rec] of byDate.entries()){
+      if(d > resetDate && qualifyingRe.test(rec.reason)){
+        qualifyingDates.add(d);
+        if(clause1Re.test(rec.reason)) clause1Dates.add(d);
+      }
+    }
+
+    let consec = 0;
+    if(qualifyingDates.has(asOf)){
+      for(let i = calUpto.length - 1; i >= 0; i--){
+        if(qualifyingDates.has(calUpto[i])) consec++; else break;
+      }
+    }
+    let consec1 = 0;
+    if(clause1Dates.has(asOf)){
+      for(let i = calUpto.length - 1; i >= 0; i--){
+        if(clause1Dates.has(calUpto[i])) consec1++; else break;
+      }
+    }
+    const n9 = calUpto.slice(-9).filter(d => qualifyingDates.has(d)).length;
+    const n10 = calUpto.slice(-10).filter(d => qualifyingDates.has(d)).length;
+    const n29 = calUpto.slice(-29).filter(d => qualifyingDates.has(d)).length;
+    const n30 = calUpto.slice(-30).filter(d => qualifyingDates.has(d)).length;
+
+    const suppressed = !!pickPunish(asOf);
+    const triggers = [];
+    const near = [];
+    if(!suppressed){
+      if(consec1 >= 2) triggers.push('連3');
+      if(consec >= 4) triggers.push('連5');
+      if(n9 >= 5) triggers.push('10日6次');
+      if(n29 >= 11) triggers.push('30日12次');
+      if(consec1 >= 2) near.push({ rule: '連3（第1款）', current: consec1, target: 3, need: Math.max(0, 3 - consec1) });
+      else if(consec === 2) near.push({ rule: '連3*', current: 2, target: 3, need: 1, watchConsec3: true });
+      if(consec >= 3) near.push({ rule: '連5', current: consec, target: 5, need: Math.max(0, 5 - consec) });
+      if(n9 >= 4) near.push({ rule: '10日6次', current: n9, target: 6, need: Math.max(0, 6 - n9) });
+      if(n29 >= 9) near.push({ rule: '30日12次', current: n29, target: 12, need: Math.max(0, 12 - n29) });
+    }
+    if(!noticedToday && !triggers.length && !near.length) return null;
+    return { warnTomorrow: triggers.length > 0, suppressed, triggersTomorrow: triggers, nearThresholds: near, consec, consec1, n10, n30 };
+  }
+
   // True when a disposition interval overlaps a daily or weekly row [from..date].
   const hitsPunish = (e, r) => !!(e && e.start && e.end && e.start <= r.date && (r.from || r.date) <= e.end);
   function pickPunish(d, row){
@@ -322,7 +432,7 @@
     const active = list.filter(e => row ? hitsPunish(e, row) : (e.start <= d && d <= e.end));
     if(active.length) return { rec: best(active), upcoming: false };
     if(row) return null;
-    const upcoming = list.filter(e => e.announced === d && e.start > d);
+    const upcoming = list.filter(e => e.start && (e.announced || e.start) <= d && e.start > d);
     return upcoming.length ? { rec: best(upcoming), upcoming: true } : null;
   }
 
@@ -363,21 +473,49 @@
       const pHit = pickPunish(d);
       const nRec = (S.stock.notices || []).find(e => e.date === d);
       const pills = [];
+      const isFullDeliv = !!(last.fullDelivery || (d === S.stock.end && S.stock.fullDelivery) ||
+        (pHit && /全額交割|變更交易/.test((pHit.rec.measure || '') + (pHit.rec.condition || ''))));
+      if(isFullDeliv){
+        pills.push('<span class="alert-bdg full-delivery" title="變更交易方法／全額交割">全額交割</span>');
+      }
       if(pHit){
         const p = pHit.rec;
         const ivNum = Number(p.interval);
         const iv = ivNum > 0 ? ` ${nf(ivNum)}分盤` : '';
         const spanTxt = p.start && p.end ? `${fd(p.start)} – ${fd(p.end)}` : '';
         const tip = [p.measure, p.condition, spanTxt].filter(Boolean).join(' · ');
+        let tail = '';
+        if(!pHit.upcoming && p.end){
+          const nextPunish = (d === S.stock.end && S.stock.disposalForecast && S.stock.disposalForecast.hasNextPunish !== undefined)
+            ? !!S.stock.disposalForecast.hasNextPunish
+            : (S.stock.punishes || []).some(e => e && e.start && e.end && (e.announced || e.start) <= d && e.start > d && e.end > p.end);
+          if(nextPunish){
+            tail = ' · 接續處置';
+          } else {
+            const daysLeft = (d === S.stock.end && S.stock.disposalForecast && has(S.stock.disposalForecast.punishDaysLeft))
+              ? S.stock.disposalForecast.punishDaysLeft : bizDaysBetween(d, p.end);
+            tail = daysLeft === 0 ? ' · 明日出關' : ` · 倒數 ${nf(daysLeft)} 日出關`;
+          }
+        }
         const lbl = pHit.upcoming
           ? `即將處置${iv}${p.start ? ` · ${fd(p.start).slice(5)} 起` : ''}`
-          : `處置${iv}${p.end ? ` · 至 ${fd(p.end).slice(5)}` : ''}`;
+          : `處置${iv}${p.end ? ` · 至 ${fd(p.end).slice(5)}` : ''}${tail}`;
         pills.push(`<span class="alert-bdg punish" title="${esc(tip)}">${esc(lbl)}</span>`);
+      } else {
+        const fc = attentionForecast(d);
+        if(fc && fc.warnTomorrow && fc.triggersTomorrow.length){
+          const nearTxt = fc.nearThresholds.map(x => `${x.rule} (${x.current}/${x.target})`).join('、');
+          const tip = `連續注意 ${fc.consec} 日 · 近10日 ${fc.n10} 次 · 近30日 ${fc.n30} 次` + (nearTxt ? ` · ${nearTxt}` : '');
+          pills.push(`<span class="alert-bdg warn-dispose" title="${esc(tip)}">明日再注意即處置（${esc(fc.triggersTomorrow.join('、'))}）</span>`);
+        }
       }
       if(nRec){
         const cntNum = Number(nRec.count);
         const cnt = cntNum > 0 ? `（第 ${nf(cntNum)} 次）` : '';
         pills.push(`<span class="alert-bdg notice" title="${esc(nRec.reason || '注意交易資訊')}">${esc('注意股' + cnt)}</span>`);
+      }
+      if(pills.length){
+        pills.push('<a class="alert-link" href="market.html#disposal">處置預警總覽 →</a>');
       }
       alertBox.innerHTML = pills.join('');
     }
@@ -387,6 +525,10 @@
       has(last.pb) ? `PB ${nf(last.pb,2)}` : null,
       has(last.yield) ? `殖利率 ${nf(last.yield,1)}%` : null
     ].filter(Boolean);
+    const smRatio = has(last.shortBalance) && has(last.marginBalance) && last.marginBalance > 0
+      ? +(last.shortBalance / last.marginBalance * 100).toFixed(2) : null;
+    const mUtil = has(last.marginBalance) && has(last.marginQuota) && last.marginQuota > 0
+      ? +(last.marginBalance / last.marginQuota * 100).toFixed(2) : null;
 
     document.getElementById('kpis').innerHTML = [
       card(`收盤 · ${fd(last.date)}`, nf(last.close,2),
@@ -398,12 +540,42 @@
         fsgn(mf1), `5 日 <span class="${cls(mf5u)}">${fsgn(mf5u)}</span>`, cls(mf1)),
       card('融資餘額', nf(last.marginBalance),
         `增減 <span class="${cls(last.marginChange)}">${sgn(last.marginChange)}</span> · 5 日 <span class="${cls(lastN('marginChange',5))}">${sgn(lastN('marginChange',5))}</span>` +
-        ` · 維持率 <span class="${has(last.marginRatio) && last.marginRatio < MARGIN_CALL ? 'neg' : ''}">${has(last.marginRatio) ? nf(last.marginRatio,1)+'%' : '—'}</span>`),
+        ` · 維持率 <span class="${has(last.marginRatio) && last.marginRatio < MARGIN_CALL ? 'neg' : ''}">${has(last.marginRatio) ? nf(last.marginRatio,1)+'%' : '—'}</span>` +
+        (has(smRatio) ? ` · 券資比 ${nf(smRatio,1)}%` : '') +
+        (has(mUtil) ? ` · 使用率 ${nf(mUtil,1)}%` : '')),
       card(`股東人數${h1 ? ' · '+fd(h1.date).slice(5) : ''}`, nf(h1 && h1.holders),
         `較前週 <span class="${cls(hd('holders'))}">${sgn(hd('holders'))}</span>`),
       card('大戶持有佔比 (>400張)', has(h1 && h1.big400Pct) ? nf(h1.big400Pct,2)+'%' : '—',
         `較前週 <span class="${cls(hd('big400Pct'))}">${sgn(hd('big400Pct'),2)}%</span> · 人數 ${nf(h1 && h1.big400)} (<span class="${cls(hd('big400'))}">${sgn(hd('big400'))}</span>)`)
     ].join('');
+
+    const extraEl = document.getElementById('kpis-extra');
+    if(extraEl){
+      const hasExtra = [last.dealerProp, last.dealerHedge, last.shortBalance, last.marginQuota,
+        last.sblShortBalance, last.dayTradePct, last.foreignHoldPct].some(has);
+      if(!hasExtra){
+        extraEl.hidden = true;
+        extraEl.innerHTML = '';
+      } else {
+        const dp = conv(last.dealerProp, sel), dh = conv(last.dealerHedge, sel), dtot = conv(last.dealer, sel);
+        const fh5Row = n > 5 ? R[n - 6] : null;
+        const fh5Chg = has(last.foreignHoldPct) && fh5Row && has(fh5Row.foreignHoldPct)
+          ? +(last.foreignHoldPct - fh5Row.foreignHoldPct).toFixed(2) : null;
+        extraEl.hidden = false;
+        extraEl.innerHTML = [
+          card('自營買賣超（自行 / 避險）', fsgn(dtot),
+            `自行 <span class="${cls(dp)}">${fsgn(dp)}</span> · 避險 <span class="${cls(dh)}">${fsgn(dh)}</span>`, cls(dtot)),
+          card('融券餘額 · 券資比', has(last.shortBalance) ? `${nf(last.shortBalance)} 張` : '—',
+            `增減 <span class="${cls(last.shortChange)}">${sgn(last.shortChange)}</span> · 券資比 ${has(smRatio) ? nf(smRatio,1)+'%' : '—'}`),
+          card('融資使用率', has(mUtil) ? `${nf(mUtil,1)}%` : '—',
+            `限額 ${has(last.marginQuota) ? nf(last.marginQuota)+' 張' : '—'}`),
+          card('借券賣出 · 當沖比', has(last.sblShortBalance) ? `${nf(last.sblShortBalance)} 張` : (has(last.dayTradePct) ? `當沖 ${nf(last.dayTradePct,1)}%` : '—'),
+            `當日借券賣 ${has(last.sblShortSell) ? nf(last.sblShortSell)+' 張' : '—'} · 當沖 ${has(last.dayTradePct) ? nf(last.dayTradePct,1)+'%' : '—'}`),
+          card('外資持股比率', has(last.foreignHoldPct) ? `${nf(last.foreignHoldPct,2)}%` : '—',
+            has(fh5Chg) ? `5 日 <span class="${cls(fh5Chg)}">${sgn(fh5Chg,2)} pp</span>` : '—')
+        ].join('');
+      }
+    }
   }
 
   // ── Chart ─────────────────────────────────────────────────
@@ -419,7 +591,10 @@
     { id:'MRATIO', name:'融資維持率（%）',            grp:'margin' },
     { id:'HOLD',   name:'股東人數',                   grp:'holders' },
     { id:'BIG',    name:'大戶持有佔比（>400 張，%）', grp:'holders' },
-    { id:'PE',     name:'本益比（PE）',               grp:'pe' }
+    { id:'PE',     name:'本益比（PE）',               grp:'pe' },
+    { id:'CREDIT', name:'券資比與當沖比（%）',        grp:'credit' },
+    { id:'SBL',    name:'借券賣出餘額（張）',         grp:'credit' },
+    { id:'QFII',   name:'外資持股比率（%）',          grp:'qfii' }
   ];
   const V = () => kPeriod === 'W' ? S.weekly : S;
   const vSel = () => kPeriod === 'W' ? S.weekly.viewOf[sel] : sel;
@@ -434,14 +609,17 @@
     const panels = activePanels();
     const narrow = isNarrow();
     const coarse = isCoarse ? isCoarse() : false;
-    const gapH = (narrow || coarse) ? 62 : 34, top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
+    const small = narrow || coarse;
+    const baseGap = small ? 36 : 34, floatGap = 80;
+    const top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
     const mainH = narrow ? 200 : 280, subH = narrow ? 62 : 84;
     const grids = [], idxOf = {}; let top = top0;
     panels.forEach((p, i)=>{
+      if(i > 0) top += (small && p.id === 'INST') ? floatGap : baseGap;
       const h = i===0 ? mainH : subH;
       idxOf[p.id] = i;
       grids.push({id:p.id, name:p.name, top, height:h});
-      top += h + gapH;
+      top += h;
     });
     return { grids, idxOf, narrow, coarse, left: narrow ? 46 : 70, right: narrow ? 12 : 26, totalH: top + foot };
   }
@@ -492,11 +670,16 @@
       ${li('外資', fv(r.foreign), COLORS.foreign)}
       ${li('投信', fv(r.trust), COLORS.trust)}
       ${li('自營商', fv(r.dealer), COLORS.dealer)}
+      ${(has(r.dealerProp) || has(r.dealerHedge)) ? li('自營自行 / 避險', `${fv(r.dealerProp)} / ${fv(r.dealerHedge)}`) : ''}
       ${li('三大法人合計', fv(view.instTotal[i]))}
       ${li('主力買賣超', fv(r.mainForce))}
       ${li('融資增減', sv(r.marginChange))}
       ${li('融資餘額', nf(r.marginBalance), COLORS.margin)}
       ${li('融資維持率（估）', has(r.marginRatio) ? nf(r.marginRatio,1)+'%' : '—', COLORS.margin)}
+      ${has(r.shortBalance) ? li('融券餘額 / 券資比', `${nf(r.shortBalance)} 張 / ${has(r.marginBalance) && r.marginBalance > 0 ? nf(r.shortBalance / r.marginBalance * 100, 1)+'%' : '—'}`) : ''}
+      ${has(r.sblShortBalance) ? li('借券賣出餘額', nf(r.sblShortBalance)+' 張') : ''}
+      ${has(r.dayTradePct) ? li('當沖比', nf(r.dayTradePct, 1)+'%') : ''}
+      ${has(r.foreignHoldPct) ? li('外資持股比率', nf(r.foreignHoldPct, 2)+'%', COLORS.foreign) : ''}
       ${h ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid ${COLORS.line}">
         ${li('股東人數 '+fd(h.date).slice(5), nf(h.holders), COLORS.holders)}
         ${li('>400 張 人數 / 持股', `${nf(h.big400)} / ${nf(h.big400Pct,2)}%`, COLORS.big)}
@@ -571,7 +754,7 @@
     const view = V(), si = vSel();
     return {data:Object.keys(MAS), top:L.grids[0].top-(L.narrow?22:21), right:L.right,
       itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
-      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5},
+      textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5},
       inactiveColor:COLORS.ink4,
       formatter:n => { const v = view[MAS[n]][si]; return typeof v === 'number' ? `${n} ${nf(v,2)}` : n; }};
   };
@@ -654,6 +837,17 @@
       series.push(line('大戶持有佔比', weekly('big400Pct'), idx.BIG, COLORS.big, {connectNulls:true, showSymbol:true, symbolSize:4}));
     if(idx.PE !== undefined)
       series.push(line('本益比', R.map(r=>gap(r.pe)), idx.PE, COLORS.ma60));
+    if(idx.CREDIT !== undefined){
+      series.push(line('券資比', R.map(r => has(r.shortBalance) && has(r.marginBalance) && r.marginBalance > 0
+        ? +(r.shortBalance / r.marginBalance * 100).toFixed(2) : '-'), idx.CREDIT, COLORS.down));
+      series.push(line('當沖比', R.map(r => gap(r.dayTradePct)), idx.CREDIT, COLORS.up));
+    }
+    if(idx.SBL !== undefined)
+      series.push(line('借券賣出餘額', R.map(r => gap(r.sblShortBalance)), idx.SBL, COLORS.trust,
+        {areaStyle:{color:alpha(COLORS.trust,.10)}}));
+    if(idx.QFII !== undefined)
+      series.push(line('外資持股比率', R.map(r => gap(r.foreignHoldPct)), idx.QFII, COLORS.foreign,
+        {areaStyle:{color:alpha(COLORS.foreign,.10)}}));
     series.push(...selMarks());
 
     chart.setOption({
@@ -663,29 +857,29 @@
           : g.id==='INST' ? instTitle()
           : g.id==='MAIN' ? mainTitle() : g.name,
         left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
-        textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}})),
+        textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5, fontWeight:500}})),
       grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height, outerBoundsMode:'none'})),
       xAxis: all.map(i=>({
         type:'category', data:dates, gridIndex:i,
         axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false}, splitLine:{show:false},
         axisPointer:{show:true, label:{show:i===lastIdx, backgroundColor:COLORS.line, color:COLORS.ink}},
-        axisLabel: i===lastIdx ? {color:COLORS.ink3, fontSize:L.narrow?9:11, hideOverlap:true,
+        axisLabel: i===lastIdx ? {color:COLORS.ink3, fontSize:L.narrow?10.5:11, hideOverlap:true,
           formatter:v=>v.slice(5,7)+'/'+v.slice(8,10)} : {show:false}
       })),
       yAxis: L.grids.map((g,i)=>({
-        type:'value', gridIndex:i, scale: g.id==='K' || g.id==='MBAL' || g.id==='HOLD' || g.id==='BIG' || g.id==='PE',
+        type:'value', gridIndex:i, scale: g.id==='K' || g.id==='MBAL' || g.id==='HOLD' || g.id==='BIG' || g.id==='PE' || g.id==='QFII',
         // Keep the 130% call line in view so the distance to it reads at a glance
         ...(g.id==='MRATIO' ? {min:v=>Math.min(MARGIN_CALL-10, Math.floor(v.min/10)*10),
                                max:v=>Math.ceil(v.max/10)*10} : {}),
         splitNumber: i===0 ? 5 : 3,
         axisLine:{show:false}, axisTick:{show:false}, splitLine:{lineStyle:{color:COLORS.line2}},
-        axisLabel:{color:COLORS.ink3, fontSize:L.narrow?9:11, formatter:v=>{
+        axisLabel:{color:COLORS.ink3, fontSize:L.narrow?10.5:11, formatter:v=>{
           const a = Math.abs(v);
           if(a>=10000) return (v/10000).toFixed(v%10000===0 ? 0 : v%1000===0 ? 1 : 2)+'萬';
           if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
           // 億 and % ticks on the flow panels can be fractions
           if((g.id==='INST' || g.id==='MAIN') && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
-          if((g.id==='BIG' || g.id==='PE') && !Number.isInteger(v)) return nf(v, 1);
+          if((g.id==='BIG' || g.id==='PE' || g.id==='CREDIT' || g.id==='QFII') && !Number.isInteger(v)) return nf(v, 1);
           return nf(v, g.id==='K' && a<100 ? 1 : 0);
         }}
       })),
@@ -712,7 +906,7 @@
     }, {notMerge:true});
 
     const instSeg = document.getElementById('seg-inst');
-    instSeg.style.top   = (L.grids[idx.INST].top - ((L.narrow || L.coarse) ? 54 : 31)) + 'px';
+    instSeg.style.top   = (L.grids[idx.INST].top - ((L.narrow || L.coarse) ? 74 : 31)) + 'px';
     instSeg.style.right = L.right + 'px';
   }
 
@@ -865,9 +1059,11 @@
     const cutoff = refEnd ? daysBefore(refEnd, 60) : '';
     const news = (!stale && m && Array.isArray(m.news))
       ? m.news.filter(n => !cutoff || n.d >= cutoff) : [];
+    const mopsJump = document.querySelector('#qbar-jump a[href="#mops"]');
     if(!rev.length && !news.length){
       mopsPanel.hidden = true;
       mopsBody.innerHTML = '';
+      if(mopsJump) mopsJump.hidden = true;
       return;
     }
     if(mopsHint){
@@ -876,6 +1072,7 @@
         : '';
     }
     mopsPanel.hidden = false;
+    if(mopsJump) mopsJump.hidden = false;
     const parts = [];
     if(rev.length){
       const pctCell = v => has(v) ? `<td class="${cls(v)}">${sgn(v, 2)}%</td>` : '<td class="muted">—</td>';
@@ -916,7 +1113,7 @@
       document.getElementById('title').textContent = `${stock.code} ${stock.name}`;
       document.title = `${stock.code} ${stock.name} · 個股籌碼監控`;
       document.getElementById('meta').textContent =
-        `${mkt(stock)}${capNote(entry)} · ${updatedAt(stock.generatedAt)}` +
+        `${mkt(stock)}${stock.sector ? ' · ' + stock.sector : ''}${capNote(entry)} · ${updatedAt(stock.generatedAt)}` +
         (stock.adjustments || []).map(e=>` · 已還原 ${fd(e.date)} ${e.kind}（${nf(e.before,2)} → 參考價 ${nf(e.ref,2)}` +
           `${e.estimated ? '，依價格推算' : ''}）`).join('');
       // A code that left the listing keeps its history but is no longer
@@ -1270,6 +1467,7 @@
       const r = await api('login', {method:'POST', body:JSON.stringify({credential:resp.credential})});
       if(!r.ok) throw new Error();
       setUser(await r.json());
+      notifyWatchlistSync();
     } catch { acctMsg.textContent = '登入失敗，請再試一次'; }
   }
   async function initAccount(){
@@ -1303,6 +1501,7 @@
       acct.groups = normalizeGroups(await r.json());
       acct.active = Math.max(0, Math.min(acct.active, acct.groups.length - 1));
       saveActiveGroupName();
+      notifyWatchlistSync();
     } catch {
       acct.groups = before;
       acct.active = beforeActive;
@@ -1543,6 +1742,7 @@
     try { await api('logout', {method:'POST', body:'{}'}); } catch {}
     if(window.google && google.accounts) google.accounts.id.disableAutoSelect();
     setUser(null);
+    notifyWatchlistSync();
     try {
       const cfg = await (await api('config')).json();
       if(cfg.googleClientId) loadGoogleButton(cfg.googleClientId);

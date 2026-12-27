@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>市場脈動 · TW Stock Flow</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a1a19'/%3E%3Cpath d='M4 17H9L13 8L18 24L22 14L28 17' fill='none' stroke='%23e66767' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+  // Before first paint, so a saved light theme never flashes dark. Shared by
+  // every page (same origin, same key).
+  (function(){ var t; try { t = localStorage.getItem('atlas-theme'); } catch(e) {}
+    document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; })();
+</script>
+<link rel="stylesheet" href="css/common.css">
+<style>
+  :root{
+    --c-index:#c3c2b7;
+    --c-foreign:#3987e5;
+    --c-trust:#c98500;
+    --c-dealer:#8a897e;
+    --c-cum:#c98500;
+    --c-margin:#9085e9;
+    --c-turnover:#3987e5;
+    --c-prop:#e66767;
+    --c-hedge:#3987e5;
+    --c-short:#1baf7a;
+    --c-sbl:#d4679f;
+  }
+  :root[data-theme="light"]{
+    --c-index:#34332d;
+    --c-foreign:#2468c4;
+    --c-trust:#915800;
+    --c-dealer:#65645b;
+    --c-cum:#915800;
+    --c-margin:#6a5bd6;
+    --c-turnover:#2468c4;
+    --c-prop:#b82929;
+    --c-hedge:#2468c4;
+    --c-short:#097049;
+    --c-sbl:#b2407c;
+  }
+
+  [hidden]{display:none !important}
+
+  .pulse-notice{background:var(--tag-bg);border:1px solid var(--tag-line);color:var(--tag-ink);
+    padding:10px 14px;border-radius:var(--r);margin-bottom:12px;font-size:13px;line-height:1.6}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  .panel-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  .panel-head .hint{color:var(--ink-3);font-size:12px}
+  .chart-box{width:100%;height:360px}
+  .chart-tall{width:100%;height:520px}
+  .chart-bar{width:100%;height:300px}
+  .chart-empty{padding:26px 14px;text-align:center;color:var(--ink-3);font-size:13px}
+  .wl-hint{color:var(--ink-3);font-size:12.5px;margin:0 0 10px}
+  .tbl-search{appearance:none;background:var(--surface);border:1px solid var(--line);color:var(--ink);
+    border-radius:var(--r-s);padding:5px 10px;font:inherit;font-size:13px;flex:0 1 18em;min-width:0}
+  .tbl-search:focus{border-color:var(--ink-3)}
+  .more{display:flex;justify-content:center;padding:6px 0 10px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;padding:6px 14px 8px;color:var(--ink-3);font-size:12px}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .split-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+  .split-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px 14px;box-shadow:var(--card-shadow)}
+  .split-card h3{font-size:13px;font-weight:600;margin:0 0 6px;color:var(--ink-2)}
+  .split-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink-2)}
+  .split-stats span{white-space:nowrap}
+  .split-stats b{color:var(--ink-3);font-weight:400;margin-right:4px}
+
+  .tool-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;
+    padding:8px 12px;border-bottom:1px solid var(--line-2)}
+  .tool-row .seg{background:var(--bg)}
+  .tool-row .hint{color:var(--ink-3);font-size:12.5px}
+
+  .bdg-list{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .tbl-wrap.pad{margin:0 10px 10px}
+  .empty-cell{text-align:center !important;color:var(--ink-3);padding:20px 12px !important}
+  .stk-link{display:inline-flex;align-items:baseline;gap:6px;text-decoration:none;color:var(--ink)}
+  .stk-link:hover .nm{text-decoration:underline}
+  .stk-link .code{color:var(--ink-3);font-size:12.5px}
+  .stk-link .otc{font-size:12px;padding:0 5px;border-radius:4px;background:var(--tag2-bg);
+    color:var(--tag2-ink);border:1px solid var(--tag2-line)}
+
+  .sub-section{margin-bottom:12px}
+  .sub-section .panel-head{margin-bottom:0}
+  .sub-section .tbl-wrap{border-top:0;border-radius:0 0 var(--r) var(--r)}
+
+  @media (max-width: 900px){
+    .split-grid{grid-template-columns:1fr}
+  }
+  @media (max-width: 720px){
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .chart-box{height:300px}
+    .chart-tall{height:440px}
+    .chart-bar{height:260px}
+    .tbl-wrap.pad{margin:0 4px 8px}
+    .tbl-search{flex:1 1 100%}
+    .more .btn{width:calc(100% - 8px);padding:10px}
+    .stk-link{display:flex;flex-wrap:wrap;column-gap:5px;row-gap:2px;white-space:normal;align-items:center}
+    .stk-link .nm{flex:1 1 100%;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .legend{gap:6px 12px;padding:6px 8px 10px}
+  }
+  @media (max-width: 720px), (pointer: coarse){
+    .tbl-search{font-size:16px;min-height:44px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="skip-link" href="#main">跳至主要內容</a>
+
+  <div class="appbar">
+    <span class="brand"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8L11 14L14 12L18 25" stroke="var(--c-down)"/><path d="M18 25L23 16L28 7" stroke="var(--c-up)"/></svg><span>TW Stock Flow</span></span>
+    <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="market.html" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5h2.5l2-5 3 9 2-4h3.5"/></svg>市場脈動</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg><span class="tab-long">全</span>市場回測</a></nav>
+    <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
+  </div>
+
+  <main id="main">
+  <header>
+    <div>
+      <h1>市場脈動 · 櫃買、信用、法人與處置預警</h1>
+      <div class="sub num" id="meta">載入中…</div>
+    </div>
+  </header>
+
+  <div id="app" hidden>
+    <div id="pulse-notice" class="pulse-notice" role="status" hidden></div>
+    <div id="wl-bar" hidden></div>
+
+    <div class="subtabs" id="subtabs" role="tablist" aria-label="市場脈動分頁">
+      <button type="button" class="subtab" role="tab" id="tab-tpex" data-tab="tpex" aria-controls="panel-tpex" aria-selected="true">櫃買與廣度</button>
+      <button type="button" class="subtab" role="tab" id="tab-sectors" data-tab="sectors" aria-controls="panel-sectors" aria-selected="false">產業流向</button>
+      <button type="button" class="subtab" role="tab" id="tab-movers" data-tab="movers" aria-controls="panel-movers" aria-selected="false">強弱勢股</button>
+      <button type="button" class="subtab" role="tab" id="tab-credit" data-tab="credit" aria-controls="panel-credit" aria-selected="false">信用與當沖</button>
+      <button type="button" class="subtab" role="tab" id="tab-flows" data-tab="flows" aria-controls="panel-flows" aria-selected="false">法人期現貨</button>
+      <button type="button" class="subtab" role="tab" id="tab-disposal" data-tab="disposal" aria-controls="panel-disposal" aria-selected="false">注意處置預警</button>
+    </div>
+
+    <!-- ── #tpex: 櫃買指數與市場廣度 ── -->
+    <section id="panel-tpex" role="tabpanel" aria-labelledby="tab-tpex">
+      <div class="wl-hint" id="tpex-wl-hint" hidden></div>
+      <div class="kpis num" id="tpex-kpis"></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>櫃買指數（TPEx）走勢與三大法人</h2>
+          <div class="panel-tools">
+            <div class="seg" id="seg-tpex-range" role="group" aria-label="櫃買指數區間">
+              <button type="button" data-v="3">3M</button>
+              <button type="button" data-v="6" aria-pressed="true">6M</button>
+              <button type="button" data-v="12">1Y</button>
+              <button type="button" data-v="36">3Y</button>
+              <button type="button" data-v="0">全部</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-tall" id="tpex-chart"></div>
+        <div class="chart-empty" id="tpex-chart-empty" hidden></div>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--c-index)"></i>櫃買指數</span>
+          <span><i class="dot" style="background:var(--c-turnover)"></i>成交金額</span>
+          <span><i class="dot" style="background:var(--c-foreign)"></i>外資</span>
+          <span><i class="dot" style="background:var(--c-trust)"></i>投信</span>
+          <span><i class="dot" style="background:var(--c-dealer)"></i>自營商</span>
+        </div>
+      </div>
+
+      <div id="breadth-wrap" hidden>
+        <div class="kpis num" id="breadth-kpis"></div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>全市場個股漲跌幅分布</h2>
+            <span class="hint num" id="breadth-note"></span>
+          </div>
+          <div class="chart-bar" id="breadth-chart"></div>
+        </div>
+        <div class="split-grid num" id="breadth-split"></div>
+      </div>
+    </section>
+
+    <!-- ── #sectors: 官方產業表現與法人流向 ── -->
+    <section id="panel-sectors" role="tabpanel" aria-labelledby="tab-sectors" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>官方產業類股表現與法人動向</h2>
+          <div class="panel-tools">
+            <div class="seg" id="seg-sector-metric" role="group" aria-label="產業圖表指標">
+              <button type="button" data-v="avgChgPct" aria-pressed="true">平均漲跌 %</button>
+              <button type="button" data-v="capWeightedChgPct">市值加權 %</button>
+              <button type="button" data-v="turnoverYi">成交金額</button>
+              <button type="button" data-v="foreignNetYi">外資買賣超</button>
+              <button type="button" data-v="trustNetYi">投信買賣超</button>
+              <button type="button" data-v="dealerNetYi">自營買賣超</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-tall" id="sectors-chart"></div>
+        <div class="chart-empty" id="sectors-chart-empty" hidden></div>
+        <div class="tool-row">
+          <span class="hint num" id="sectors-hint"></span>
+        </div>
+        <div class="tbl-wrap pad">
+          <table id="sectors-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── #movers: 強弱勢股 ── -->
+    <section id="panel-movers" role="tabpanel" aria-labelledby="tab-movers" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>強弱勢股與創高排行</h2>
+          <div class="panel-tools">
+            <div class="seg" id="seg-mover-kind" role="group" aria-label="強弱勢榜單">
+              <button type="button" data-v="gainers" aria-pressed="true">漲幅</button>
+              <button type="button" data-v="losers">跌幅</button>
+              <button type="button" data-v="turnoverRate">週轉率</button>
+              <button type="button" data-v="amplitude">振幅</button>
+              <button type="button" data-v="newHigh250">創250日高</button>
+              <button type="button" data-v="newHigh60">創60日高</button>
+              <button type="button" data-v="newHigh20">創20日高</button>
+            </div>
+          </div>
+        </div>
+        <div class="tool-row">
+          <div class="seg seg-sm" id="seg-mover-mkt" role="group" aria-label="市場篩選">
+            <button type="button" data-v="all" aria-pressed="true">全部</button>
+            <button type="button" data-v="twse">上市</button>
+            <button type="button" data-v="tpex">上櫃</button>
+          </div>
+          <span class="hint num" id="movers-count"></span>
+        </div>
+        <div class="tbl-wrap pad">
+          <table id="movers-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── #credit: 信用、借券與當沖 ── -->
+    <section id="panel-credit" role="tabpanel" aria-labelledby="tab-credit" hidden>
+      <div class="kpis num" id="credit-kpis"></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>全市場融資券、借券賣出與當沖比</h2>
+          <div class="panel-tools">
+            <div class="seg" id="seg-credit-range" role="group" aria-label="信用圖表區間">
+              <button type="button" data-v="3">3M</button>
+              <button type="button" data-v="6" aria-pressed="true">6M</button>
+              <button type="button" data-v="12">1Y</button>
+              <button type="button" data-v="36">3Y</button>
+              <button type="button" data-v="0">全部</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-tall" id="credit-chart"></div>
+        <div class="chart-empty" id="credit-chart-empty" hidden></div>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--c-margin)"></i>融資張數</span>
+          <span><i class="dot" style="background:var(--c-short)"></i>融券餘額（左軸）</span>
+          <span><i class="dot" style="background:var(--c-sbl)"></i>借券賣出餘額（右軸）</span>
+          <span><i class="dot" style="background:var(--c-cum)"></i>上市當沖比 %</span>
+          <span><i class="dot" style="background:var(--c-foreign)"></i>上櫃當沖比 %</span>
+        </div>
+      </div>
+
+      <div class="panel" id="credit-stock-panel">
+        <div class="panel-head">
+          <h2>個股信用焦點明細</h2>
+          <span class="hint num" id="credit-stock-hint"></span>
+        </div>
+        <div class="tool-row">
+          <input type="search" id="credit-q" class="tbl-search" autocomplete="off" spellcheck="false"
+            placeholder="搜尋代號或名稱" aria-label="搜尋信用個股">
+        </div>
+        <div class="tbl-wrap pad">
+          <table id="credit-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+        <div class="more"><button type="button" class="btn" id="credit-more" hidden>顯示更多</button></div>
+      </div>
+    </section>
+
+    <!-- ── #flows: 自營拆分、三大法人期貨與外資持股 ── -->
+    <section id="panel-flows" role="tabpanel" aria-labelledby="tab-flows" hidden>
+      <div class="kpis num" id="flows-kpis"></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>自營商買賣超拆分：自行買賣 vs. 避險（億元）</h2>
+          <div class="panel-tools">
+            <div class="seg" id="seg-flows-range" role="group" aria-label="法人圖表區間">
+              <button type="button" data-v="3">3M</button>
+              <button type="button" data-v="6" aria-pressed="true">6M</button>
+              <button type="button" data-v="12">1Y</button>
+              <button type="button" data-v="36">3Y</button>
+              <button type="button" data-v="0">全部</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-box" id="dealer-chart"></div>
+        <div class="chart-empty" id="dealer-chart-empty" hidden></div>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--c-prop)"></i>自營商（自行買賣）</span>
+          <span><i class="dot" style="background:var(--c-hedge)"></i>自營商（避險）</span>
+          <span><i class="dot" style="background:var(--c-cum)"></i>自行買賣累計</span>
+          <span><i class="dot" style="background:var(--c-margin)"></i>避險累計</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>期交所三大法人臺股期貨未平倉（口）</h2>
+          <div class="panel-tools">
+            <div class="seg seg-sm" id="seg-fut-view" role="group" aria-label="期貨檢視模式">
+              <button type="button" data-v="net" aria-pressed="true">淨未平倉</button>
+              <button type="button" data-v="ls">多空未平倉</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-box" id="taifex-chart"></div>
+        <div class="chart-empty" id="taifex-chart-empty" hidden></div>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--c-foreign)"></i>外資</span>
+          <span><i class="dot" style="background:var(--c-trust)"></i>投信</span>
+          <span><i class="dot" style="background:var(--c-dealer)"></i>自營商</span>
+          <span id="taifex-ls-hint" hidden>實線多方 / 虛線空方</span>
+        </div>
+      </div>
+
+      <div class="panel" id="qfii-panel">
+        <div class="panel-head">
+          <h2>外資持股比率（MI_QFIIS / 上櫃僑外資）</h2>
+          <span class="hint num" id="qfii-hint"></span>
+        </div>
+        <div class="tool-row">
+          <input type="search" id="qfii-q" class="tbl-search" autocomplete="off" spellcheck="false"
+            placeholder="搜尋代號或名稱" aria-label="搜尋外資持股個股">
+        </div>
+        <div class="tbl-wrap pad">
+          <table id="qfii-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+        <div class="more"><button type="button" class="btn" id="qfii-more" hidden>顯示更多</button></div>
+      </div>
+    </section>
+
+    <!-- ── #disposal: 注意處置預警與全額交割 ── -->
+    <section id="panel-disposal" role="tabpanel" aria-labelledby="tab-disposal" hidden>
+      <div class="kpis num" id="disposal-kpis"></div>
+
+      <div class="panel sub-section">
+        <div class="panel-head">
+          <h2>明日再注意即處置（警戒名單）</h2>
+          <span class="hint num" id="disposal-warn-hint"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table id="disposal-warn-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+
+      <div class="panel sub-section">
+        <div class="panel-head">
+          <h2>處置中與即將出關倒數</h2>
+          <span class="hint num" id="disposal-active-hint"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table id="disposal-active-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+
+      <div class="panel sub-section">
+        <div class="panel-head">
+          <h2>全額交割 / 變更交易方法名單</h2>
+          <span class="hint num" id="disposal-altered-hint"></span>
+        </div>
+        <div class="tbl-wrap">
+          <table id="disposal-altered-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <details class="notes">
+        <summary>說明與資料來源</summary>
+        <p><strong>櫃買指數與市場廣度</strong>：櫃買指數日收盤與成交金額來自櫃買中心（TPEx），上櫃三大法人金額依每日買賣超張數與收盤價推算；全市場漲跌幅分布涵蓋上市櫃普通股（不含 ETF），漲停／跌停依交易所升降幅度與價位級距判定。</p>
+        <p><strong>官方產業流向</strong>：依公開資訊觀測站公司基本資料之產業別分類（<code>t187ap03</code>），彙總同產業普通股之平均漲跌、市值加權報酬、成交金額與三大法人買賣超金額。</p>
+        <p><strong>信用與當沖</strong>：集中市場融券／融資張數來自證交所信用交易統計（<code>MI_MARGN</code>）；借券賣出餘額來自證交所 <code>TWT93U</code> 與櫃買中心；當沖比為單邊當日沖銷成交股數占總成交比重（<code>TWTB4U</code>／櫃買）。</p>
+        <p><strong>注意處置預警</strong>：依證交所及櫃買中心注意交易資訊累計規則計算，包含「連續 3 日且含第 1 款」、「連續 5 日」、「近 10 日達 6 次」與「近 30 日達 12 次」；出關倒數為至處置迄日止剩餘營業日數；全額交割／變更交易取自 <code>TWT85U</code> 與 <code>tpex_cmode</code>。本頁僅呈現客觀市場統計與公告狀態，不構成投資建議。</p>
+      </details>
+      <p class="deployed"><!--DEPLOYED--></p>
+    </footer>
+  </div>
+
+  <div id="error" class="err" hidden></div>
+  </main>
+</div>
+
+<script src="js/pack.js"></script>
+<script src="data/taiex-daily.js"></script>
+<script src="data/market-pulse.js"></script>
+<script src="js/common.js"></script>
+<script src="js/watchlist.js"></script>
+<script src="js/market.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous" fetchpriority="low"></script>
+<script>TWF.chartsReady()</script>
+</body>
+</html>

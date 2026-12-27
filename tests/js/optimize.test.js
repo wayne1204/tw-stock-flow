@@ -21,7 +21,7 @@ const { conditions } = require("../../pipeline/conditions.js");
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ROOT = path.join(__dirname, "..", "..");
-const PAGES = ["index.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 
 function sessions(n) {
   const out = [];
@@ -57,10 +57,11 @@ const STOCKS = Array.from({ length: 24 }, (_, k) => stock(k === 0 ? "2330" : Str
 const BROKERS = Object.fromEntries(DATES.slice(-5).map((d, i) => [d, {
   buy: [["甲", 10 + i, 1, 9 + i, 1.25], ["乙", 5, 0, 5, 0.5]], sell: [["丙", 1, 8, 7, 0.75]], totalBuy: 15 + i, totalSell: 9 }]));
 const SCREENER = { generatedAt: "2026-10-25T20:00:00", date: DATES[DATES.length - 1],
-  cols: ["code", "name", "otc", "tracked", "close", "chgPct", "volume", "avgVol20", "f1", "t1", "f5", "t5", "fStreak", "tStreak", "cap", "totalLots"],
-  rows: [["0050", "ETF", 0, 0, 90, 1, 9e4, 8e4, 999999, 9, 1, 1, 1, 1, null, 1e6],
+  cols: ["code", "name", "otc", "tracked", "close", "chgPct", "volume", "avgVol20", "f1", "t1", "f5", "t5", "fStreak", "tStreak", "cap", "totalLots",
+    "warnDispose", "punishDaysLeft", "fullDelivery", "hasNextPunish"],
+  rows: [["0050", "ETF", 0, 0, 90, 1, 9e4, 8e4, 999999, 9, 1, 1, 1, 1, null, 1e6, 0, null, 0, 0],
     ...STOCKS.map((s, k) => [s.code, s.name, k % 2, 0, 100 + k, (k % 5) - 2, 9000, 8000, (k * 37) % 23 - 11, (k * 17) % 13 - 6,
-      k - 9, 9 - k, k % 7 - 3, 3 - k % 7, 5000 - k, 1e6])] };
+      k - 9, 9 - k, k % 7 - 3, 3 - k % 7, 5000 - k, 1e6, k === 0 ? 1 : 0, (k === 1 || k === 3) ? 2 : null, k === 2 ? 1 : 0, k === 3 ? 1 : 0])] };
 
 function plainStage(dir) {
   const put = (p, s) => { fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true }); fs.writeFileSync(path.join(dir, p), s); };
@@ -75,6 +76,34 @@ function plainStage(dir) {
   for (const x of extra) put(x.file, `(window.MARKET_BACKTEST_RANGES=window.MARKET_BACKTEST_RANGES||{})["${x.key}"]=${JSON.stringify(x.table)};\n`);
   put("data/market-backtest-pool.js", `window.MARKET_BACKTEST_POOL=${JSON.stringify(pool)};\n`);
   put("data/screener.js", `window.SCREENER=${JSON.stringify(SCREENER)};\n`);
+  const PULSE = {
+    generatedAt: "2026-10-25T20:00:00",
+    date: DATES[DATES.length - 1],
+    disposal: {
+      warnTomorrow: [{ code: "1101", name: "股1101", otc: 0, close: 101, chgPct: 2.5, consec: 2, n10: 4, n30: 7, triggers: ["連3"], near: [] }],
+      activePunish: [{ code: "1102", name: "股1102", otc: 1, interval: 5, start: DATES[DATES.length - 2], end: "2026-11-10", daysLeft: 2, preCollect: true, fullDelivery: false, measure: "5分盤" }],
+      upcomingPunish: [],
+      fullDelivery: [{ code: "1103", name: "股1103", otc: 1, close: 50, chgPct: -1.5, interval: 0 }]
+    },
+    breadth: {
+      total: 24, up: 12, down: 10, flat: 2, limitUp: 1, limitDown: 0, medianPct: 0.25,
+      bins: [{ label: "<-9%", count: 0 }, { label: "-9~-6%", count: 1 }, { label: "-6~-3%", count: 3 },
+        { label: "-3~0%", count: 6 }, { label: "0%", count: 2 }, { label: "0~3%", count: 7 },
+        { label: "3~6%", count: 3 }, { label: "6~9%", count: 1 }, { label: ">9%", count: 1 }],
+      twse: { total: 12, up: 7, down: 4, flat: 1, limitUp: 1, limitDown: 0, medianPct: 0.4 },
+      tpex: { total: 12, up: 5, down: 6, flat: 1, limitUp: 0, limitDown: 0, medianPct: -0.1 }
+    },
+    sectors: [{ sector: "半導體業", count: 10, avgChgPct: 1.5, capWeightedChgPct: 1.8, turnoverYi: 800,
+      foreignNetYi: 35, trustNetYi: 8, dealerNetYi: -2, upCount: 7, downCount: 3, codes: ["2330", "1101"] }],
+    movers: {
+      gainers: [{ code: "2330", name: "股2330", otc: 0, sector: "半導體業", close: 100, chgPct: 4.5, turnoverYi: 50, turnoverRate: 1.2, ampPct: 5.0, newHigh: 250 }],
+      losers: [{ code: "1103", name: "股1103", otc: 1, sector: "半導體業", close: 50, chgPct: -3.5, turnoverYi: 10, turnoverRate: 0.8, ampPct: 4.0, newHigh: null }],
+      turnoverRate: [], amplitude: [], newHigh250: [], newHigh60: [], newHigh20: []
+    },
+    credit: [{ code: "2330", name: "股2330", otc: 0, close: 100, chgPct: 1.5, shortMarginRatio: 12.5, marginUtilPct: 18.0, marginBalance: 3000, shortBalance: 375, sblBal: 500, dayTradePct: 28.5 }],
+    qfii: [{ code: "2330", name: "股2330", otc: 0, sector: "半導體業", close: 100, chgPct: 1.5, holdPct: 73.42, limitPct: 100, foreign: 1200 }]
+  };
+  put("data/market-pulse.js", `window.MARKET_PULSE=${JSON.stringify(PULSE)};\n`);
   put("data/stocks/index.js", `window.STOCK_LIST=${JSON.stringify(STOCKS.map(s =>
     ({ code: s.code, name: s.name, end: s.end, tracked: s.tracked, exchange: s.exchange, cap: 100 })))};\n`);
   for (const s of STOCKS) put(`data/stocks/${s.code}.js`, `(window.STOCK_DATA=window.STOCK_DATA||{})["${s.code}"]=${JSON.stringify(s)};\n`);
@@ -134,7 +163,8 @@ function snapshot({ window, doc }) {
   const body = doc.body.cloneNode(true);
   body.querySelectorAll("script,canvas").forEach(e => e.remove());
   const markup = body.innerHTML.replace(/ _echarts_instance_="[^"]*"/g, "");
-  const charts = !window.echarts ? [] : ["chart", "c-cond", "overlay", "br-track-chart"].map(id => {
+  const charts = !window.echarts ? [] : ["chart", "c-cond", "overlay", "br-track-chart",
+    "tpex-chart", "breadth-chart", "sectors-chart", "credit-chart", "dealer-chart", "taifex-chart"].map(id => {
     const el = doc.getElementById(id), c = el && window.echarts.getInstanceByDom(el);
     return c ? JSON.stringify(c.getOption()) : null;
   });
@@ -177,6 +207,8 @@ module.exports = {
     t.ok("今日焦點 leaves ETFs out and holds five a list",
       f.lists.fBuy.length === 5 && f.lists.fBuy.every(r => r.code !== "0050" && r.amt > 0) &&
       f.lists.fSell.every(r => r.amt < 0) && f.up + f.down + f.flat === STOCKS.length);
+    t.eq("Focus.pick computes disposalSummary alongside top lists",
+      f.disposalSummary, { date: SCREENER.date, warnN: 1, exitN: 1, fdN: 1 });
 
     // ── Stages ──────────────────────────────────────────────
     const dirs = ["plain", "fast"].map(n => fs.mkdtempSync(path.join(os.tmpdir(), `twf-${n}-`)));
@@ -200,6 +232,9 @@ module.exports = {
       t.ok("stock and broker files are packed", packed("data/stocks/2330.js") && packed("data/stocks/brokers/2330.js"));
       t.ok("the backtest table is cut", fs.existsSync(path.join(fast, "h/data/bt")) &&
         ["10y-0", "10y-1", "late-0", "late-1"].every(n => fs.readdirSync(path.join(fast, "h/data/bt")).some(x => x.startsWith(n + "."))));
+      const focusFile = fs.readdirSync(path.join(fast, "h/data")).find(x => x.startsWith("focus."));
+      t.ok("optimized data/focus.js embeds disposalSummary for index.html",
+        !!focusFile && fs.readFileSync(path.join(fast, "h/data", focusFile), "utf8").includes('"disposalSummary"'));
       t.ok("run.sh deploys the optimized stage, and plain files if that fails",
         /if ! node scripts\/optimize_site\.js "\$STAGE"; then[^}]*?stage_files plain\n {2}fi/.test(fs.readFileSync(path.join(ROOT, "run.sh"), "utf8")));
 
@@ -207,6 +242,9 @@ module.exports = {
       const dim = (d, v) => click(`#cond-ctl [data-dim="${d}"] button[data-v="${v}"]`);
       const TRIPS = [
         ["index.html", "", [["opens"], ["weekly", click('#seg-period [data-v="W"]')], ["3 years", click('#seg-range [data-v="36"]')],
+          ["light theme", click("#btn-theme")]]],
+        ["market.html", "", [["opens"], ["sectors", click("#tab-sectors")], ["movers", click("#tab-movers")],
+          ["credit", click("#tab-credit")], ["flows", click("#tab-flows")], ["disposal", click("#tab-disposal")],
           ["light theme", click("#btn-theme")]]],
         ["drawdown.html", "", [["opens"], ["excluding ETFs", click('#seg-etf [data-v="excl"]')]]],
         ["stock.html", "", [["opens"], ["weekly", click('#seg-kperiod [data-v="W"]')], ["day before", click("#d-prev")],

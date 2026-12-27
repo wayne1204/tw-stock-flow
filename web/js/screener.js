@@ -37,7 +37,7 @@
   // ── Units ─────────────────────────────────────────────────
   // Net buying is reported in lots, which says little across stocks of
   // different size and price. The flow columns can be read three ways.
-  const FLOW = new Set(['f1','f5','f20','t1','t5','t20','mf1','mf5']);
+  const FLOW = new Set(['f1','f5','f20','t1','t5','t20','mf1','mf5','dp1','dh1']);
   const UNITS = {
     lots:  { of: v => v,                                                d: 0, tail: '' },
     amt:   { of: (v, r) => has(r.close) ? v * r.close / 1e5 : null,     d: 2, tail: '' },
@@ -46,8 +46,9 @@
   const UNIT_NAME = { lots: '張', amt: '億', share: '佔總發行量 %' };
 
   const UNIT_KEY = 'atlas-screener-unit';
-  const state = { unit: 'lots', market: 'all', type: 'stock', size: 'all', minValue: 0.5, q: '',
-                  preset: null, key: null, dir: -1, shown: 100, extras: new Set(), codes: null };
+  const state = { unit: 'lots', market: 'all', type: 'stock', size: 'all', sector: 'all', minValue: 0.5, q: '',
+                  preset: null, key: null, dir: -1, shown: 100, extras: new Set(), codes: null, watchlistCodes: null };
+  let savedMinValue = null;
   const PAGE = 100;
 
   // Combinable quick filters layered on top of presets and basic filters.
@@ -64,7 +65,13 @@
     { id: 'above-ma', label: '站上 20MA',     test: r => has(r.ma20Pct) && r.ma20Pct > 0 },
     ...(HAS_COL('pe') ? [{ id: 'pe-15', label: 'PE < 15', test: r => has(r.pe) && r.pe > 0 && r.pe < 15 }] : []),
     ...(HAS_ALERT ? [{ id: 'alert-on', label: '注意／處置', test: r => has(r.notice) || has(r.punish) }] : []),
-    ...(HAS_COL('punish') ? [{ id: 'no-punish', label: '排除處置', test: r => !has(r.punish) }] : [])
+    ...(HAS_COL('punish') ? [{ id: 'no-punish', label: '排除處置', test: r => !has(r.punish) }] : []),
+    ...(HAS_COL('warnDispose') ? [{ id: 'warn-dispose', label: '明日處置警戒', test: r => r.warnDispose === 1 }] : []),
+    ...(HAS_COL('punishDaysLeft') ? [{ id: 'exit-soon', label: '即將出關', test: r => has(r.punishDaysLeft) && r.punishDaysLeft >= 0 && r.punishDaysLeft <= 3 && !r.hasNextPunish }] : []),
+    ...(HAS_COL('fullDelivery') ? [{ id: 'full-delivery', label: '全額交割', test: r => r.fullDelivery === 1 }] : []),
+    ...(HAS_COL('newHigh') ? [{ id: 'new-high20', label: '創20日高', test: r => has(r.newHigh) && r.newHigh >= 20 }] : []),
+    ...(HAS_COL('dayTradePct') ? [{ id: 'dt-40', label: '當沖 > 40%', test: r => has(r.dayTradePct) && r.dayTradePct > 40 }] : []),
+    ...(HAS_COL('shortMarginRatio') ? [{ id: 'sm-20', label: '券資比 > 20%', test: r => has(r.shortMarginRatio) && r.shortMarginRatio > 20 }] : [])
   ];
   const EXTRA_MAP = Object.fromEntries(EXTRA_FILTERS.map(f => [f.id, f]));
 
@@ -79,6 +86,25 @@
   const flow = (key, label) => ({ key, label, fmt: (v) => sgn(v, UNITS[state.unit].d) + UNITS[state.unit].tail, signed: true });
   const streak = (key) => ({ key, label: '連續', signed: true,
     fmt: v => v > 0 ? `連買 ${v}` : v < 0 ? `連賣 ${-v}` : '—' });
+  const creditCols = [
+    { key: 'sBal', label: '融券餘額', fmt: v => nf(v, 0) },
+    { key: 'shortMarginRatio', label: '券資比 %', fmt: v => nf(v, 1) },
+    { key: 'marginUtilPct', label: '資使用率 %', fmt: v => nf(v, 1) },
+    { key: 'sblBal', label: '借券賣出', fmt: v => nf(v, 0) },
+    { key: 'dayTradePct', label: '當沖比 %', fmt: v => nf(v, 1) }
+  ].filter(c => HAS_COL(c.key));
+  const dealerQfiiCols = [
+    ...(HAS_COL('dp1') ? [flow('dp1', '自營自行')] : []),
+    ...(HAS_COL('dh1') ? [flow('dh1', '自營避險')] : []),
+    ...(HAS_COL('fHoldPct') ? [{ key: 'fHoldPct', label: '外資持股 %', fmt: v => nf(v, 2) }] : [])
+  ];
+  const momentumCols = [
+    { key: 'ampPct', label: '振幅 %', fmt: v => nf(v, 2) },
+    { key: 'turnoverRate', label: '週轉率 %', fmt: v => nf(v, 2) },
+    { key: 'newHigh', label: '創高', fmt: v => v ? `${nf(v, 0)}日` : '—' },
+    { key: 'sector', label: '產業別', fmt: v => esc(v), text: true }
+  ].filter(c => HAS_COL(c.key));
+
   const GROUPS = [
     { label: '行情', cols: [
       { key: 'close', label: '收盤', fmt: v => nf(v, 2) },
@@ -98,10 +124,13 @@
     { label: '融資', cols: [
       { key: 'mChg5Pct', label: '5 日 %', fmt: v => sgn(v, 1), signed: true },
       { key: 'mRatio', label: '維持率 %', fmt: v => nf(v, 1), css: v => v < 130 ? 'neg' : '' } ] },
+    ...(creditCols.length ? [{ label: '信用細項', cols: creditCols }] : []),
+    ...(dealerQfiiCols.length ? [{ label: '自營與外資', cols: dealerQfiiCols }] : []),
     { label: '集保（週）', cols: [
       { key: 'big400Pct', label: '大戶持股 %', fmt: v => nf(v, 2) },
       { key: 'big400Chg', label: '大戶週增減', fmt: v => sgn(v, 2), signed: true },
-      { key: 'hChgPct', label: '股東人數 %', fmt: v => sgn(v, 2), signed: true } ] }
+      { key: 'hChgPct', label: '股東人數 %', fmt: v => sgn(v, 2), signed: true } ] },
+    ...(momentumCols.length ? [{ label: '動能與產業', cols: momentumCols }] : [])
   ];
   const COLS = GROUPS.flatMap(g => g.cols.map((c, i) => ({ ...c, edge: i === 0 })));
 
@@ -109,6 +138,21 @@
   // A preset is a sort plus the side of zero it is about: 外資連買 lists only
   // stocks foreign investors are buying, longest run first.
   const pos = k => r => r[k] > 0, neg = k => r => r[k] < 0;
+  const creditPresetItems = [
+    { id: 'short-ratio', label: '高券資比', key: 'shortMarginRatio', dir: -1, keep: pos('shortMarginRatio') },
+    { id: 'margin-util', label: '高融資使用率', key: 'marginUtilPct', dir: -1, keep: pos('marginUtilPct') },
+    { id: 'sbl-sell',    label: '借券賣出', key: 'sblBal', dir: -1, keep: pos('sblBal') },
+    { id: 'day-trade',   label: '高當沖', key: 'dayTradePct', dir: -1, keep: pos('dayTradePct') }
+  ].filter(p => HAS_COL(p.key));
+  const momentumPresetItems = HAS_COL('turnoverRate') || HAS_COL('ampPct') ? [
+    { id: 'gain', label: '強勢漲幅', key: 'chgPct', dir: -1, keep: pos('chgPct') },
+    ...(HAS_COL('turnoverRate') ? [{ id: 'turnover', label: '高週轉率', key: 'turnoverRate', dir: -1, keep: pos('turnoverRate') }] : [])
+  ] : [];
+  const alertPresetItems = [
+    ...(HAS_COL('warnDispose') ? [{ id: 'warn-dispose', label: '明日再注意即處置', key: 'chgPct', dir: -1, keep: r => r.warnDispose === 1, minValue: 0 }] : []),
+    ...(HAS_COL('punishDaysLeft') ? [{ id: 'exit-soon', label: '即將出關', key: 'punishDaysLeft', dir: 1, keep: r => has(r.punishDaysLeft) && r.punishDaysLeft >= 0 && r.punishDaysLeft <= 3 && !r.hasNextPunish, minValue: 0 }] : []),
+    ...(HAS_COL('fullDelivery') ? [{ id: 'full-delivery', label: '全額交割', key: 'chgPct', dir: -1, keep: r => r.fullDelivery === 1, minValue: 0 }] : [])
+  ];
   const PRESETS = [
     { group: '外資', items: [
       { id: 'f-buy',      label: '連買', key: 'fStreak', dir: -1, keep: pos('fStreak'), tie: 'f5' },
@@ -116,7 +160,8 @@
       { id: 'f-buy-amt',  label: '買超金額', key: 'f1', dir: -1, keep: pos('f1'), unit: 'amt' },
       { id: 'f-sell-amt', label: '賣超金額', key: 'f1', dir: 1,  keep: neg('f1'), unit: 'amt' },
       { id: 'f5-buy',     label: '5 日買超', key: 'f5', dir: -1, keep: pos('f5') },
-      { id: 'f5-sell',    label: '5 日賣超', key: 'f5', dir: 1,  keep: neg('f5') } ] },
+      { id: 'f5-sell',    label: '5 日賣超', key: 'f5', dir: 1,  keep: neg('f5') },
+      ...(HAS_COL('fHoldPct') ? [{ id: 'f-hold', label: '外資持股高', key: 'fHoldPct', dir: -1, keep: pos('fHoldPct') }] : []) ] },
     { group: '投信', items: [
       { id: 't-buy',      label: '連買', key: 'tStreak', dir: -1, keep: pos('tStreak'), tie: 't5' },
       { id: 't-sell',     label: '連賣', key: 'tStreak', dir: 1,  keep: neg('tStreak'), tie: 't5' },
@@ -133,9 +178,12 @@
       { id: 'm-up', label: '增加', key: 'mChg5Pct', dir: -1, keep: pos('mChg5Pct') },
       { id: 'm-down', label: '減少', key: 'mChg5Pct', dir: 1, keep: neg('mChg5Pct') },
       { id: 'm-ratio', label: '維持率低', key: 'mRatio', dir: 1 } ] },
+    ...(creditPresetItems.length ? [{ group: '信用', items: creditPresetItems }] : []),
     { group: '集保', items: [
       { id: 'big-up', label: '大戶增持', key: 'big400Chg', dir: -1, keep: pos('big400Chg') },
       { id: 'holders-down', label: '股東人數減少', key: 'hChgPct', dir: 1, keep: neg('hChgPct') } ] },
+    ...(momentumPresetItems.length ? [{ group: '動能', items: momentumPresetItems }] : []),
+    ...(alertPresetItems.length ? [{ group: '預警', items: alertPresetItems }] : []),
     ...(HAS_COL('pe') || HAS_COL('yield') ? [{ group: '估值', items: [
       { id: 'pe-low', label: '低本益比', key: 'pe', dir: 1, keep: pos('pe') },
       { id: 'yield-high', label: '高殖利率', key: 'yield', dir: -1, keep: pos('yield') }
@@ -175,7 +223,7 @@
   const query = () => state.q.trim().toUpperCase();
   const xfilterBox = document.getElementById('xfilters');
   function renderExtraFilters(){
-    const hasAny = state.extras.size > 0 || !!state.codes;
+    const hasAny = state.extras.size > 0 || !!state.codes || state.sector !== 'all';
     xfilterBox.innerHTML =
       (state.codes ? `<button type="button" class="chip codes" data-clear-codes="1">限定名單 ${nf(state.codes.size)} 檔 ✕</button>` : '') +
       EXTRA_FILTERS.map(f =>
@@ -199,6 +247,9 @@
     if(e.target.closest('[data-xf-clear]')){
       state.extras.clear();
       state.codes = null;
+      state.sector = 'all';
+      const secEl = document.getElementById('f-sector');
+      if(secEl) secEl.value = 'all';
       history.replaceState(null, '', state.preset ? '#' + state.preset : location.pathname + location.search);
       refilter();
     }
@@ -213,20 +264,24 @@
     const extras = [...state.extras].map(id => EXTRA_MAP[id]).filter(Boolean);
     const rows = ROWS.filter(r =>
       (!state.codes || state.codes.has(r.code)) &&
+      (!state.watchlistCodes || state.watchlistCodes.has(r.code)) &&
       (state.market === 'all' || (state.market === 'tpex') === !!r.otc) &&
       (state.size === 'all' || r.tier === state.size) &&
-      (q || state.codes || state.type === 'all' || (state.type === 'etf') === r.etf) &&
+      (!state.sector || state.sector === 'all' || r.sector === state.sector) &&
+      (q || state.codes || state.watchlistCodes || state.type === 'all' || (state.type === 'etf') === r.etf) &&
       (!state.minValue || (has(r.value) && r.value >= state.minValue)) &&
       (!q || r.search.includes(q)) &&
       (!p || !p.keep || p.keep(r)) &&
       extras.every(f => f.test(r)) &&
-      (q || state.codes || has(val(r, state.key))));
+      (q || state.codes || state.watchlistCodes || has(val(r, state.key))));
     const tie = p && p.tie;
     // Work each row's keys out once, not at every comparison
     return rows.map(r => ({ r, v: val(r, state.key), t: tie ? val(r, tie) : 0 }))
       .sort((a, b) =>
         (has(b.v) - has(a.v)) ||
-        (a.v - b.v) * state.dir ||
+        (typeof a.v === 'string' && typeof b.v === 'string'
+          ? a.v.localeCompare(b.v, 'zh-Hant') * state.dir
+          : (a.v - b.v) * state.dir) ||
         (a.t - b.t) * state.dir ||
         (a.r.code < b.r.code ? -1 : 1))
       .map(x => x.r);
@@ -244,13 +299,13 @@
       GROUPS.map(g => `<th colspan="${g.cols.length}">${g.label}${g.flow ? `（${unit}）` : ''}</th>`).join('') + '</tr><tr>' +
       COLS.map(c => `<th data-key="${c.key}" class="${c.edge ? 'edge' : ''}${c.key === state.key ? ' sorted' : ''}"` +
         (c.key === state.key ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '') +
-        `><button type="button">${c.label}</button></th>`).join('') + '</tr>';
+        `><button type="button">${c.label}${c.key === 'dp1' || c.key === 'dh1' ? `(${unit})` : ''}</button></th>`).join('') + '</tr>';
   }
 
   function cell(r, c){
     const v = val(r, c.key);
     const k = !has(v) ? '' : c.css ? c.css(v) : c.signed ? cls(v) : '';
-    return `<td class="${k}${c.edge ? ' edge' : ''}${c.key === state.key ? ' sorted' : ''}">${has(v) ? c.fmt(v, r) : '—'}</td>`;
+    return `<td class="${k}${c.edge ? ' edge' : ''}${c.key === state.key ? ' sorted' : ''}${c.text ? ' txt' : ''}">${has(v) ? c.fmt(v, r) : '—'}</td>`;
   }
 
   function render(){
@@ -259,10 +314,21 @@
     const rows = visibleRows();
     const shown = rows.slice(0, state.shown);
     tbody.innerHTML = shown.length ? shown.map((r, i) => {
+      const noticeTxt = has(r.notice) ? '注意' + (Number(r.notice) > 1 ? '×' + nf(Number(r.notice)) : '') : '';
+      const punishTip = (r.punishEnd ? '處置至 ' + esc(fd(r.punishEnd)) : '處置中或已公告') + (noticeTxt ? ' · ' + esc(noticeTxt) : '');
+      const warnLabel = '處置警戒' + (r.disposeTriggers ? '·' + r.disposeTriggers : '');
+      const warnTip = '明日再注意即處置' + (r.disposeTriggers ? '：' + esc(r.disposeTriggers) : '') + (noticeTxt ? ' · ' + esc(noticeTxt) : '');
       const tags = [
         r.otc ? '<span class="tag">上櫃</span>' : '',
-        has(r.punish) ? `<span class="tag tag-punish" title="${r.punishEnd ? '處置至 ' + esc(fd(r.punishEnd)) : '處置中或已公告'}">${esc('處置' + (Number(r.punish) > 0 ? ' ' + nf(Number(r.punish)) + '分' : ''))}</span>` : '',
-        has(r.notice) ? `<span class="tag tag-notice" title="最新交易日列為注意股">${esc('注意' + (Number(r.notice) > 1 ? '×' + nf(Number(r.notice)) : ''))}</span>` : ''
+        r.fullDelivery === 1 ? '<span class="tag tag-fd" title="變更交易方法／全額交割">全額交割</span>' : '',
+        has(r.punish) ? `<span class="tag tag-punish" title="${punishTip}">${esc('處置' + (Number(r.punish) > 0 ? ' ' + nf(Number(r.punish)) + '分' : ''))}</span>` : '',
+        r.hasNextPunish
+          ? '<span class="tag tag-punish" title="已公告接續處置">接續處置</span>'
+          : (has(r.punishDaysLeft) && r.punishDaysLeft >= 0 && r.punishDaysLeft <= 3
+            ? `<span class="tag tag-exit" title="處置即將出關">${r.punishDaysLeft === 0 ? '明日出關' : `倒數${nf(r.punishDaysLeft)}日`}</span>` : ''),
+        r.warnDispose === 1 ? `<span class="tag tag-warn" title="${warnTip}">${esc(warnLabel)}</span>` : '',
+        has(r.notice) && !has(r.punish) && r.warnDispose !== 1
+          ? `<span class="tag tag-notice" title="最新交易日列為注意股">${esc(noticeTxt)}</span>` : ''
       ].filter(Boolean).join('');
       return `<tr><td class="stk"><a href="stock.html#${encodeURIComponent(r.code)}">` +
         `<span class="rk">${i + 1}</span><span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
@@ -273,6 +339,7 @@
       : `<tr class="empty"><td colspan="${COLS.length + 1}">${emptyNote()}</td></tr>`;
     document.getElementById('count').textContent =
       `符合 ${nf(rows.length)} 檔` + (rows.length > shown.length ? `，顯示前 ${nf(shown.length)} 檔` : '') +
+      (state.watchlistCodes ? ' · 自選篩選中' : '') +
       (query() && state.type !== 'all' ? ' · 搜尋含股票與 ETF' : '');
     moreBtn.hidden = rows.length <= shown.length;
     presetBox.querySelectorAll('button[data-preset]').forEach(b =>
@@ -286,7 +353,18 @@
   function emptyNote(){
     const q = query();
     const hits = q ? ROWS.filter(r => r.search.includes(q)) : [];
-    if(!hits.length) return '沒有符合條件的股票';
+    if(!hits.length){
+      if(q) return '沒有符合條件的股票';
+      const actions = [];
+      if(state.watchlistCodes) actions.push('<button class="btn btn-sm" type="button" id="btn-clear-wl">清除自選篩選</button>');
+      if(state.preset || state.extras.size > 0 || state.codes || state.sector !== 'all' ||
+         state.market !== 'all' || state.size !== 'all' || state.type !== 'stock' || state.minValue > 0){
+        actions.push('<button class="btn btn-sm" type="button" id="btn-reset-filters">重設條件</button>');
+      }
+      return actions.length
+        ? `<div class="empty-msg">目前篩選條件下沒有符合的股票。${actions.join('')}</div>`
+        : '沒有符合條件的股票';
+    }
     // Name only what actually hides a match, not every filter that is on
     const p = state.preset && PRESET[state.preset];
     const hides = test => hits.some(r => !test(r));
@@ -294,18 +372,30 @@
       p && p.keep && hides(p.keep) && `「${groupOf(state.preset)}${p.label}」排行`,
       state.market !== 'all' && hides(r => (state.market === 'tpex') === !!r.otc) && '市場篩選',
       state.size !== 'all' && hides(r => r.tier === state.size) && '市值篩選',
+      state.sector !== 'all' && hides(r => r.sector === state.sector) && '產業篩選',
       state.minValue && hides(r => has(r.value) && r.value >= state.minValue) && `成交值 ≥ ${state.minValue} 億`,
       state.codes && hides(r => state.codes.has(r.code)) && '限定名單',
+      state.watchlistCodes && hides(r => state.watchlistCodes.has(r.code)) && '自選篩選',
       ...[...state.extras].map(id => EXTRA_MAP[id]).filter(f => f && hides(f.test)).map(f => `「${f.label}」`)
     ].filter(Boolean);
     return `<div class="empty-msg">「${esc(state.q.trim())}」有 ${nf(hits.length)} 檔，但被${why.join('、')}隱藏。` +
       '<button class="btn" type="button" id="btn-reveal">顯示所有符合的股票</button></div>';
   }
+  function clearWatchlistFilter(){
+    if(window.TWFWatchlist && typeof window.TWFWatchlist.setFilter === 'function'){
+      window.TWFWatchlist.setFilter(null);
+    }
+    state.watchlistCodes = null;
+  }
   // Leave the preset and the filters, keep the search and the sort column
   function revealMatches(){
     state.extras.clear();
     state.codes = null;
-    Object.assign(state, { preset: null, market: 'all', size: 'all', minValue: 0, shown: PAGE });
+    savedMinValue = null;
+    if(state.watchlistCodes) clearWatchlistFilter();
+    Object.assign(state, { preset: null, market: 'all', size: 'all', sector: 'all', minValue: 0, shown: PAGE });
+    const secEl = document.getElementById('f-sector');
+    if(secEl) secEl.value = 'all';
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     press('seg-market', 'all'); press('seg-size', 'all'); press('seg-value', '0');
@@ -313,7 +403,17 @@
     render();
     revealSorted();
   }
-  tbody.addEventListener('click', e => { if(e.target.closest('#btn-reveal')) revealMatches(); });
+  function resetAllFilters(){
+    state.type = 'stock';
+    document.querySelectorAll('#seg-type button').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === 'stock')));
+    revealMatches();
+  }
+  tbody.addEventListener('click', e => {
+    if(e.target.closest('#btn-reveal')) return revealMatches();
+    if(e.target.closest('#btn-clear-wl')){ clearWatchlistFilter(); refilter(); return; }
+    if(e.target.closest('#btn-reset-filters')) return resetAllFilters();
+  });
 
   // On a narrow screen the ranked column can sit off to the right of the
   // sticky stock column; bring it alongside so the ranking is what shows.
@@ -343,7 +443,10 @@
     const list = raw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
     if(!list.length) return false;
     state.codes = new Set(list);
-    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: 'all', size: 'all', minValue: 0, shown: PAGE });
+    savedMinValue = null;
+    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: 'all', size: 'all', sector: 'all', minValue: 0, shown: PAGE });
+    const secEl = document.getElementById('f-sector');
+    if(secEl) secEl.value = 'all';
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     press('seg-market', 'all'); press('seg-type', 'all'); press('seg-size', 'all'); press('seg-value', '0');
@@ -354,6 +457,17 @@
     const p = PRESET[id];
     Object.assign(state, { preset: id, key: p.key, dir: p.dir, shown: PAGE });
     if(p.unit) setUnit(p.unit, false);
+    if(p.minValue !== undefined){
+      if(savedMinValue === null) savedMinValue = state.minValue;
+      state.minValue = p.minValue;
+      document.querySelectorAll('#seg-value button').forEach(b =>
+        b.setAttribute('aria-pressed', String(+b.dataset.v === p.minValue)));
+    } else if(savedMinValue !== null){
+      state.minValue = savedMinValue;
+      savedMinValue = null;
+      document.querySelectorAll('#seg-value button').forEach(b =>
+        b.setAttribute('aria-pressed', String(+b.dataset.v === state.minValue)));
+    }
     // The choice goes in the URL so a ranking can be bookmarked or shared.
     if(remember) history.replaceState(null, '', '#' + id);
     render();
@@ -390,7 +504,27 @@
   document.getElementById('seg-size').innerHTML = '<button data-v="all" aria-pressed="true">全部</button>' +
     TIERS.map(t => `<button data-v="${t.key}" aria-pressed="false" title="市值排名${t.range}">${t.short}</button>`).join('');
   segHandler('seg-size', v => { state.size = v; }, refilter);
-  segHandler('seg-value', v => { state.minValue = +v; }, refilter);
+  segHandler('seg-value', v => { savedMinValue = null; state.minValue = +v; }, refilter);
+  const sectorWrap = document.getElementById('f-sector-wrap');
+  const sectorSel = document.getElementById('f-sector');
+  if(sectorWrap && sectorSel && HAS_COL('sector')){
+    const sectors = [...new Set(ROWS.map(r => r.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+    if(sectors.length){
+      sectorSel.innerHTML = '<option value="all">全部產業</option>' +
+        sectors.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+      sectorWrap.hidden = false;
+      sectorSel.addEventListener('change', e => { state.sector = e.target.value; refilter(); });
+    }
+  }
+  const wlBar = document.getElementById('wl-bar');
+  if(wlBar && window.TWFWatchlist && typeof window.TWFWatchlist.mountFilterBar === 'function'){
+    window.TWFWatchlist.mountFilterBar(wlBar, {
+      onChange(codesSet) {
+        state.watchlistCodes = codesSet;
+        refilter();
+      }
+    });
+  }
   document.getElementById('q').addEventListener('input', e => { state.q = e.target.value; refilter(); });
   moreBtn.addEventListener('click', () => { state.shown += PAGE; render(); });
 
@@ -398,7 +532,7 @@
   document.getElementById('btn-csv').addEventListener('click', () => {
     const unit = UNIT_NAME[state.unit];
     const head = ['代號', '名稱', '市場', ...GROUPS.flatMap(g =>
-      g.cols.map(c => `${g.label}-${c.label}${g.flow ? `(${unit})` : ''}`))];
+      g.cols.map(c => `${g.label}-${c.label}${(g.flow || FLOW.has(c.key)) ? `(${unit})` : ''}`))];
     const csvEsc = v => !has(v) ? '' : (/[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
     const body = visibleRows().map(r => [
       r.code, r.name, r.otc ? '上櫃' : '上市',

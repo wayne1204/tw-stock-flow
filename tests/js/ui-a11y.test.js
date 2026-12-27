@@ -7,7 +7,7 @@
 const { read, inlinePage } = require("./page.js");
 const { buildHtml: buildMarketHtml } = require("./render.test.js");
 
-const PAGES = ["index.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const extractStyle = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join("\n");
@@ -283,6 +283,10 @@ module.exports = {
 
       const rawAlertHexRe = /#(?:f59e0b|d97706|ef4444|8a4200|b82929)\b/gi;
       t.eq("screener.html has zero raw notice/punish hex colors", pageHtmls["screener.html"].match(rawAlertHexRe) || [], []);
+      const marketCssNoRoot = pageStyles["market.html"].replace(/:root(?:\[data-theme="light"\])?\s*\{[^}]*\}/g, "");
+      const marketBodyNoStyle = pageHtmls["market.html"].replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "");
+      t.eq("market.html has zero raw notice/punish hex colors outside :root tokens",
+        [...(marketCssNoRoot.match(rawAlertHexRe) || []), ...(marketBodyNoStyle.match(rawAlertHexRe) || [])], []);
       const stockCssNoRoot = pageStyles["stock.html"].replace(/:root(?:\[data-theme="light"\])?\s*\{[^}]*\}/g, "");
       const stockBodyNoStyle = pageHtmls["stock.html"].replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "");
       t.eq("stock.html has zero raw notice/punish hex colors outside :root tokens",
@@ -350,11 +354,21 @@ module.exports = {
     t.ok("index.html desktop >=24px & mobile/coarse >=44px for .us-refresh",
       /\.us-refresh\{[^}]*min-height:24px/.test(pageStyles["index.html"]) &&
       /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.us-refresh\{[^}]*min-height:44px;min-width:44px/.test(pageStyles["index.html"]));
-    t.ok("common.css mobile/coarse sets >=44px for .btn, .seg-sm button, .chip, .pchip",
-      /@media \(max-width: 720px\), \(pointer: coarse\)\{[^}]*\.btn,[^}]*\.seg-sm button,\.chip,\.pchip\{min-height:44px;min-width:44px\}/.test(commonCss));
+    t.ok("common.css mobile/coarse sets >=44px for .btn, .seg-sm button, .chip, .pchip, watchlist & market.html controls",
+      /@media \(max-width: 720px\), \(pointer: coarse\)\{[^}]*\.btn,[^}]*\.seg-sm button,\.chip,\.pchip\{min-height:44px;min-width:44px\}/.test(commonCss) &&
+      /\.wl-chip,\.wl-signin,\.wl-cancel,\.wl-signout,\.subtab,\.tbl-wrap th\[data-sort\] button\{min-height:44px\}/.test(commonCss) &&
+      /\.wl-manage\{min-height:44px/.test(commonCss));
+
+    t.ok("common.css fits 5 tabs cleanly at 320px/375px mobile without sub-12px font",
+      /\.tabs a\{[^}]*flex:1 1 0;min-width:0[^}]*font-size:12px[^}]*overflow:hidden;text-overflow:ellipsis/.test(mobileCommon) &&
+      /@media \(max-width: 420px\)\{\s*\.tab-long\{display:none\}\s*\}/.test(commonCss));
+
+    t.ok("stock.html mobile #qbar-jump a meets >=44px touch targets",
+      /\.qbar-jump a\{[^}]*min-height:44px;min-width:44px/.test(pageStyles["stock.html"]));
 
     t.ok("mobile inputs use 16px font-size across pages",
       /\.date-pick input\{[^}]*font-size:16px/.test(pageStyles["index.html"]) &&
+      /\.tbl-search\{font-size:16px;min-height:44px/.test(pageStyles["market.html"]) &&
       /\.date-pick input\{[^}]*font-size:16px/.test(pageStyles["drawdown.html"]) &&
       /\.sortbar select\{[^}]*font-size:16px/.test(pageStyles["drawdown.html"]) &&
       /\.fav-edit input\{font-size:16px/.test(pageStyles["stock.html"]) &&

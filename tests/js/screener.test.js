@@ -245,5 +245,157 @@ module.exports = {
         !doc.getElementById("error").hidden && doc.getElementById("app").hidden &&
         doc.getElementById("error").textContent.includes("screener.py"));
     } finally { window.close(); }
+
+    // ── R1–R4 columns, presets, sector filter, and R5 TWFWatchlist ───────
+    const EXT_COLS = [
+      ...COLS,
+      "dp1", "dh1", "sBal", "sQuota", "mQuota", "shortMarginRatio", "marginUtilPct",
+      "sblBal", "sblSell", "dayTradePct", "fHoldPct", "sector", "ampPct", "turnoverRate",
+      "newHigh", "fullDelivery", "warnDispose", "disposeTriggers", "punishDaysLeft", "hasNextPunish"
+    ];
+    const extRow = over => {
+      const base = {
+        code: "1000", name: "股", otc: 0, tracked: 0, close: 100, chgPct: 1, volume: 10000, avgVol20: 10000,
+        ret5: 0, ret20: 0, ma20Pct: 0, f1: 10, f5: 50, f20: 100, fStreak: 2, t1: 0, t5: 0, t20: 0, tStreak: 0, d1: 0, d5: 0,
+        m1: 0, m5: 0, mBal: 1000, mChg5Pct: 0, mRatio: 160, mf1: null, mf5: null,
+        hDate: "2026-11-13", hChgPct: 0, big400Pct: 50, big400Chg: 0, totalLots: 100000,
+        pe: 20, pb: 2, yield: 3, notice: null, punish: null, punishEnd: null,
+        dp1: 5, dh1: -2, sBal: 100, sQuota: 500, mQuota: 2000, shortMarginRatio: 10, marginUtilPct: 50,
+        sblBal: 300, sblSell: 20, dayTradePct: 25, fHoldPct: 30, sector: "半導體業", ampPct: 3.5, turnoverRate: 1.5,
+        newHigh: null, fullDelivery: 0, warnDispose: 0, disposeTriggers: null, punishDaysLeft: null, hasNextPunish: 0,
+        ...over
+      };
+      return EXT_COLS.map(c => base[c]);
+    };
+    const EXT_DATA = {
+      generatedAt: "2026-11-16T21:30:00",
+      date: new Date().toISOString().slice(0, 10),
+      cols: EXT_COLS,
+      rows: [
+        extRow({ code: "1101", name: "半導體甲", sector: "半導體業", shortMarginRatio: 35, marginUtilPct: 80, sblBal: 5000, dayTradePct: 48, fHoldPct: 75, turnoverRate: 8.5, newHigh: 250, warnDispose: 1, disposeTriggers: "連3", fStreak: 5 }),
+        extRow({ code: "1102", name: "航運乙", sector: "航運業", shortMarginRatio: 12, marginUtilPct: 30, sblBal: 800, dayTradePct: 18, fHoldPct: 22, turnoverRate: 2.0, punish: 5, punishEnd: "2026-11-25", punishDaysLeft: 2, fStreak: 2 }),
+        extRow({ code: "6488", name: "上櫃丙", otc: 1, sector: "半導體業", shortMarginRatio: 25, marginUtilPct: 60, sblBal: 2000, dayTradePct: 42, fHoldPct: 55, turnoverRate: 4.0, fullDelivery: 1, fStreak: 4 }),
+        extRow({ code: "1109", name: "冷門警戒", sector: "半導體業", close: 12, volume: 100, warnDispose: 1, disposeTriggers: "連5", punish: 5, punishEnd: "2026-11-25", punishDaysLeft: 1, fullDelivery: 1, fStreak: 1 }),
+        extRow({ code: "1110", name: "接續股", sector: "半導體業", punish: 5, punishEnd: "2026-11-25", punishDaysLeft: 1, hasNextPunish: 1, fullDelivery: 1, fStreak: 1 })
+      ]
+    };
+    const apiStub = `<script>
+      window.fetch = async url => {
+        const u = String(url);
+        if (u.endsWith("api/config")) return { ok: true, status: 200, json: async () => ({ accounts: true, googleClientId: "cid" }) };
+        if (u.endsWith("api/me")) return {
+          ok: true, status: 200,
+          json: async () => ({
+            user: { name: "Bob", email: "b@x" },
+            favourites: ["1101", "1102"],
+            groups: [
+              { name: '<img src=x onerror="window.WL_XSS=1">自選A', codes: ["1101", "6488"], color: "blue" },
+              { name: "航運組", codes: ["1102"], color: "green" }
+            ]
+          })
+        };
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+    </script>`;
+
+    const extHtml = inlinePage(read("screener.html").replace("<title>", apiStub + "<title>"),
+      { "data/screener.js": `window.SCREENER=${JSON.stringify(EXT_DATA)};` });
+    dom = new JSDOM(extHtml, {
+      runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+      url: "http://localhost/screener.html#codes=1101,1102"
+    });
+    ({ window } = dom); doc = window.document;
+    const codes2 = () => [...doc.querySelectorAll("#t tbody tr:not(.empty) .code")].map(x => x.textContent);
+    const click2 = el => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    try {
+      await sleep(120);
+      t.ok("[R1-R4] renders new column groups in thead",
+        doc.querySelector("#t thead tr.grp").textContent.includes("信用細項") &&
+        doc.querySelector("#t thead tr.grp").textContent.includes("自營與外資") &&
+        doc.querySelector("#t thead tr.grp").textContent.includes("動能與產業"));
+
+      // R5: Watchlist bar mounted, XSS escaped, and intersects #codes= without mutating location.hash
+      const wlBar = doc.getElementById("wl-bar");
+      t.ok("[R5] watchlist bar renders groups and escapes XSS in group name",
+        !wlBar.hidden && !wlBar.querySelector("img") && !window.WL_XSS &&
+        wlBar.textContent.includes("我的自選"));
+      t.eq("[#codes=] initially shows 1101 and 1102", codes2().sort(), ["1101", "1102"]);
+      const grpAChip = [...wlBar.querySelectorAll(".wl-chip")].find(b => b.dataset.wlFilter !== "__all__" && b.textContent.includes("自選A"));
+      click2(grpAChip);
+      await sleep(20);
+      t.eq("[R5] activating 自選A intersects #codes=1101,1102 with [1101,6488] -> [1101]",
+        codes2(), ["1101"]);
+      t.eq("[R5] toggling watchlist filter does not mutate location.hash",
+        window.location.hash, "#codes=1101,1102");
+
+      // Empty state when watchlist group + sector mismatch -> inline clear button
+      const secSel = doc.getElementById("f-sector");
+      t.ok("[R4] sector select populated with official sectors",
+        !doc.getElementById("f-sector-wrap").hidden && secSel.options.length === 3);
+      secSel.value = "航運業";
+      secSel.dispatchEvent(new window.Event("change", { bubbles: true }));
+      t.ok("[R5] empty watchlist + sector state offers #btn-clear-wl",
+        codes2().length === 0 && !!doc.getElementById("btn-clear-wl"));
+      click2(doc.getElementById("btn-clear-wl"));
+      await sleep(20);
+      t.eq("[R5] clicking #btn-clear-wl clears watchlist filter and restores 1102",
+        codes2(), ["1102"]);
+
+      // Clear sector & #codes= to verify R1-R4 presets and tags
+      secSel.value = "all";
+      secSel.dispatchEvent(new window.Event("change", { bubbles: true }));
+      click2(doc.querySelector("[data-clear-codes]"));
+      click2(doc.querySelector('[data-preset="short-ratio"]'));
+      t.eq("[R2] 高券資比 preset sorts descending", codes2(), ["1101", "6488", "1102", "1109", "1110"]);
+
+      // Disposal presets set minValue=0 & sync #seg-value so thin stocks (< 0.5 億) are included
+      click2(doc.querySelector('#seg-value [data-v="10"]'));
+      click2(doc.querySelector('[data-preset="warn-dispose"]'));
+      t.eq("[R1] 明日再注意即處置 preset sets minValue=0, syncs #seg-value, and includes thin stock 1109",
+        [doc.querySelector('#seg-value [data-v="0"]').getAttribute("aria-pressed"), codes2().sort()],
+        ["true", ["1101", "1109"]]);
+      t.ok("[R1] 處置警戒 tag renders on row", !!doc.querySelector("#t tbody .tag-warn"));
+
+      click2(doc.querySelector('#seg-value [data-v="1"]'));
+      click2(doc.querySelector('[data-preset="exit-soon"]'));
+      t.eq("[R1] 即將出關 preset sets minValue=0, syncs #seg-value, excludes hasNextPunish=1 (1110), includes thin 1109",
+        [doc.querySelector('#seg-value [data-v="0"]').getAttribute("aria-pressed"), codes2().sort()],
+        ["true", ["1102", "1109"]]);
+      t.ok("[R1] 倒數 tag renders on row", !!doc.querySelector("#t tbody .tag-exit"));
+
+      click2(doc.querySelector('#seg-value [data-v="1"]'));
+      click2(doc.querySelector('[data-preset="full-delivery"]'));
+      t.eq("[R1] 全額交割 preset sets minValue=0, syncs #seg-value, and includes thin stock 1109",
+        [doc.querySelector('#seg-value [data-v="0"]').getAttribute("aria-pressed"), codes2().sort()],
+        ["true", ["1109", "1110", "6488"]]);
+      t.ok("[R1] 全額交割 tag renders on row", !!doc.querySelector("#t tbody .tag-fd"));
+      const row1110 = [...doc.querySelectorAll("#t tbody tr")].find(tr => tr.querySelector(".code").textContent === "1110");
+      t.ok("[N1] row with hasNextPunish=1 renders 接續處置 tag instead of 倒數/明日出關",
+        row1110 && row1110.textContent.includes("接續處置") && !/倒數|明日出關/.test(row1110.textContent));
+
+      // Regression N2: switching from full-delivery (minValue=0) back to non-disposal preset restores savedMinValue=1
+      click2(doc.querySelector('[data-preset="short-ratio"]'));
+      t.eq("[N2] switching back to non-disposal preset restores savedMinValue (1) and #seg-value",
+        [doc.querySelector('#seg-value [data-v="1"]').getAttribute("aria-pressed"), codes2().includes("1109")],
+        ["true", false]);
+      click2(doc.querySelector('#seg-value [data-v="0.5"]'));
+
+      // Regression: applyCodes (#codes= hashchange) resets state.sector and #f-sector
+      secSel.value = "航運業";
+      secSel.dispatchEvent(new window.Event("change", { bubbles: true }));
+      window.location.hash = "#codes=1101,6488";
+      window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+      await sleep(30);
+      t.eq("[R4/#codes=] hashchange resets #f-sector to all so requested codes are not hidden",
+        [secSel.value, codes2().sort()],
+        ["all", ["1101", "6488"]]);
+      click2(doc.querySelector("[data-clear-codes]"));
+
+      // Extra filter chips: 當沖 > 40%
+      click2(doc.querySelector("#t th[data-key=\"chgPct\"] button"));
+      click2(doc.querySelector('#xfilters [data-xf="dt-40"]'));
+      t.eq("[R2] 當沖 > 40% extra filter keeps 1101 and 6488", codes2().sort(), ["1101", "6488"]);
+      t.eq("[R1-R5] zero errors", errors, []);
+    } finally { window.close(); }
   }
 };

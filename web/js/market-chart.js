@@ -36,9 +36,19 @@
   // Flows (turnover, desk net) add up over the week; levels (margin, ratio,
   // futures position) are the week's last published figure, the way a weekly
   // close is. A field missing all week stays null, never 0.
-  const WEEK_SUM  = ['turnoverYi','foreignNetYi','trustNetYi','dealerNetYi'];
-  const WEEK_LAST = ['marginBalanceYi','marginBalanceExEtfYi','marginRatio','marginRatioExEtf',
-                     'foreignTxNetOI'];
+  const WEEK_SUM  = [
+    'turnoverYi','foreignNetYi','trustNetYi','dealerNetYi',
+    'dealerPropNetYi','dealerHedgeNetYi','tpexTurnoverYi',
+    'tpexForeignNetYi','tpexTrustNetYi','tpexDealerNetYi',
+    'tpexDealerPropNetYi','tpexDealerHedgeNetYi','sblShortSellLots'
+  ];
+  const WEEK_LAST = [
+    'marginBalanceYi','marginBalanceExEtfYi','marginRatio','marginRatioExEtf',
+    'foreignTxNetOI','marginLots','shortBalanceLots','sblShortBalanceLots',
+    'dayTradePct','trustTxNetOI','dealerTxNetOI','foreignTxLongOI','foreignTxShortOI',
+    'trustTxLongOI','trustTxShortOI','dealerTxLongOI','dealerTxShortOI',
+    'tpexClose','tpexMarginBalanceYi','tpexDayTradePct'
+  ];
   // Daily rows -> one bar per calendar week, dated by its last session, with
   // `from` (first session's date) and `first`/`last` (daily indices).
   function toWeekly(rows){
@@ -65,7 +75,7 @@
 
   function create(opts){
     const daily = opts.rows;
-    const ids = Object.assign({desk:'seg-desk', etf:'seg-etf',
+    const ids = Object.assign({desk:'seg-desk', etf:'seg-etf', futDesk:'seg-fut-desk',
                                period:'seg-period', start:'zoom-start'},
                               opts.ids || {});
     const bands = opts.bands || (() => null);
@@ -90,9 +100,11 @@
     // three are — the same "no fake zeros" rule the single-desk series follow.
     const net = k => r => r[k];
     const DESKS = {
-      foreign:{val:net('foreignNetYi'), label:'外資'},
-      trust:  {val:net('trustNetYi'),   label:'投信'},
-      dealer: {val:net('dealerNetYi'),  label:'自營商'},
+      foreign:     {val:net('foreignNetYi'),     label:'外資'},
+      trust:       {val:net('trustNetYi'),       label:'投信'},
+      dealer:      {val:net('dealerNetYi'),      label:'自營商'},
+      dealerProp:  {val:net('dealerPropNetYi'),  label:'自營自行'},
+      dealerHedge: {val:net('dealerHedgeNetYi'), label:'自營避險'},
       total:  {val:r=>{
         const vs = ['foreignNetYi','trustNetYi','dealerNetYi']
           .map(k=>r[k]).filter(v=>v!==null&&v!==undefined);
@@ -101,6 +113,13 @@
     };
     const deskFlow = () => rows.map(r=>gap(DESKS[desk].val(r)));
     let fgn;
+
+    const FUT_DESKS = {
+      foreign: {key:'foreignTxNetOI', long:'foreignTxLongOI', short:'foreignTxShortOI', label:'外資台指期淨未平倉'},
+      trust:   {key:'trustTxNetOI',   long:'trustTxLongOI',   short:'trustTxShortOI',   label:'投信台指期淨未平倉'},
+      dealer:  {key:'dealerTxNetOI',  long:'dealerTxLongOI',  short:'dealerTxShortOI',  label:'自營商台指期淨未平倉'}
+    };
+    let futDesk = 'foreign';
 
     // The margin view: as published, or with the ETF slice taken out. TWSE
     // gives the loan only as a market total, so the ETF part is the pipeline's
@@ -122,9 +141,13 @@
       });
     }
 
-    // Foreign net open interest in 臺股期貨 (contracts). TAIFEX serves ~3 years,
-    // so earlier sessions are gaps. Its day-on-day change goes in the tooltip.
-    let futOI, futChg;
+    // Net open interest in 臺股期貨 (contracts). TAIFEX serves ~3 years,
+    // so earlier sessions are gaps.
+    let futOI;
+    function buildFut(){
+      const fk = FUT_DESKS[futDesk].key;
+      futOI = rows.map(r=>gap(r[fk]));
+    }
 
     // Cumulative desk net, rebased to the start of whatever window is in view.
     // Anchoring it to the series start would make the line inside a zoomed
@@ -200,11 +223,7 @@
       rowsExEtf = rows.map(r=>({...r,
         marginBalanceYi: r.marginBalanceExEtfYi ?? null, marginRatio: r.marginRatioExEtf ?? null}));
       buildMargin();
-      futOI = rows.map(r=>gap(r.foreignTxNetOI));
-      futChg = rows.map((r,i)=>{
-        const a = i>0 ? rows[i-1].foreignTxNetOI : null, b = r.foreignTxNetOI;
-        return (a===null||a===undefined||b===null||b===undefined) ? null : b-a;
-      });
+      buildFut();
       ohlc = rows.map(r =>
         (r.open===null||r.close===null||r.low===null||r.high===null)
           ? '-' : [r.open, r.close, r.low, r.high]);
@@ -241,6 +260,7 @@
     const etfTag = () => etf === 'excl' ? '（排除 ETF）' : '';
     const weekTag = () => period === 'W' ? ' · 週' : '';
     const panelTitle = (i, name) => (i===CUM ? cumTitle() : i===FLOW ? deskName()+name
+      : i===FUT ? FUT_DESKS[futDesk].label + '（口）'
       : MARGIN_PANELS.includes(i) && etf === 'excl' ? name + ' · 排除 ETF' : name)
       + (i===0 ? weekTag() : '');
     // Window height taken by the page around the chart (panel head, summary
@@ -250,7 +270,12 @@
     function layout(){
       const narrow = isNarrow();
       const coarse = isCoarse ? isCoarse() : false;
-      const gap    = (narrow || coarse) ? 62 : 34; // room for each panel's title (and 44px float controls on narrow/coarse)
+      const small = narrow || coarse;
+      const hasMultiFut = opts.futures && daily.some(r => has(r.trustTxNetOI) || has(r.dealerTxNetOI));
+      const floatPanels = new Set([FLOW, MGN_CHG]);
+      if(hasMultiFut && FUT >= 0) floatPanels.add(FUT);
+      const baseGap = small ? 36 : 34;
+      const floatGap = 80;
       const top0   = narrow ? 30  : 28;
       const foot   = narrow ? 34  : 44;      // room for the zoom slider
       let mainH = 190, subH = 70;
@@ -260,16 +285,18 @@
         // stops growing at the old fixed size.
         const avail = window.innerHeight - reserve;
         const subs = NAMES.length - 1;
+        const totalGap = Array.from({length:subs}, (_, k) => small && floatPanels.has(k + 1) ? floatGap : baseGap).reduce((a, b) => a + b, 0);
         subH  = Math.max(58, Math.min(88,
-                  Math.floor((avail - top0 - foot - subs*gap) / (subs + 2.8))));
+                  Math.floor((avail - top0 - foot - totalGap) / (subs + 2.8))));
         mainH = Math.min(250, Math.round(subH * 2.8));
       }
       const grids = [];
       let top = top0;
       for(let i=0;i<NAMES.length;i++){
+        if(i > 0) top += (small && floatPanels.has(i)) ? floatGap : baseGap;
         const h = i===0 ? mainH : subH;
         grids.push({name:NAMES[i], top, height:h});
-        top += h + gap;
+        top += h;
       }
       return {
         grids, narrow, coarse,
@@ -288,7 +315,7 @@
       splitLine:{show:false},
       axisPointer:{show:true, label:{show:i===LAST, backgroundColor:COLORS.line, color:COLORS.ink}},
       axisLabel: i===LAST
-        ? {color:COLORS.ink3, fontSize:L.narrow?9:11, hideOverlap:true,
+        ? {color:COLORS.ink3, fontSize:L.narrow?10.5:11, hideOverlap:true,
            // On a phone there is no room for YYYY/MM on every tick
            formatter:v=> L.narrow ? v.slice(2,4)+'/'+v.slice(5,7)
                                   : v.slice(0,4)+'/'+v.slice(5,7)}
@@ -302,7 +329,7 @@
       splitNumber: i===0 ? 5 : 3,
       axisLine:{show:false}, axisTick:{show:false},
       splitLine:{lineStyle:{color:COLORS.line2}},
-      axisLabel:{color:COLORS.ink3, fontSize:L.narrow?9:11,
+      axisLabel:{color:COLORS.ink3, fontSize:L.narrow?10.5:11,
         // 46px of gutter cannot hold "45,000"; abbreviate hard on narrow screens
         formatter:v=>{
           const a = Math.abs(v);
@@ -364,11 +391,28 @@
         band = `<div style="margin-top:7px;padding-top:6px;border-top:1px solid ${COLORS.line};color:${COLORS.cum};font-size:11.5px">
                   修正 #${k+1} · ${phase} · 波段跌幅 ${e.drawdownPct.toFixed(2)}%</div>`;
       }
+      const futLine = (dkKey, dk) => {
+        const v = r[dk.key];
+        if(dkKey !== 'foreign' && !has(v)) return '';
+        const prevV = i > 0 ? rows[i-1][dk.key] : null;
+        const diff = has(v) && has(prevV) ? v - prevV : null;
+        const ls = has(r[dk.long]) && has(r[dk.short])
+          ? ` <span style="color:${COLORS.ink3}">(多 ${nf(r[dk.long],0)} / 空 ${nf(r[dk.short],0)})</span>` : '';
+        return li(dk.label + (futDesk === dkKey && has(r.trustTxNetOI) ? ' ●' : ''),
+          !has(v) ? '—'
+            : signed(v, nf(v,0)+' 口') +
+              (diff===null ? '' : ` <span style="color:${COLORS.ink3}">(${sgn(diff,0)})</span>`) + ls);
+      };
       const fut = opts.futures
-        ? li('外資台指期淨未平倉', r.foreignTxNetOI===null||r.foreignTxNetOI===undefined ? '—'
-            : signed(r.foreignTxNetOI, nf(r.foreignTxNetOI,0)+' 口') +
-              (futChg[i]===null ? '' : ` <span style="color:${COLORS.ink3}">(${sgn(futChg[i],0)})</span>`))
+        ? Object.entries(FUT_DESKS).map(([k, dk]) => futLine(k, dk)).join('')
         : '';
+      const tipDeskOrder = ['foreign', 'trust', 'dealer', 'dealerProp', 'dealerHedge', 'total'];
+      const extraBits = [
+        has(r.shortBalanceLots) ? li('融券餘額', nf(r.shortBalanceLots,0)+' 張') : '',
+        has(r.sblShortBalanceLots) ? li('借券賣出餘額', nf(r.sblShortBalanceLots,0)+' 張') : '',
+        has(r.dayTradePct) ? li('當沖比', nf(r.dayTradePct,2)+'%') : '',
+        has(r.tpexClose) ? li('櫃買指數', nf(r.tpexClose,2)) : ''
+      ].join('');
       return `<div style="min-width:230px;font-size:12.5px">
         <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${period === 'W'
           ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
@@ -376,17 +420,19 @@
         ${li(period === 'W' ? '週漲跌' : '漲跌', chg===null?'—':`<span style="color:${chgColor}">${sgn(chg,2)} (${sgn(chgPct,2)}%)</span>`)}
         ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
         ${li('成交金額', yi(r.turnoverYi), dayColor(r))}
-        ${Object.values(DESKS).map(dk=>{
+        ${tipDeskOrder.map(dkKey=>{
+            const dk = DESKS[dkKey];
             const v = dk.val(r);
+            if((dkKey === 'dealerProp' || dkKey === 'dealerHedge') && !has(v) && desk !== dkKey) return '';
             const c = v===null||v===undefined ? null : (v>=0?COLORS.up:COLORS.down);
-            return li(dk.label + (DESKS[desk]===dk ? ' ●' : ''),
+            return li(dk.label + (desk===dkKey ? ' ●' : ''),
               v===null||v===undefined ? '—' : `<span style="color:${c}">${sgnYi(v,1)}</span>`, c);
           }).join('')}
         ${li(deskName()+'累計', cumView[i]==='-' ? '—' : sgnYi(cumView[i],0), COLORS.cum)}
         ${li('融資餘額'+etfTag(), yi(mrows[i].marginBalanceYi), COLORS.margin)}
         ${li('融資增減', mChg===null ? '—' : `<span style="color:${mChgColor}">${sgnYi(mChg,1)}</span>`, mChgColor)}
         ${li('融資維持率'+etfTag(), mrows[i].marginRatio===null||mrows[i].marginRatio===undefined ? '—' : nf(mrows[i].marginRatio,2)+'%', COLORS.margin)}
-        ${fut}
+        ${fut}${extraBits}
         ${band}</div>`;
     }
 
@@ -416,7 +462,7 @@
       data:MA_N.map(n=>'MA'+n), selected:maOn,
       top:L.grids[0].top-(L.narrow?22:21), right:L.right,
       itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
-      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5}, inactiveColor:COLORS.ink4,
+      textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5}, inactiveColor:COLORS.ink4,
       formatter:name => {
         if(L.narrow) return name;
         const v = maData[+name.slice(2)][marked ?? N-1];
@@ -451,7 +497,7 @@
         textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
         title: L.grids.map((g,i)=>({
           text: panelTitle(i, g.name), left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
-          textStyle:{color:COLORS.ink3, fontSize:L.narrow?10:11.5, fontWeight:500}
+          textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5, fontWeight:500}
         })),
         grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height, outerBoundsMode:'none'})),
         ...(showMa() ? {legend: maLegend()} : {}),
@@ -520,7 +566,7 @@
           // A position, not a flow, but signed the same way: red bars net long,
           // green net short, so it reads in the same language as the panels
           // above it.
-          ...(opts.futures ? [signBars('外資台指期淨未平倉', futOI, FUT)] : []),
+          ...(opts.futures ? [signBars(FUT_DESKS[futDesk].label, futOI, FUT)] : []),
 
           ...maSeries(),
 
@@ -535,8 +581,9 @@
       };
       chart.setOption(opt, {notMerge:true});
 
-      // Pin the 法人 control to the right end of the daily-flow panel's title row.
-      const floatOff = (L.narrow || L.coarse) ? 54 : 31;
+      // Pin the 法人 control to the right end of the daily-flow panel's title row
+      // (or cleanly above the title on narrow/coarse screens where targets are 44px).
+      const floatOff = (L.narrow || L.coarse) ? 74 : 31;
       const deskSeg = document.getElementById(ids.desk);
       deskSeg.style.top   = (L.grids[FLOW].top - floatOff) + 'px';
       deskSeg.style.right = L.right + 'px';
@@ -544,6 +591,15 @@
       const etfSeg = document.getElementById(ids.etf);
       etfSeg.style.top   = (L.grids[MGN_CHG].top - floatOff) + 'px';
       etfSeg.style.right = L.right + 'px';
+      const futSeg = opts.futures && document.getElementById(ids.futDesk);
+      if(futSeg){
+        const hasMultiFut = daily.some(r => has(r.trustTxNetOI) || has(r.dealerTxNetOI));
+        futSeg.hidden = !hasMultiFut;
+        if(hasMultiFut){
+          futSeg.style.top   = (L.grids[FUT].top - floatOff) + 'px';
+          futSeg.style.right = L.right + 'px';
+        }
+      }
       syncStartInput();
       if(opts.afterRender) opts.afterRender();
     }
@@ -563,6 +619,9 @@
 
     // Switching desk changes only what the two flow panels plot.
     segHandler(ids.desk, v=>{ desk = v; cumView = buildCum(cumBase); }, render);
+    if(opts.futures && document.getElementById(ids.futDesk)){
+      segHandler(ids.futDesk, v=>{ futDesk = v; buildFut(); }, render);
+    }
     // The page may own figures that read the margin view (KPIs, episode
     // metrics); it redraws everything itself through onEtf.
     segHandler(ids.etf, v=>{ etf = v; buildMargin(); }, opts.onEtf || render);

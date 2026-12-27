@@ -679,5 +679,255 @@ class TestFutures(NetworkGuardedTestCase):
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "TAIFEX_FUT", "202611.json")))
 
 
+class TestDealerSplit(NetworkGuardedTestCase):
+
+    def test_known_dealer_prop_and_hedge_20260730(self):
+        inst = fetch_data.fetch_institutions_day("20260730", rebuild_only=True)
+        split = fetch_data.fetch_dealer_split_day("20260730", rebuild_only=True)
+        self.assertEqual(set(split), {"dealerPropNetYi", "dealerHedgeNetYi"})
+        self.assertAlmostEqual(split["dealerPropNetYi"], round(-504_368_492 / 1e8, 2))
+        self.assertAlmostEqual(split["dealerHedgeNetYi"], round(-14_722_165_301 / 1e8, 2))
+        self.assertLessEqual(
+            abs((split["dealerPropNetYi"] + split["dealerHedgeNetYi"]) - inst["dealerNetYi"]),
+            0.02,
+        )
+
+    def test_missing_cache_returns_none(self):
+        self.assertIsNone(fetch_data.fetch_dealer_split_day("19900101", rebuild_only=True))
+
+
+class TestMarginCredit(NetworkGuardedTestCase):
+
+    def test_known_margin_and_short_lots_20211230(self):
+        credit = fetch_data.fetch_margin_credit_day("20211230", rebuild_only=True)
+        self.assertEqual(set(credit), {"marginLots", "shortBalanceLots", "shortChangeLots"})
+        self.assertEqual(credit["marginLots"], 9412350)
+        self.assertEqual(credit["shortBalanceLots"], 483893)
+        self.assertEqual(credit["shortChangeLots"], 483893 - 532419)
+
+    def test_missing_cache_returns_none(self):
+        self.assertIsNone(fetch_data.fetch_margin_credit_day("19900101", rebuild_only=True))
+
+
+class TestFuturesDetail(NetworkGuardedTestCase):
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        p = patch.object(fetch_data, "RAW_DIR", self.tmp)
+        p.start()
+        self.addCleanup(p.stop)
+        p2 = patch.object(fetch_data.time, "sleep", lambda *_: None)
+        p2.start()
+        self.addCleanup(p2.stop)
+
+    def test_parses_all_institution_long_short_net_csv(self):
+        detail = fetch_data.parse_fut_csv_detail(FUT_CSV)
+        self.assertEqual(detail["2026-11-10"], {
+            "dealerLong": 4909, "dealerShort": 4824,
+            "trustLong": 101353, "trustShort": 2834,
+            "foreignLong": 9875, "foreignShort": 113348,
+        })
+
+    def test_parses_openapi_detail_and_upgrades_v1_cache(self):
+        cp = os.path.join(self.tmp, "TAIFEX_FUT", "202610.json")
+        os.makedirs(os.path.dirname(cp), exist_ok=True)
+        # v1 cache lacks _v and detail
+        fetch_data.write_atomic(cp, json.dumps({
+            "stat": "OK",
+            "rows": {"2026-10-15": {"foreign": -1000, "trust": 500, "dealer": 200}},
+            "_fetchedOn": "2026-11-01",
+        }))
+        # rebuild_only reads v1 cache without failing
+        got_v1 = fetch_data.fetch_futures_detail_month("202610", rebuild_only=True)
+        self.assertEqual(got_v1["2026-10-15"], {"foreign": -1000, "trust": 500, "dealer": 200})
+
+        # upgrade_cache=True upgrades v1 -> v2
+        with patch.object(fetch_data, "_taifex_get", return_value=("ok", FUT_CSV)):
+            got_v2 = fetch_data.fetch_futures_detail_month(
+                "202611", today=date(2026, 12, 1), upgrade_cache=True)
+        self.assertEqual(got_v2["2026-11-10"]["trustLong"], 101353)
+        self.assertEqual(got_v2["2026-11-10"]["dealerShort"], 4824)
+        self.assertEqual(fetch_data.read_cache(cp.replace("202610", "202611"))["_v"], 2)
+
+        # OpenAPI records with Long/Short
+        api = [
+            {"Date": "20261112", "ContractCode": "臺股期貨", "Item": "外資及陸資",
+             "OpenInterest(Long)": "12000", "OpenInterest(Short)": "90000", "OpenInterest(Net)": "-78000"},
+            {"Date": "20261112", "ContractCode": "臺股期貨", "Item": "投信",
+             "OpenInterest(Long)": "50000", "OpenInterest(Short)": "2000", "OpenInterest(Net)": "48000"},
+        ]
+        self.assertEqual(fetch_data.parse_fut_api_detail(api), {
+            "2026-11-12": {"foreignLong": 12000, "foreignShort": 90000,
+                           "trustLong": 50000, "trustShort": 2000}
+        })
+
+
+class TestBreadthAndMerge(NetworkGuardedTestCase):
+
+    def test_breadth_and_exact_tick_limits_exclude_etfs(self):
+        prev = {"2330": 100.0, "2317": 50.0, "2454": 100.0, "3008": 200.0, "0050": 100.0}
+        twse = {
+            "2330": [105, 110.0, 104, 110.0, 1000],     # exact limit-up (+10%)
+            "2317": [48, 49, 45.0, 45.0, 1000],          # exact limit-down (-10%)
+            "2454": [100, 101, 99, 100.0, 500],          # flat
+            "0050": [110, 110, 110, 110.0, 9999],        # ETF: excluded
+        }
+        tpex = {
+            "3008": [202, 206, 200, 204.0, 200],         # +2%
+        }
+        br = fetch_data.compute_breadth_day(twse, tpex, prev)
+        self.assertEqual(br["advancing"], 2)
+        self.assertEqual(br["declining"], 1)
+        self.assertEqual(br["flat"], 1)
+        self.assertEqual(br["limitUp"], 1)
+        self.assertEqual(br["limitDown"], 1)
+        # Sorted returns: [-10.0, 0.0, 2.0, 10.0] -> median 1.0
+        self.assertAlmostEqual(br["medianChgPct"], 1.0)
+
+        no_prev = fetch_data.compute_breadth_day(twse, tpex, {})
+        self.assertTrue(all(v is None for v in no_prev.values()))
+
+    def test_tpex_inst_flows(self):
+        inst = {"6488": [-1000, 200, -100], "5347": [5000, 0, 50]}
+        split = {"6488": [-60, -40], "5347": [30, 20]}
+        quotes = {"6488": [900, 910, 890, 900.0, 100], "5347": [100, 102, 99, 100.0, 200]}
+        got = fetch_data.compute_tpex_inst_flows(inst, quotes, split)
+        self.assertAlmostEqual(got["tpexForeignNetYi"], round((-1000 * 900 + 5000 * 100) / 1e8, 2))
+        self.assertAlmostEqual(got["tpexTrustNetYi"], round((200 * 900) / 1e8, 2))
+        self.assertAlmostEqual(got["tpexDealerNetYi"], round((-100 * 900 + 50 * 100) / 1e8, 2))
+        self.assertAlmostEqual(got["tpexDealerPropNetYi"], round((-60 * 900 + 30 * 100) / 1e8, 2))
+        self.assertAlmostEqual(got["tpexDealerHedgeNetYi"], round((-40 * 900 + 20 * 100) / 1e8, 2))
+
+    def test_merge_with_existing_normalizes_uniform_keys(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "taiex.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump([{"date": "2024-01-02", "close": 18000.0}], f)
+            merged, carried = fetch_data.merge_with_existing(p, [
+                {"date": "2024-01-03", "close": 18100.0, "tpexClose": 230.5, "advancing": 500},
+            ])
+        self.assertEqual(carried, 1)
+        self.assertEqual(list(merged[0].keys()), list(merged[1].keys()))
+        self.assertIsNone(merged[0]["tpexClose"])
+        self.assertIsNone(merged[0]["advancing"])
+        self.assertEqual(merged[1]["tpexClose"], 230.5)
+
+    def test_breadth_refs_and_halt_gap_skip(self):
+        # M4: published ref overrides prev_close (e.g. ex-dividend day); M3: gap session skipped
+        twse = {
+            "2330": [100, 102, 99, 101.0, 1000],     # ex-div ref 100.0 -> +1% (even though prev_close was 105)
+            "2317": [50, 50, 50, 50.0, 1000],        # halted on session 1 (p_idx=0 != 2-1=1) -> skipped
+        }
+        prev = {"2330": (1, 105.0), "2317": (0, 55.0)}
+        br = fetch_data.compute_breadth_day(
+            twse, {}, prev, refs={"2330": 100.0}, session_idx=2)
+        self.assertEqual((br["advancing"], br["declining"], br["flat"]), (1, 0, 0))
+        self.assertAlmostEqual(br["medianChgPct"], 1.0)
+
+    def test_min_version_daily_empty_guard_and_empty_exemption(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data.time, "sleep", lambda *_: None):
+            # L1: old _empty daily cache is NOT refetched even with min_version=2
+            cp_empty = fetch_data._cache_path("T86", "20200101")
+            fetch_data.write_atomic(cp_empty, json.dumps({"stat": "OK", "_empty": True}))
+            with patch.object(fetch_data.SESSION, "get") as g:
+                res = fetch_data.fetch("T86", "fund/T86", {}, "20200101", min_version=2)
+            self.assertTrue(res["_empty"])
+            self.assertEqual(g.call_count, 0)
+
+            # H2: populated v1 daily cache is NOT wiped by empty reply during min_version=2 upgrade
+            cp_v1 = fetch_data._cache_path("T86", "20240102")
+            orig = {"stat": "OK", "rows": {"2330": [100, 20, 10]}}
+            fetch_data.write_atomic(cp_v1, json.dumps(orig))
+            no_data = {"stat": "很抱歉，沒有符合條件的資料!"}
+            resp = MagicMock(status_code=200, text=json.dumps(no_data), json=lambda: no_data)
+            out = {}
+            with patch.object(fetch_data.SESSION, "get", return_value=resp):
+                got = fetch_data.fetch("T86", "fund/T86", {}, "20240102", min_version=2, outcome=out)
+            self.assertEqual(got, orig)
+            self.assertEqual(out["status"], "fail")
+            self.assertEqual(fetch_data.read_cache(cp_v1), orig)
+
+    def test_taifex_retention_merge_preserves_earlier_days(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data.time, "sleep", lambda *_: None):
+            cp = fetch_data._cache_path(fetch_data.TAIFEX_ENDPOINT, "202611")
+            fetch_data.write_atomic(cp, json.dumps({
+                "stat": "OK",
+                "rows": {"2026-11-02": {"foreign": -50000, "trust": 1000, "dealer": 500}},
+                "_fetchedOn": "2026-11-15",
+            }))
+            with patch.object(fetch_data, "_taifex_get", return_value=("ok", FUT_CSV)):
+                got = fetch_data.fetch_futures_detail_month(
+                    "202611", today=date(2026, 12, 1), upgrade_cache=True)
+            self.assertIn("2026-11-02", got)
+            self.assertIn("2026-11-10", got)
+            self.assertEqual(got["2026-11-10"]["foreignLong"], 9875)
+
+    def test_start_breadth_and_partial_market_none(self):
+        import contextlib
+        import tempfile
+        import exchange_tables as tables
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            out_json = os.path.join(tmp, "taiex-daily.json")
+            with open(out_json, "w", encoding="utf-8") as f:
+                json.dump([{"date": "2026-07-01", "close": 20000.0, "advancing": 700,
+                            "declining": 200, "flat": 50, "limitUp": 10, "limitDown": 2,
+                            "medianChgPct": 1.2}], f)
+            idx_map = {
+                "202607": {"2026-07-01": {"open": 20000, "high": 20100, "low": 19900, "close": 20050},
+                           "2026-07-02": {"open": 20050, "high": 20200, "low": 20000, "close": 20150}},
+            }
+            tw_q = {"20260701": {"2330": [100, 102, 99, 101.0, 1000]},
+                    "20260702": {"2330": [101, 103, 100, 102.0, 1000]}}
+            tp_d = {
+                "20260701": {"quotes": {"6488": [500, 510, 495, 505.0, 200]}, "names": {}, "refs": {},
+                             "inst": {}, "dealerSplit": {}, "margin": {}, "credit": {}, "marketMarginYi": None},
+                "20260702": {"quotes": {}, "names": {}, "refs": {},
+                             "inst": {}, "dealerSplit": {}, "margin": {}, "credit": {}, "marketMarginYi": None},
+            }
+            for cm in (
+                patch.object(fetch_data, "RAW_DIR", tmp),
+                patch.object(fetch_data, "DATA_DIR", tmp),
+                patch("sys.stdout"),
+                patch("sys.stderr"),
+                patch.object(fetch_data, "fetch_index_month", side_effect=lambda ym, *a, **k: idx_map.get(ym, {})),
+                patch.object(fetch_data, "fetch_turnover_month", return_value={}),
+                patch.object(fetch_data, "fetch_institutions_day", return_value=None),
+                patch.object(fetch_data, "fetch_dealer_split_day", return_value=None),
+                patch.object(fetch_data, "fetch_margin_day", return_value=None),
+                patch.object(fetch_data, "fetch_margin_credit_day", return_value=None),
+                patch.object(fetch_data, "margin_market_by_day", return_value={}),
+                patch.object(fetch_data, "fetch_futures_detail_month", return_value={}),
+                patch.object(tables, "fetch_tpex_index_month", return_value={}),
+                patch.object(tables, "fetch_tpex_index_ohlc", return_value={}),
+                patch.object(tables, "fetch_quotes_detail_day", side_effect=lambda ymd, *a, **k: (tw_q.get(ymd, {}), {}, {}, set())),
+                patch.object(tables, "fetch_tpex_detail_day", side_effect=lambda ymd, *a, **k: tp_d[ymd]),
+                patch.object(tables, "fetch_twse_sbl_day", return_value={"2330": [10, 100, 500]}),
+                patch.object(tables, "fetch_tpex_sbl_day", side_effect=lambda ymd, *a, **k: {} if ymd == "20260701" else {"6488": [5, 50, 200]}),
+                patch.object(tables, "fetch_daytrade_day", return_value=({}, None, None)),
+                patch.object(sys, "argv", ["fetch_data.py", "--rebuild", "--start", "2026-07", "--end", "2026-07"]),
+            ):
+                stack.enter_context(cm)
+            fetch_data.main()
+            merged = json.load(open(out_json, encoding="utf-8"))
+        # M1: 2026-07-01 preserved its stored breadth when no prior session cache existed
+        self.assertEqual(merged[0]["advancing"], 700)
+        # M2: 2026-07-01 missing TPEx SBL -> sblShortBalanceLots is None
+        self.assertIsNone(merged[0]["sblShortBalanceLots"])
+        # M2: 2026-07-02 missing TPEx quotes -> breadth is None, both SBL present -> 150
+        self.assertIsNone(merged[1]["advancing"])
+        self.assertEqual(merged[1]["sblShortBalanceLots"], 150)
+
+
 if __name__ == "__main__":
     unittest.main()

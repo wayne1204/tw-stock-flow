@@ -107,9 +107,9 @@ module.exports = suite("properties — every fixed bug, in the page and the depl
     git("init", "-q"); git("add", "package.json"); git("commit", "-qm", "x");
     const wrangler = path.join(tmp, "wrangler");
     fs.writeFileSync(wrangler, `#!/usr/bin/env bash\nif [ "$2" = deploy ]; then (cd "$3" && find . -type f) > "$OUT"; else echo tw-stock-flow; fi\n`, { mode: 0o755 });
-    const PAGES = ["index.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+    const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
     const OPTIONAL = { "data/stocks/2330.js": '(window.STOCK_DATA=window.STOCK_DATA||{})["2330"]={"code":"2330","daily":[]};\n', "data/stocks/brokers/2330.js": "x", "data/stocks/mops/2330.js": "x",
-      "data/market-backtest-5y.js": "x", "data/margin-call.js": "window.MARGIN_CALL={};\n" };
+      "data/market-backtest-5y.js": "x", "data/margin-call.js": "window.MARGIN_CALL={};\n", "data/market-pulse.js": "window.MARKET_PULSE={};\n" };
     const deploy = (present, gate) => {
       fs.rmSync(path.join(site, "web/data/stocks"), { recursive: true, force: true });
       for (const f of Object.keys(OPTIONAL)) fs.rmSync(path.join(site, "web", f), { force: true });

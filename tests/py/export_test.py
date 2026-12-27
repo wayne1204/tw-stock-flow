@@ -357,6 +357,71 @@ class TestBackfill(Base):
         self.assertEqual(len(s["daily"]), 3)        # the original is untouched
         self.assertEqual(ex.cut_at({}, "2026-11-20"), {})
 
+    def test_cut_at_drops_future_alerts_and_forecast_and_handles_extended_schemas(self):
+        import screener as sc_mod
+        s = dict(
+            stock("2330", "台積電"),
+            sector="半導體業",
+            fullDelivery=True,
+            disposalForecast={"warnTomorrow": True, "consec": 2, "n10": 2, "n30": 2,
+                              "triggers": ["連3"], "nearThresholds": [], "punishDaysLeft": None},
+            notices=[{"date": "2026-11-20", "count": 1, "reason": "第一款"},
+                     {"date": "2026-11-24", "count": 2, "reason": "第一款"}],
+            punishes=[{"announced": "2026-11-24", "start": "2026-11-25", "end": "2026-12-08",
+                       "interval": 5, "measure": "預收款券", "condition": "連續"}],
+        )
+        t = ex.cut_at(s, "2026-11-20")
+        self.assertEqual(len(t["notices"]), 1)
+        self.assertEqual(t["punishes"], [])
+        self.assertNotIn("disposalForecast", t)
+        self.assertNotIn("fullDelivery", t)
+
+        ext_market = market(
+            dealerPropNetYi=0.5, dealerHedgeNetYi=0.51, tpexClose=250.0,
+            shortBalanceLots=400000, dayTradePct=32.5, advancing=900, declining=700,
+        )
+        ext_sc_row = {c: None for c in sc_mod.COLS}
+        ext_sc_row.update({
+            "code": "1101", "name": "台泥", "close": 30.0, "volume": 10000,
+            "f1": 5, "f5": 50, "fStreak": 7, "t1": 1, "t5": 3, "tStreak": 2,
+            "mf1": 1, "mf5": 900, "sector": "水泥工業", "shortMarginRatio": 12.5,
+        })
+        ext_sc = {"date": "2026-11-24", "cols": sc_mod.COLS,
+                  "rows": [dict(ext_sc_row)]}
+        doc = self.build(rows=ext_market, sc=ext_sc)
+        self.assertEqual(doc["schema_version"], 1)
+        self.assertEqual(doc["status"], "ok")
+        self.assertEqual(doc["data"]["screener_highlights"]["foreign_buy_streak"][0]["symbol"], "1101")
+
+    def test_build_stock_daily_keys_match_stock_files_daily_keys(self):
+        import fetch_stocks as fs_mod
+        import stock_files as sf_mod
+        import stock_pages as sp_mod
+        days = ["2026-11-23", "2026-11-24"]
+        mkt = {d: ({"2330": [100, 102, 99, 101, 1000]}, {"2330": [1000, 0, 0]}, {"2330": [50, 60]})
+               for d in days}
+        with patch.object(sp_mod, "fetch_page", return_value=None), \
+             patch.object(sf_mod, "load_previous", return_value={}):
+            built = fs_mod.build_stock("2330", "台積電", days, mkt, tracked=False, rebuild_only=True)
+        for row in built["daily"]:
+            self.assertEqual(tuple(row.keys()), sf_mod.DAILY_KEYS)
+
+    def test_screener_has_next_punish_when_active_has_extending_upcoming(self):
+        import screener as sc_mod
+        s = stock("6166", "凌華", last_date="2026-11-24")
+        s["punishes"] = [
+            {"announced": "2026-11-18", "start": "2026-11-19", "end": "2026-11-25",
+             "measure": "第一次處置", "condition": "連續", "interval": 5},
+        ]
+        self.assertEqual(sc_mod.summarize(s)["hasNextPunish"], 0)
+        s["punishes"].append(
+            {"announced": "2026-11-24", "start": "2026-11-26", "end": "2026-12-09",
+             "measure": "第二次處置", "condition": "連續", "interval": 20},
+        )
+        row = sc_mod.summarize(s)
+        self.assertEqual(row["punishDaysLeft"], 1)
+        self.assertEqual(row["hasNextPunish"], 1)
+
     def test_past_session_matches_a_build_on_that_day(self):
         stocks = {"2330": stock("2330", "台積電"),
                   "2327": stock("2327", "國巨", last_date="2026-11-21")}   # halted after 11-20

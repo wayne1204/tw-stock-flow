@@ -57,7 +57,7 @@ deploy() {
   export PATH="$(dirname "$wrangler"):$PATH"
 
   # Paths are relative to web/, the site root.
-  local files=(index.html drawdown.html stock.html screener.html backtest.html css/common.css js/common.js js/pack.js js/focus.js js/market-chart.js js/us-market.js js/detect.js js/backtest.js js/today.js js/drawdown.js js/stock.js js/screener.js js/conditions-core.js js/conditions-page.js data/taiex-daily.js) f
+  local files=(index.html market.html drawdown.html stock.html screener.html backtest.html css/common.css js/common.js js/pack.js js/focus.js js/market-chart.js js/us-market.js js/detect.js js/backtest.js js/watchlist.js js/today.js js/market.js js/drawdown.js js/stock.js js/screener.js js/conditions-core.js js/conditions-page.js data/taiex-daily.js) f
   for f in "${files[@]}"; do
     [[ -s "web/$f" ]] || { echo "run.sh deploy: missing web/$f (run python3 pipeline/fetch_data.py)" >&2; exit 1; }
   done
@@ -89,6 +89,12 @@ deploy() {
   else
     echo "run.sh deploy: WARNING no web/data/stocks/ (run python3 pipeline/fetch_stocks.py); stock.html ships without data" >&2
   fi
+  # market.html shows its own notice without market-pulse.js
+  if [[ -s web/data/market-pulse.js ]]; then
+    files+=(data/market-pulse.js)
+  else
+    echo "run.sh deploy: WARNING no web/data/market-pulse.js (run python3 pipeline/fetch_stocks.py); market.html ships without pulse data" >&2
+  fi
 
   # Stamp the deploy time into each page's footer (<!--DEPLOYED--> stays empty,
   # and hidden, everywhere else: locally, over file:// and in the bundle).
@@ -105,7 +111,7 @@ deploy() {
       mkdir -p "$STAGE/$(dirname "$f")"
       cp "web/$f" "$STAGE/$f"
     done
-    sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"
+    sed -i "s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/market.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"
   }
 
   # Packed data, long-lived caching, a cut-up backtest table: the staged copy only
