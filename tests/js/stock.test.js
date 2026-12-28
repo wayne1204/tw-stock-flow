@@ -416,6 +416,7 @@ module.exports = {
     await valuationAndAlertFlow(t);
     await p0FeaturesAndFallbackFlow(t);
     await kpiTearSheetFlow(t);
+    await searchComboboxFlow(t);
   }
 };
 
@@ -1350,5 +1351,143 @@ async function kpiTearSheetFlow(t) {
       ["false", "false"]);
   } finally {
     savedDom.window.close();
+  }
+}
+
+async function searchComboboxFlow(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  vc.on("error", (...a) => errors.push(a.join(" ")));
+
+  const fx = fixture();
+  const mkStock = (code, name) => ({ ...fx.other, code, name });
+  const extraStocks = {
+    [fx.stock.code]: fx.stock,
+    "2204": mkStock("2204", "中華"),
+    "2412": mkStock("2412", "中華電"),
+    "7765": mkStock("7765", "中華資安")
+  };
+  const list = [
+    { code: fx.stock.code, name: fx.stock.name, end: fx.stock.end, tracked: true },
+    { code: "2204", name: "中華", end: fx.stock.end, tracked: false },
+    { code: "2412", name: "中華電", end: fx.stock.end, tracked: false },
+    { code: "7765", name: "中華資安", end: fx.stock.end, tracked: false }
+  ];
+  let html = read("stock.html");
+  const STUB = `<script>
+    HTMLCanvasElement.prototype.getContext = function(){
+      const noop = function(){ return this; };
+      return new Proxy({ measureText: t => ({ width: String(t).length * 6.6 }),
+        canvas:{width:300,height:150} }, { get:(o,k)=> k in o ? o[k] : noop });
+    };
+    ['clientWidth','offsetWidth'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return 1200;}}));
+    ['clientHeight','offsetHeight'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return 800;}}));
+    HTMLElement.prototype.getBoundingClientRect = function(){ return {width:1200,height:800,top:0,left:0,right:1200,bottom:800,x:0,y:0}; };
+  </script>`;
+  html = html.replace("<title>", STUB + "<title>");
+  html = inlinePage(html, {
+    "data/stocks/index.js":
+      `window.STOCK_LIST=${JSON.stringify(list)};` +
+      `window.STOCK_MOPS={};` +
+      `window.STOCK_DATA=${JSON.stringify(extraStocks)};`
+  });
+
+  const dom = new JSDOM(html, {
+    runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+    url: "http://localhost/stock.html"
+  });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(900);
+    const q = doc.getElementById("q"), qPop = doc.getElementById("q-pop");
+    const scrolled = [];
+    window.HTMLElement.prototype.scrollIntoView = function(opts) {
+      scrolled.push({ id: this.id, code: this.dataset.code, opts });
+    };
+
+    // Simulate real browser behavior: blurring an edited input fires a synchronous `change` event.
+    let edited = false;
+    const origBlur = q.blur.bind(q);
+    q.blur = function() {
+      origBlur();
+      if (edited) {
+        edited = false;
+        q.dispatchEvent(new window.Event("change", { bubbles: true }));
+      }
+    };
+    const typeQuery = v => {
+      q.focus();
+      q.value = v;
+      edited = true;
+      q.dispatchEvent(new window.Event("input", { bubbles: true }));
+    };
+
+    // 1) Multi-match query ("中華") -> ArrowDown to 7765 中華資安 -> Enter (must NOT revert to 2204 on blur/change)
+    typeQuery("中華");
+    const opts = [...qPop.querySelectorAll(".search-opt")];
+    t.eq("[combobox] typing 中華 opens 3 matches in order with role=combobox & option ids",
+      [q.getAttribute("role"), q.getAttribute("aria-expanded"), opts.map(b => [b.id, b.dataset.code])],
+      ["combobox", "true", [["q-opt-0", "2204"], ["q-opt-1", "2412"], ["q-opt-2", "7765"]]]);
+
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    t.eq("[combobox] 3x ArrowDown highlights 7765 (q-opt-2), sets aria-activedescendant, and scrolls into view",
+      [q.getAttribute("aria-activedescendant"),
+       qPop.querySelector('.search-opt[aria-selected="true"]').dataset.code,
+       scrolled[scrolled.length - 1]],
+      ["q-opt-2", "7765", { id: "q-opt-2", code: "7765", opts: { block: "nearest" } }]);
+
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await sleep(60);
+    t.eq("[combobox] Enter picks highlighted 7765 and blur/change does NOT overwrite with 2204",
+      [doc.getElementById("title").textContent, q.value, window.location.hash,
+       qPop.hidden, q.getAttribute("aria-expanded"), q.hasAttribute("aria-activedescendant")],
+      ["7765 中華資安", "7765 中華資安", "#7765", true, "false", false]);
+
+    // 2) Mousedown on non-first option (2412 中華電) -> blur/change does NOT overwrite with 2204
+    typeQuery("中華");
+    const opt2412 = qPop.querySelector('.search-opt[data-code="2412"]');
+    opt2412.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await sleep(60);
+    t.eq("[combobox] mousedown picks 2412 and blur/change does NOT overwrite with 2204",
+      [doc.getElementById("title").textContent, q.value, window.location.hash],
+      ["2412 中華電", "2412 中華電", "#2412"]);
+
+    // 3) Escape closes popover; ArrowUp re-opens and wraps to last item (7765); ArrowDown wraps to first (2204)
+    typeQuery("中華");
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    t.eq("[combobox] Escape closes popover and clears aria-activedescendant",
+      [qPop.hidden, q.getAttribute("aria-expanded"), q.hasAttribute("aria-activedescendant")],
+      [true, "false", false]);
+
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    t.eq("[combobox] ArrowUp on closed popover re-opens matches and wraps to last option (7765)",
+      [qPop.hidden, q.getAttribute("aria-activedescendant"),
+       qPop.querySelector('.search-opt[aria-selected="true"]').dataset.code],
+      [false, "q-opt-2", "7765"]);
+
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    t.eq("[combobox] ArrowDown from last option wraps cleanly to first option (2204)",
+      [q.getAttribute("aria-activedescendant"),
+       qPop.querySelector('.search-opt[aria-selected="true"]').dataset.code],
+      ["q-opt-0", "2204"]);
+
+    // 4) IME composition guard: isComposing Enter / ArrowDown ignored
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", isComposing: true, bubbles: true }));
+    q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+    const key229 = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+    Object.defineProperty(key229, "keyCode", { value: 229 });
+    q.dispatchEvent(key229);
+    await sleep(40);
+    t.eq("[combobox] IME isComposing/keyCode=229 keydowns neither move highlight nor submit",
+      [qPop.hidden, q.getAttribute("aria-activedescendant"), doc.getElementById("title").textContent],
+      [false, "q-opt-0", "2412 中華電"]);
+
+    t.eq("[combobox] zero errors during combobox interaction", errors, []);
+  } finally {
+    window.close();
   }
 }

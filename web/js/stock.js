@@ -89,7 +89,7 @@
   // or press Enter to jump straight to the best match.
   const q = document.getElementById('q'), qMsg = document.getElementById('q-msg');
   const qPop = document.getElementById('q-pop');
-  let popItems = [], popIdx = -1;
+  let popItems = [], popIdx = -1, blurTimer = 0, lastPickedValue = null;
   const label = s => `${s.code} ${s.name||''}`.trim();
   const mkt = s => s.exchange === 'TPEx' ? '上櫃' : '上市';
   // Market cap (newest close × TDCC shares) and its size tier, from the index
@@ -132,19 +132,36 @@
     return buckets.flat().slice(0, limit);
   }
   function closePop(){
+    if(blurTimer){ clearTimeout(blurTimer); blurTimer = 0; }
     popItems = []; popIdx = -1;
     qPop.hidden = true; qPop.innerHTML = '';
     q.setAttribute('aria-expanded', 'false');
+    q.removeAttribute('aria-activedescendant');
   }
   function renderPop(){
     if(!popItems.length){ closePop(); return; }
     qPop.innerHTML = popItems.map((s, i) =>
-      `<button type="button" class="search-opt" role="option" data-code="${esc(s.code)}" aria-selected="${i === popIdx}">` +
+      `<button type="button" class="search-opt" id="q-opt-${i}" role="option" data-code="${esc(s.code)}" aria-selected="${i === popIdx}">` +
       `<span class="code">${esc(s.code)}</span><span class="nm">${esc(s.name)}</span>` +
       (s.exchange === 'TPEx' ? '<span class="bdg">上櫃</span>' : '') +
       (s.tracked ? '<span class="bdg">分點</span>' : '') + `</button>`).join('');
     qPop.hidden = false;
     q.setAttribute('aria-expanded', 'true');
+    if(popIdx >= 0 && popItems[popIdx]){
+      q.setAttribute('aria-activedescendant', `q-opt-${popIdx}`);
+      const active = qPop.querySelector('.search-opt[aria-selected="true"]');
+      if(active && typeof active.scrollIntoView === 'function') active.scrollIntoView({ block: 'nearest' });
+    } else {
+      q.removeAttribute('aria-activedescendant');
+    }
+  }
+  function ensurePop(){
+    if(popItems.length) return true;
+    const v = q.value.trim();
+    if(!v) return false;
+    popItems = matchList(v, 10);
+    popIdx = -1;
+    return popItems.length > 0;
   }
   // "2330", "2330 台積電", "台積電", "台積" all resolve; codes win over names.
   function resolve(text){
@@ -155,6 +172,9 @@
   function pickStock(code){
     closePop();
     qMsg.textContent = '';
+    const entry = LIST.find(s => s.code === code);
+    if(entry){ q.value = label(entry); lastPickedValue = q.value; }
+    else lastPickedValue = null;
     history.replaceState(null, '', '#'+code);
     show(code);
   }
@@ -169,15 +189,25 @@
     pickStock(b.dataset.code);
     q.blur();
   });
-  q.addEventListener('change', submitSearch);
+  q.addEventListener('change', () => {
+    if(lastPickedValue !== null && q.value === lastPickedValue){
+      lastPickedValue = null;
+      return;
+    }
+    lastPickedValue = null;
+    submitSearch();
+  });
   q.addEventListener('keydown', e=>{
-    if(e.key === 'ArrowDown' && popItems.length){
+    if(e.isComposing || e.keyCode === 229) return;
+    if(e.key === 'ArrowDown'){
+      if(!ensurePop()) return;
       e.preventDefault();
       popIdx = (popIdx + 1) % popItems.length;
       renderPop();
-    } else if(e.key === 'ArrowUp' && popItems.length){
+    } else if(e.key === 'ArrowUp'){
+      if(!ensurePop()) return;
       e.preventDefault();
-      popIdx = (popIdx - 1 + popItems.length) % popItems.length;
+      popIdx = popIdx <= 0 ? popItems.length - 1 : popIdx - 1;
       renderPop();
     } else if(e.key === 'Escape'){
       closePop();
@@ -186,9 +216,18 @@
       submitSearch();
     }
   });
-  q.addEventListener('focus', ()=>q.select());
-  q.addEventListener('blur', ()=>setTimeout(closePop, 120));
+  q.addEventListener('focus', ()=>{
+    if(blurTimer){ clearTimeout(blurTimer); blurTimer = 0; }
+    lastPickedValue = null;
+    q.select();
+  });
+  q.addEventListener('blur', ()=>{
+    if(blurTimer) clearTimeout(blurTimer);
+    blurTimer = setTimeout(closePop, 120);
+  });
   q.addEventListener('input', ()=>{
+    if(blurTimer){ clearTimeout(blurTimer); blurTimer = 0; }
+    lastPickedValue = null;
     qMsg.textContent = '';
     const v = q.value.trim();
     if(!v || (S && v === label(S.stock))){ closePop(); return; }
@@ -1196,8 +1235,11 @@
   }
 
   // ── Wiring ────────────────────────────────────────────────
+  let showSeq = 0;
   function show(code){
+    const seq = ++showSeq;
     return loadStock(code).then(stock=>{
+      if(seq !== showSeq) return;
       S = { stock, ...derive(stock) };
       if(!S.rows.length) throw new Error('empty');
       const entry = LIST.find(s=>s.code===code);
@@ -1240,6 +1282,7 @@
       if(stock.mops === undefined)
         loadMops(stock).then(()=>{ if(S && S.stock === stock) renderMops(); });
     }).catch(()=>{
+      if(seq !== showSeq) return;
       // A bad pick while a stock is on screen is a message, not a dead page.
       if(S){
         qMsg.textContent = `${code} 的資料載入失敗`;
