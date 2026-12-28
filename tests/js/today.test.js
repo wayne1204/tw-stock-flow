@@ -797,7 +797,7 @@ module.exports = {
       } finally { leg.dom.window.close(); }
     }
 
-    // ── Opening cover: capability cards, X close button & persistence ───
+    // ── Opening pop-up modal: dialog semantics, X / Escape / CTA close & persistence ───
     {
       const { dom, doc, window, errors } = await boot(asJs(META, D));
       try {
@@ -805,22 +805,28 @@ module.exports = {
         const closeBtn = doc.getElementById("cover-close");
         const reopenWrap = doc.getElementById("cover-reopen-wrap");
         const reopenBtn = doc.getElementById("cover-reopen");
-        t.ok("opening cover renders visible with 4 capability cards and X close button",
-          cover && !cover.hidden && closeBtn &&
-          closeBtn.getAttribute("aria-label") === "關閉簡介" &&
-          cover.querySelectorAll(".cover-cap").length === 4 &&
+        t.ok("opening modal renders visible as dialog with 4 capability links and X close button",
+          cover && !cover.hidden &&
+          cover.getAttribute("role") === "dialog" &&
+          cover.getAttribute("aria-modal") === "true" &&
+          closeBtn && closeBtn.getAttribute("aria-label") === "關閉簡介" &&
+          cover.querySelectorAll(".cover-item").length === 4 &&
+          doc.body.style.overflow === "hidden" &&
           reopenWrap.hidden);
         closeBtn.click();
-        t.ok("clicking X close button hides the cover, persists to localStorage, and reveals reopen control",
+        t.ok("clicking X close button hides modal, unlocks body scroll, persists to localStorage",
           cover.hidden && cover.classList.contains("is-collapsed") &&
+          doc.body.style.overflow === "" &&
           window.localStorage.getItem("atlas-cover-collapsed") === "1" &&
           !reopenWrap.hidden);
         reopenBtn.click();
-        t.ok("clicking reopen button restores the cover",
-          !cover.hidden && !cover.classList.contains("is-collapsed") &&
-          window.localStorage.getItem("atlas-cover-collapsed") === "0" &&
-          reopenWrap.hidden);
-        t.ok("no errors interacting with opening cover", errors.length === 0, errors.join(" || ") || "clean");
+        t.ok("clicking reopen button restores modal and locks scroll",
+          !cover.hidden && doc.body.style.overflow === "hidden" &&
+          window.localStorage.getItem("atlas-cover-collapsed") === "0");
+        doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+        t.ok("pressing Escape closes the modal",
+          cover.hidden && doc.body.style.overflow === "");
+        t.ok("no errors interacting with opening modal", errors.length === 0, errors.join(" || ") || "clean");
       } finally { dom.window.close(); }
     }
 

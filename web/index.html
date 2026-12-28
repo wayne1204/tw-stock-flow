@@ -31,103 +31,116 @@
     --c-band-on:rgba(184,41,41,.22); --band-label:#9e2222; --band-label-off:#7a5c5c;
   }
 
-  /* ── Opening cover (hero showcase + animated lens stage) ── */
-  .cover{position:relative;overflow:hidden;margin-bottom:18px;padding:18px 22px 20px;
-    background:radial-gradient(120% 140% at 88% 8%, color-mix(in srgb, var(--c-up) 10%, transparent), transparent 56%),
-      radial-gradient(90% 120% at 14% 96%, color-mix(in srgb, var(--c-down) 9%, transparent), transparent 54%),
-      var(--surface);
-    border:1px solid var(--line);border-radius:10px;box-shadow:var(--card-shadow)}
-  .cover-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-  .cover-badge{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;
-    color:var(--ink-2);letter-spacing:.02em}
-  .cover-badge .dot-live{width:7px;height:7px;border-radius:50%;background:var(--c-up);
-    box-shadow:0 0 0 3px color-mix(in srgb, var(--c-up) 22%, transparent);
-    animation:cover-pulse 2.2s ease-in-out infinite}
-  .cover-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);
-    gap:22px 28px;align-items:center;margin-top:14px}
-  .cover-title{margin:0;font-size:clamp(24px,2.8vw,36px);font-weight:700;line-height:1.24;
-    letter-spacing:-.02em;color:var(--ink);animation:cover-rise .55s cubic-bezier(.22,1,.36,1) both}
-  .cover-caret{display:inline-block;width:3px;height:.88em;margin-left:5px;vertical-align:-.08em;
-    border-radius:2px;background:var(--c-up);animation:cover-caret 1.05s steps(1) infinite}
-  .cover-desc{margin:10px 0 0;max-width:560px;font-size:14px;line-height:1.65;color:var(--ink-2);
-    animation:cover-rise .55s .08s cubic-bezier(.22,1,.36,1) both}
-  .cover-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;
-    animation:cover-rise .55s .15s cubic-bezier(.22,1,.36,1) both}
+  /* ── Opening pop-up modal (precision quant showcase) ── */
+  .cover-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;
+    justify-content:center;padding:20px;background:rgba(10,10,8,.74);
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    animation:cover-bg-in .22s ease-out both}
+  :root[data-theme="light"] .cover-backdrop{background:rgba(22,22,19,.52)}
+  .cover-backdrop[hidden],
+  :root[data-cover="collapsed"] .cover-backdrop,
+  .cover-backdrop.is-collapsed{display:none}
+  .cover-dialog{position:relative;width:100%;max-width:980px;max-height:calc(100vh - 40px);
+    max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;
+    background:var(--surface);border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 24px 64px rgba(0,0,0,.48), 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
+    animation:cover-dlg-in .28s cubic-bezier(.22,1,.36,1) both}
+  .cover-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:14px 20px;border-bottom:1px solid var(--line-2)}
+  .cover-brand{display:inline-flex;align-items:center;gap:9px;font-size:13.5px;font-weight:700;
+    color:var(--ink);letter-spacing:.01em}
+  .cover-brand-tag{font-size:12px;font-weight:500;color:var(--ink-3);
+    padding-left:9px;border-left:1px solid var(--line)}
+  .cover-close{display:inline-flex;align-items:center;justify-content:center;
+    width:30px;height:30px;padding:0;border-radius:6px;line-height:1}
+  .cover-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);
+    gap:24px 28px;padding:22px 24px 20px;align-items:center}
+  .cover-title{margin:0;font-size:clamp(24px,2.5vw,32px);font-weight:700;line-height:1.25;
+    letter-spacing:-.02em;color:var(--ink)}
+  .cover-desc{margin:10px 0 0;font-size:13.5px;line-height:1.65;color:var(--ink-2)}
+  .cover-list{display:flex;flex-direction:column;margin:16px 0 0;padding:0;list-style:none;
+    border-top:1px solid var(--line-2)}
+  .cover-list li{border-bottom:1px solid var(--line-2)}
+  .cover-item{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:2px 10px;
+    align-items:baseline;padding:9px 6px;border-radius:5px;color:var(--ink);text-decoration:none;
+    cursor:pointer;transition:background .14s}
+  .cover-item:hover{background:var(--row-hover)}
+  .cover-item:focus-visible,.cover-cta:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+  .cover-item svg{grid-column:1;grid-row:1 / span 2;align-self:center;color:var(--ink-2)}
+  .cover-item-t{grid-column:2;grid-row:1;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .cover-item-d{grid-column:2;grid-row:2;font-size:12px;line-height:1.45;color:var(--ink-3)}
+  .cover-item-arr{grid-column:3;grid-row:1 / span 2;align-self:center;color:var(--ink-3);font-size:13px;
+    transition:transform .14s,color .14s}
+  .cover-item:hover .cover-item-arr{color:var(--ink);transform:translateX(2px)}
+  .cover-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
   .cover-cta{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-    min-height:36px;padding:7px 16px;border-radius:999px;border:1px solid var(--line);
-    background:var(--bg);color:var(--ink);text-decoration:none;font-size:13.5px;font-weight:600;
-    cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
-  .cover-cta:hover{background:var(--row-hover);border-color:var(--ink-4);transform:translateY(-1px)}
+    min-height:38px;padding:8px 18px;border-radius:7px;border:1px solid var(--line);
+    background:var(--bg);color:var(--ink);text-decoration:none;font-family:inherit;
+    font-size:13.5px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}
+  .cover-cta:hover{background:var(--row-hover);border-color:var(--ink-4)}
   .cover-cta.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
   .cover-cta.primary:hover{opacity:.9}
-  .cover-cta:focus-visible,.cover-cap:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
-  .cover-metrics{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px;padding-top:12px;
-    border-top:1px solid var(--line-2);color:var(--ink-3);font-size:12.5px;
-    animation:cover-rise .55s .22s cubic-bezier(.22,1,.36,1) both}
-  .cover-metrics strong{color:var(--ink);font-weight:600;margin-right:4px}
 
-  /* Animated optical-lens telemetry stage */
-  .cover-stage{position:relative;padding:12px 14px 12px;border-radius:8px;
-    background:var(--bg);border:1px solid var(--line);overflow:hidden}
-  .cover-stage-head{display:flex;justify-content:space-between;align-items:center;gap:8px;
-    font-size:12px;color:var(--ink-3);margin-bottom:6px}
-  .cover-stage-head .num{white-space:nowrap}
-  .cover-stage-svg{display:block;width:100%;max-width:440px;height:auto;margin:0 auto}
-  .cv-bar{transform-box:fill-box;transform-origin:bottom center;
-    animation:cv-bar .65s cubic-bezier(.22,1,.36,1) both}
-  .cv-bar.b1{animation-delay:.08s}.cv-bar.b2{animation-delay:.15s}.cv-bar.b3{animation-delay:.22s}
-  .cv-bar.b4{animation-delay:.30s}.cv-bar.b5{animation-delay:.38s}.cv-bar.b6{animation-delay:.46s}
-  .cv-bar.b7{animation-delay:.54s}
-  .cv-line{stroke-dasharray:460;stroke-dashoffset:460;
-    animation:cv-draw 1.25s .18s cubic-bezier(.22,1,.36,1) forwards}
-  .cv-dot{opacity:0;animation:cv-fade .35s 1.2s ease-out forwards}
-  .cv-lens{animation:cv-scan 1.55s .22s cubic-bezier(.22,1,.36,1) both,
-    cv-float 4.8s 1.85s ease-in-out infinite}
-  .cover-readout{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-  .cover-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
-    font-size:12px;background:var(--surface);border:1px solid var(--line-2);color:var(--ink-2);
-    animation:cover-rise .45s cubic-bezier(.22,1,.36,1) both}
-  .cover-pill.p1{animation-delay:.42s}.cover-pill.p2{animation-delay:.52s}.cover-pill.p3{animation-delay:.62s}
-  .cover-pill b{font-weight:600}
-  .cover-pill .up{color:var(--c-up)}.cover-pill .sig{color:var(--tag2-ink)}
-
-  /* 4 capability cards */
-  .cover-caps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;
-    margin-top:16px;padding-top:14px;border-top:1px solid var(--line-2)}
-  .cover-cap{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:7px;
-    background:var(--bg);border:1px solid var(--line-2);color:var(--ink);text-decoration:none;
-    cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
-  .cover-cap:hover{background:var(--row-hover);border-color:var(--ink-4);transform:translateY(-1px)}
-  .cover-cap-h{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:600}
-  .cover-cap-h svg{color:var(--c-up);flex:0 0 auto}
-  .cover-cap p{margin:0;font-size:12.5px;line-height:1.5;color:var(--ink-3)}
-
-  .cover-close{display:inline-flex;align-items:center;justify-content:center;
-    width:28px;height:28px;padding:0;border-radius:6px;line-height:1}
+  /* Precision quantitative terminal specimen (right column) */
+  .qspec{background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .qspec-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;
+    padding:8px 12px;border-bottom:1px solid var(--line-2);background:var(--surface-2);
+    font-size:12px;color:var(--ink-2)}
+  .qspec-sym{display:inline-flex;align-items:center;gap:7px;font-weight:600;color:var(--ink)}
+  .qspec-dot{width:6px;height:6px;border-radius:50%;background:var(--c-up)}
+  .qspec-sub{color:var(--ink-3);white-space:nowrap}
+  .qspec-chart{position:relative;padding:10px 10px 4px}
+  .qspec-svg{display:block;width:100%;height:auto}
+  .qspec-lbl{font-size:12px;fill:var(--ink-3);font-variant-numeric:tabular-nums}
+  .qs-ma{stroke-dasharray:520;stroke-dashoffset:520;
+    animation:qs-draw 1.15s .12s cubic-bezier(.22,1,.36,1) forwards}
+  .qs-area{opacity:0;animation:qs-fade .7s .45s ease-out forwards}
+  .qs-c{opacity:0;transform-box:fill-box;transform-origin:center;
+    animation:qs-bar .42s cubic-bezier(.22,1,.36,1) forwards}
+  .qs-c1{animation-delay:.05s}.qs-c2{animation-delay:.10s}.qs-c3{animation-delay:.15s}
+  .qs-c4{animation-delay:.20s}.qs-c5{animation-delay:.25s}.qs-c6{animation-delay:.30s}
+  .qs-c7{animation-delay:.35s}.qs-c8{animation-delay:.40s}.qs-c9{animation-delay:.45s}
+  .qs-f{transform-box:fill-box;transform-origin:center bottom;opacity:0;
+    animation:qs-flow .48s cubic-bezier(.22,1,.36,1) forwards}
+  .qs-f.neg{transform-origin:center top}
+  .qs-scan{animation:qs-sweep 1.4s .18s cubic-bezier(.22,1,.36,1) both}
+  .qs-lock{opacity:0;animation:qs-fade .35s 1.25s ease-out forwards}
+  .qspec-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+    border-top:1px solid var(--line-2);background:var(--surface)}
+  .qspec-stat{padding:9px 11px;border-right:1px solid var(--line-2)}
+  .qspec-stat:last-child{border-right:0}
+  .qspec-k{font-size:12px;color:var(--ink-3);line-height:1.35}
+  .qspec-v{font-size:15px;font-weight:700;color:var(--ink);margin-top:2px;line-height:1.3}
+  .qspec-v.up{color:var(--c-up)}.qspec-v.sig{color:var(--tag2-ink)}
+  .qspec-n{font-size:12px;color:var(--ink-3);margin-top:1px}
+  .cover-foot{display:flex;justify-content:space-between;align-items:center;gap:8px 16px;
+    flex-wrap:wrap;padding:10px 20px;border-top:1px solid var(--line-2);
+    background:var(--surface-2);font-size:12px;color:var(--ink-3)}
   .cover-reopen{margin-top:6px}
-  /* Closed state: hidden completely for returning users */
-  :root[data-cover="collapsed"] .cover,
-  .cover.is-collapsed{display:none}
 
-  @keyframes cover-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-  @keyframes cover-caret{0%,49%{opacity:1}50%,100%{opacity:0}}
-  @keyframes cover-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.85)}}
-  @keyframes cv-bar{from{opacity:0;transform:scaleY(.08)}to{opacity:1;transform:scaleY(1)}}
-  @keyframes cv-draw{to{stroke-dashoffset:0}}
-  @keyframes cv-fade{to{opacity:1}}
-  @keyframes cv-scan{from{opacity:0;transform:translateX(-84px)}30%{opacity:1}to{opacity:1;transform:translateX(0)}}
-  @keyframes cv-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+  @keyframes cover-bg-in{from{opacity:0}to{opacity:1}}
+  @keyframes cover-dlg-in{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+  @keyframes qs-draw{to{stroke-dashoffset:0}}
+  @keyframes qs-fade{to{opacity:1}}
+  @keyframes qs-bar{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  @keyframes qs-flow{from{opacity:0;transform:scaleY(.1)}to{opacity:1;transform:scaleY(1)}}
+  @keyframes qs-sweep{from{opacity:0;transform:translateX(-210px)}20%{opacity:1}to{opacity:1;transform:translateX(0)}}
   @media (prefers-reduced-motion:reduce){
-    .cover-title,.cover-desc,.cover-actions,.cover-metrics,.cv-bar,.cv-line,.cv-dot,.cv-lens,.cover-pill,.cover-badge .dot-live,.cover-caret{animation:none !important;opacity:1 !important;transform:none !important;stroke-dashoffset:0 !important}
+    .cover-backdrop,.cover-dialog,.qs-ma,.qs-area,.qs-c,.qs-f,.qs-scan,.qs-lock{animation:none !important;opacity:1 !important;transform:none !important;stroke-dashoffset:0 !important}
   }
-  @media (max-width: 1020px){
-    .cover-grid{grid-template-columns:1fr}
-    .cover-caps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (max-width: 860px){
+    .cover-grid{grid-template-columns:1fr;padding:16px 16px 14px;gap:18px}
+    .cover-head,.cover-foot{padding:12px 16px}
+    .cover-brand-tag{display:none}
   }
   @media (max-width: 720px){
-    .cover{padding:14px 14px 16px}
-    .cover-top{padding-right:52px}
-    .cover-caps{grid-template-columns:1fr}
+    .cover-backdrop{padding:10px;align-items:flex-end}
+    .cover-dialog{max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px)}
+    .qspec-stats{grid-template-columns:1fr}
+    .qspec-stat{border-right:0;border-bottom:1px solid var(--line-2);display:flex;
+      justify-content:space-between;align-items:baseline;gap:8px;padding:7px 11px}
+    .qspec-stat:last-child{border-bottom:0}
+    .qspec-n{display:none}
   }
   @media (max-width: 720px), (pointer: coarse){
     .cover-cta{min-height:44px}
@@ -354,89 +367,165 @@
   </div>
 
   <main id="main">
-  <section class="cover" id="cover" aria-labelledby="cover-title">
-    <div class="cover-top">
-      <div class="cover-badge">
-        <span class="dot-live" aria-hidden="true"></span>
-        <span>台股籌碼透鏡</span>
+  <div class="cover-backdrop" id="cover" role="dialog" aria-modal="true" aria-labelledby="cover-title">
+    <div class="cover-dialog">
+      <div class="cover-head">
+        <div class="cover-brand">
+          <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="8.1" y="13.5" width="2.8" height="5.5" rx="1" fill="var(--c-down)"/><rect x="12.1" y="10.8" width="2.8" height="8.2" rx="1" fill="var(--c-up)"/><rect x="16.1" y="8.2" width="2.8" height="10.8" rx="1" fill="var(--c-up)"/><circle cx="13.5" cy="13.5" r="10.5" stroke="var(--ink)" stroke-width="2.6"/><path d="M21.2 21.2L29 29" stroke="var(--ink)" stroke-width="3.2" stroke-linecap="round"/></svg>
+          <span>台股籌碼透鏡</span>
+          <span class="cover-brand-tag">全市場籌碼與回測平台</span>
+        </div>
+        <button type="button" class="btn btn-sm cover-close" id="cover-close" aria-label="關閉簡介" title="關閉簡介"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
       </div>
-      <button type="button" class="btn btn-sm cover-close" id="cover-close" aria-label="關閉簡介" title="關閉簡介"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
-    </div>
-    <div class="cover-body" id="cover-body">
       <div class="cover-grid">
         <div>
-          <h2 class="cover-title" id="cover-title">透視資金流向，<br>用數據驗證籌碼<span class="cover-caret" aria-hidden="true"></span></h2>
-          <p class="cover-desc">整合證交所、櫃買中心、期交所與集保公開資料。從大盤融資維持率、個股主力與分點流向，到 2017 年起含已下市股的條件回測，一頁看穿台股籌碼結構。</p>
+          <h2 class="cover-title" id="cover-title">透視資金流向，<br>用數據驗證籌碼</h2>
+          <p class="cover-desc">整合證交所、櫃買、期交所與集保公開資料。不喊盤、無廣告，將每日法人進出、融資結構與 2017 年起含下市股的條件回測濃縮在同一張工作台。</p>
+          <ul class="cover-list">
+            <li><a class="cover-item" href="#today-board" data-cover-enter="1">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>
+              <span class="cover-item-t">大盤今日與市場脈動</span>
+              <span class="cover-item-d">加權與櫃買、三大法人現貨期貨、融資維持率 130% 追繳線與漲跌廣度</span>
+              <span class="cover-item-arr" aria-hidden="true">→</span>
+            </a></li>
+            <li><a class="cover-item" href="stock.html">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>
+              <span class="cover-item-t">全市場個股籌碼與分點</span>
+              <span class="cover-item-d">1,960+ 檔日週 K、集保大戶（&gt;400 張）、60 日券商分點流向與月營收重訊</span>
+              <span class="cover-item-arr" aria-hidden="true">→</span>
+            </a></li>
+            <li><a class="cover-item" href="screener.html">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>
+              <span class="cover-item-t">多維度籌碼排行</span>
+              <span class="cover-item-d">連買連賣、5/20 日買賣超金額、大戶週增減、處置預警與市值分級篩選</span>
+              <span class="cover-item-arr" aria-hidden="true">→</span>
+            </a></li>
+            <li><a class="cover-item" href="backtest.html">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>
+              <span class="cover-item-t">無倖存者偏差條件回測</span>
+              <span class="cover-item-d">含已下市股，1,215 組籌碼條件 5/20/60 日超額報酬與 Newey-West t 檢定</span>
+              <span class="cover-item-arr" aria-hidden="true">→</span>
+            </a></li>
+          </ul>
           <div class="cover-actions">
-            <a class="cover-cta primary" href="#today-board" id="cover-enter" data-cover-scroll="1">開始看今日大盤 ↓</a>
-            <a class="cover-cta" href="stock.html">查詢個股籌碼</a>
-            <a class="cover-cta" href="backtest.html">全市場回測 →</a>
-          </div>
-          <div class="cover-metrics num">
-            <span><strong>1,960+</strong>上市櫃普通股</span>
-            <span><strong>2017–今</strong>無倖存者偏差資料池</span>
-            <span><strong>1,215 組</strong>籌碼條件回測矩陣</span>
-            <span><strong>每日盤後</strong>官方公開數據更新</span>
+            <button type="button" class="cover-cta primary" id="cover-enter" data-cover-enter="1">進入今日大盤</button>
+            <a class="cover-cta" href="backtest.html">查看回測排行 →</a>
           </div>
         </div>
-        <div class="cover-stage" aria-hidden="true">
-          <div class="cover-stage-head">
-            <span>LENS · 法人 × 大戶 × 回測</span>
-            <span class="num">2017 → TODAY</span>
+        <div class="qspec" aria-hidden="true">
+          <div class="qspec-bar num">
+            <span class="qspec-sym"><i class="qspec-dot"></i>條件回測樣本 · 外資連買 × 大戶增持</span>
+            <span class="qspec-sub">2017–2026</span>
           </div>
-          <svg class="cover-stage-svg" viewBox="0 0 420 185" fill="none">
-            <g stroke="var(--line-2)" stroke-width="1">
-              <line x1="12" y1="36" x2="408" y2="36"/>
-              <line x1="12" y1="84" x2="408" y2="84"/>
-              <line x1="12" y1="132" x2="408" y2="132"/>
-            </g>
-            <line x1="12" y1="148" x2="408" y2="148" stroke="var(--ink-4)" stroke-width="1" stroke-dasharray="4 4"/>
-            <g>
-              <rect class="cv-bar b1" x="28"  y="124" width="24" height="44" rx="3" fill="var(--c-down)" opacity=".55"/>
-              <rect class="cv-bar b2" x="74"  y="134" width="24" height="34" rx="3" fill="var(--c-down)" opacity=".65"/>
-              <rect class="cv-bar b3" x="120" y="142" width="24" height="26" rx="3" fill="var(--c-down)" opacity=".5"/>
-              <rect class="cv-bar b4" x="166" y="114" width="24" height="54" rx="3" fill="var(--c-up)"   opacity=".6"/>
-              <rect class="cv-bar b5" x="212" y="96"  width="24" height="72" rx="3" fill="var(--c-up)"   opacity=".75"/>
-              <rect class="cv-bar b6" x="258" y="72"  width="24" height="96" rx="3" fill="var(--c-up)"   opacity=".88"/>
-              <rect class="cv-bar b7" x="304" y="54"  width="24" height="114" rx="3" fill="var(--c-up)"  opacity=".96"/>
-            </g>
-            <path class="cv-line" d="M24 118 C64 128, 92 146, 132 138 C172 130, 198 98, 234 86 C268 74, 294 52, 336 38 L392 26" stroke="var(--ink)" stroke-width="2.4" stroke-linecap="round"/>
-            <circle class="cv-dot" cx="392" cy="26" r="4.5" fill="var(--c-up)" stroke="var(--bg)" stroke-width="2"/>
-            <g class="cv-lens">
-              <circle cx="292" cy="88" r="50" fill="var(--c-up)" fill-opacity=".09" stroke="var(--ink)" stroke-width="2.4"/>
-              <circle cx="292" cy="88" r="38" stroke="var(--ink-4)" stroke-width="1" stroke-dasharray="3 4"/>
-              <line x1="278" y1="88" x2="306" y2="88" stroke="var(--ink-3)" stroke-width="1"/>
-              <line x1="292" y1="74" x2="292" y2="102" stroke="var(--ink-3)" stroke-width="1"/>
-              <path d="M328 124L362 158" stroke="var(--ink)" stroke-width="5.5" stroke-linecap="round"/>
-            </g>
-          </svg>
-          <div class="cover-readout num">
-            <span class="cover-pill p1">外資買超 <b class="up">連買 5 日</b></span>
-            <span class="cover-pill p2">大戶 &gt;400張 <b class="up">週增持</b></span>
-            <span class="cover-pill p3">Newey-West <b class="sig">統計顯著</b></span>
+          <div class="qspec-chart">
+            <svg class="qspec-svg" viewBox="0 0 460 228" fill="none">
+              <defs>
+                <linearGradient id="qs-grad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="var(--c-up)" stop-opacity=".16"/>
+                  <stop offset="100%" stop-color="var(--c-up)" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="qs-beam" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stop-color="var(--ink)" stop-opacity="0"/>
+                  <stop offset="50%" stop-color="var(--ink)" stop-opacity=".10"/>
+                  <stop offset="100%" stop-color="var(--ink)" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <!-- Price pane hairlines -->
+              <g stroke="var(--line-2)" stroke-width="1">
+                <line x1="10" y1="22" x2="404" y2="22"/>
+                <line x1="10" y1="58" x2="404" y2="58"/>
+                <line x1="10" y1="94" x2="404" y2="94"/>
+                <line x1="10" y1="130" x2="404" y2="130"/>
+              </g>
+              <text class="qspec-lbl" x="410" y="26">120</text>
+              <text class="qspec-lbl" x="410" y="62">110</text>
+              <text class="qspec-lbl" x="410" y="98">100</text>
+              <text class="qspec-lbl" x="410" y="134">90</text>
+              <!-- Subtle area under moving average -->
+              <path class="qs-area" d="M22 98 L44 103 L66 108 L88 112 L110 111 L132 106 L154 101 L176 96 L198 88 L220 79 L242 72 L264 64 L286 54 L308 48 L330 42 L352 35 L374 30 L394 26 L394 130 L22 130 Z" fill="url(#qs-grad)"/>
+              <!-- 18 crisp OHLC candlesticks -->
+              <g stroke-width="1.2">
+                <g class="qs-c qs-c1" stroke="var(--c-down)" fill="var(--c-down)"><line x1="22" y1="84" x2="22" y2="106"/><rect x="19" y="90" width="6" height="10" rx=".8"/></g>
+                <g class="qs-c qs-c1" stroke="var(--c-down)" fill="var(--c-down)"><line x1="44" y1="92" x2="44" y2="114"/><rect x="41" y="97" width="6" height="11" rx=".8"/></g>
+                <g class="qs-c qs-c2" stroke="var(--c-up)" fill="var(--c-up)"><line x1="66" y1="96" x2="66" y2="112"/><rect x="63" y="101" width="6" height="7" rx=".8"/></g>
+                <g class="qs-c qs-c2" stroke="var(--c-down)" fill="var(--c-down)"><line x1="88" y1="100" x2="88" y2="122"/><rect x="85" y="104" width="6" height="12" rx=".8"/></g>
+                <g class="qs-c qs-c3" stroke="var(--c-down)" fill="var(--c-down)"><line x1="110" y1="108" x2="110" y2="125"/><rect x="107" y="113" width="6" height="8" rx=".8"/></g>
+                <g class="qs-c qs-c3" stroke="var(--c-up)" fill="var(--c-up)"><line x1="132" y1="101" x2="132" y2="120"/><rect x="129" y="106" width="6" height="9" rx=".8"/></g>
+                <g class="qs-c qs-c4" stroke="var(--c-up)" fill="var(--c-up)"><line x1="154" y1="92" x2="154" y2="112"/><rect x="151" y="98" width="6" height="9" rx=".8"/></g>
+                <g class="qs-c qs-c4" stroke="var(--c-down)" fill="var(--c-down)"><line x1="176" y1="94" x2="176" y2="110"/><rect x="173" y="98" width="6" height="7" rx=".8"/></g>
+                <g class="qs-c qs-c5" stroke="var(--c-up)" fill="var(--c-up)"><line x1="198" y1="80" x2="198" y2="103"/><rect x="195" y="86" width="6" height="12" rx=".8"/></g>
+                <g class="qs-c qs-c5" stroke="var(--c-up)" fill="var(--c-up)"><line x1="220" y1="70" x2="220" y2="92"/><rect x="217" y="75" width="6" height="12" rx=".8"/></g>
+                <g class="qs-c qs-c6" stroke="var(--c-down)" fill="var(--c-down)"><line x1="242" y1="72" x2="242" y2="88"/><rect x="239" y="76" width="6" height="7" rx=".8"/></g>
+                <g class="qs-c qs-c6" stroke="var(--c-up)" fill="var(--c-up)"><line x1="264" y1="58" x2="264" y2="82"/><rect x="261" y="63" width="6" height="14" rx=".8"/></g>
+                <g class="qs-c qs-c7" stroke="var(--c-up)" fill="var(--c-up)"><line x1="286" y1="45" x2="286" y2="69"/><rect x="283" y="50" width="6" height="14" rx=".8"/></g>
+                <g class="qs-c qs-c7" stroke="var(--c-up)" fill="var(--c-up)"><line x1="308" y1="40" x2="308" y2="59"/><rect x="305" y="44" width="6" height="10" rx=".8"/></g>
+                <g class="qs-c qs-c8" stroke="var(--c-down)" fill="var(--c-down)"><line x1="330" y1="42" x2="330" y2="57"/><rect x="327" y="45" width="6" height="7" rx=".8"/></g>
+                <g class="qs-c qs-c8" stroke="var(--c-up)" fill="var(--c-up)"><line x1="352" y1="29" x2="352" y2="50"/><rect x="349" y="34" width="6" height="12" rx=".8"/></g>
+                <g class="qs-c qs-c9" stroke="var(--c-up)" fill="var(--c-up)"><line x1="374" y1="22" x2="374" y2="41"/><rect x="371" y="27" width="6" height="10" rx=".8"/></g>
+                <g class="qs-c qs-c9" stroke="var(--c-up)" fill="var(--c-up)"><line x1="394" y1="18" x2="394" y2="35"/><rect x="391" y="22" width="6" height="9" rx=".8"/></g>
+              </g>
+              <!-- Moving average line -->
+              <path class="qs-ma" d="M22 98 L44 103 L66 108 L88 112 L110 111 L132 106 L154 101 L176 96 L198 88 L220 79 L242 72 L264 64 L286 54 L308 48 L330 42 L352 35 L374 30 L394 26" stroke="var(--c-cum)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Sub-pane divider & bipolar institutional net flow histogram -->
+              <line x1="10" y1="146" x2="404" y2="146" stroke="var(--line)" stroke-width="1"/>
+              <line x1="10" y1="186" x2="404" y2="186" stroke="var(--ink-4)" stroke-width="1" stroke-dasharray="2 3"/>
+              <text class="qspec-lbl" x="410" y="164">+買超</text>
+              <text class="qspec-lbl" x="410" y="190">0</text>
+              <text class="qspec-lbl" x="410" y="214">-賣超</text>
+              <g>
+                <rect class="qs-f neg qs-c1" x="19"  y="186" width="6" height="14" rx=".8" fill="var(--c-down)" opacity=".85"/>
+                <rect class="qs-f neg qs-c1" x="41"  y="186" width="6" height="22" rx=".8" fill="var(--c-down)" opacity=".85"/>
+                <rect class="qs-f neg qs-c2" x="63"  y="186" width="6" height="9"  rx=".8" fill="var(--c-down)" opacity=".75"/>
+                <rect class="qs-f neg qs-c2" x="85"  y="186" width="6" height="28" rx=".8" fill="var(--c-down)" opacity=".9"/>
+                <rect class="qs-f neg qs-c3" x="107" y="186" width="6" height="18" rx=".8" fill="var(--c-down)" opacity=".8"/>
+                <rect class="qs-f neg qs-c3" x="129" y="186" width="6" height="7"  rx=".8" fill="var(--c-down)" opacity=".7"/>
+                <rect class="qs-f qs-c4" x="151" y="177" width="6" height="9"  rx=".8" fill="var(--c-up)" opacity=".75"/>
+                <rect class="qs-f neg qs-c4" x="173" y="186" width="6" height="6"  rx=".8" fill="var(--c-down)" opacity=".7"/>
+                <rect class="qs-f qs-c5" x="195" y="171" width="6" height="15" rx=".8" fill="var(--c-up)" opacity=".82"/>
+                <rect class="qs-f qs-c5" x="217" y="165" width="6" height="21" rx=".8" fill="var(--c-up)" opacity=".88"/>
+                <rect class="qs-f qs-c6" x="239" y="179" width="6" height="7"  rx=".8" fill="var(--c-up)" opacity=".72"/>
+                <rect class="qs-f qs-c6" x="261" y="160" width="6" height="26" rx=".8" fill="var(--c-up)" opacity=".92"/>
+                <rect class="qs-f qs-c7" x="283" y="153" width="6" height="33" rx=".8" fill="var(--c-up)"/>
+                <rect class="qs-f qs-c7" x="305" y="162" width="6" height="24" rx=".8" fill="var(--c-up)" opacity=".9"/>
+                <rect class="qs-f qs-c8" x="327" y="174" width="6" height="12" rx=".8" fill="var(--c-up)" opacity=".8"/>
+                <rect class="qs-f qs-c8" x="349" y="158" width="6" height="28" rx=".8" fill="var(--c-up)" opacity=".94"/>
+                <rect class="qs-f qs-c9" x="371" y="164" width="6" height="22" rx=".8" fill="var(--c-up)" opacity=".9"/>
+                <rect class="qs-f qs-c9" x="391" y="156" width="6" height="30" rx=".8" fill="var(--c-up)"/>
+              </g>
+              <!-- Precision vertical optical scan-beam locking onto the breakout bar -->
+              <g class="qs-scan">
+                <rect x="266" y="14" width="40" height="206" fill="url(#qs-beam)"/>
+                <line x1="286" y1="14" x2="286" y2="220" stroke="var(--ink)" stroke-width="1" stroke-dasharray="3 3" opacity=".85"/>
+                <circle class="qs-lock" cx="286" cy="54" r="4.5" fill="var(--c-up)" stroke="var(--bg)" stroke-width="2"/>
+                <circle class="qs-lock" cx="286" cy="54" r="9.5" stroke="var(--c-up)" stroke-width="1" opacity=".55"/>
+              </g>
+            </svg>
+          </div>
+          <div class="qspec-stats num">
+            <div class="qspec-stat">
+              <div class="qspec-k">20 日超額報酬</div>
+              <div class="qspec-v up">+2.84%</div>
+              <div class="qspec-n">扣除同日市場平均</div>
+            </div>
+            <div class="qspec-stat">
+              <div class="qspec-k">歷史樣本 · 勝率</div>
+              <div class="qspec-v">63.1%</div>
+              <div class="qspec-n">含已下市股檢定</div>
+            </div>
+            <div class="qspec-stat">
+              <div class="qspec-k">Newey-West t</div>
+              <div class="qspec-v sig">3.42</div>
+              <div class="qspec-n">日曆時間組合檢定</div>
+            </div>
           </div>
         </div>
       </div>
-      <div class="cover-caps">
-        <a class="cover-cap" href="#today-board" data-cover-scroll="1">
-          <span class="cover-cap-h"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日與波段</span>
-          <p>加權指數、三大法人現貨與期貨、大盤融資維持率（130% 追繳線）及美股期指脈動。</p>
-        </a>
-        <a class="cover-cap" href="stock.html">
-          <span class="cover-cap-h"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼與分點</span>
-          <p>全上市櫃日週 K、集保大戶（&gt;400 張）、追蹤股 60 日券商分點流向、月營收與重訊。</p>
-        </a>
-        <a class="cover-cap" href="screener.html">
-          <span class="cover-cap-h"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>全市場籌碼排行</span>
-          <p>連買連賣、5/20 日買賣超金額、主力、量比、大戶週增減與市值分級多條件篩選匯出。</p>
-        </a>
-        <a class="cover-cap" href="backtest.html">
-          <span class="cover-cap-h"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg>無倖存者偏差回測</span>
-          <p>含已下市股，1,215 組籌碼條件 5 / 20 / 60 日超額報酬、逐年勝率與 t 值顯著性檢定。</p>
-        </a>
+      <div class="cover-foot">
+        <span>資料來源：證交所 · 櫃買中心 · 期交所 · 集保公開資料</span>
+        <span>本平台僅呈現歷史籌碼統計，不構成任何投資建議</span>
       </div>
     </div>
-  </section>
+  </div>
 
   <header id="today-board">
     <div>
