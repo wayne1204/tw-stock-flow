@@ -396,33 +396,57 @@ class Pages(unittest.TestCase):
             else:
                 self.assertIn(kept, texts)             # the old bytes are still on disk
 
-    @given(st.lists(st.booleans(), max_size=30))
-    def test_ed304d3_twsthr_gives_up_on_ten_failures_in_a_row_and_then_stops_asking(self, log):
-        class Page:
-            content = "<html>".encode()
+    holder_row = st.builds(
+        lambda d, lots, h, pct: {
+            "date": d.isoformat(), "lots": lots, "holders": h,
+            "avgLots": round(lots / h, 2), "big400Pct": pct,
+            "big400": 10, "big1000": 3, "big1000Pct": round(pct * 0.8, 2),
+        },
+        days, st.integers(100, 10_000_000), st.integers(100, 500_000),
+        st.floats(0, 100, allow_nan=False, allow_infinity=False).map(lambda x: round(x, 2)),
+    )
+
+    @given(st.lists(holder_row, max_size=12), st.lists(holder_row, max_size=6))
+    def test_ed304d3_tdcc_merge_preserves_history_is_sorted_and_idempotent(self, prev, incoming):
+        merged = pages.merge_holders(prev, incoming)
+        dates = [r["date"] for r in merged]
+        self.assertEqual(dates, sorted(set(dates)))
+        by_date = {r["date"]: r for r in merged}
+        in_by_date = {r["date"]: pages.normalize_holder_row(r) for r in incoming}
+        prev_by_date = {r["date"]: pages.normalize_holder_row(r) for r in prev}
+        for d, row in prev_by_date.items():
+            if d not in in_by_date:
+                self.assertEqual(by_date[d], row)
+        for d, row in in_by_date.items():
+            self.assertEqual(by_date[d], row)
+        for row in merged:
+            self.assertEqual(tuple(row.keys()), pages.HOLDER_KEYS)
+        self.assertEqual(pages.merge_holders(merged, incoming), merged)
+
+    @given(st.sampled_from(["", "<html>503</html>", "bad,header\n1,2\n", "error"]))
+    def test_ed304d3_tdcc_bad_response_never_wipes_cached_snapshots(self, reply):
+        class BadPage:
+            headers = {}
+
+            def __init__(self, payload):
+                self.content = payload.encode()
 
             def raise_for_status(self):
                 pass
-        state = {"sleep": 1.0, "ok": 0, "backed_off_at": 0.0, "fail_streak": 0, "offline": False}
-        with cache() as (_, get), patch.object(pages, "_holders", state), patch.object(pages.time, "sleep", lambda *_: None), \
-                patch.object(fd, "MAX_RETRIES", 1):
-            run, off = 0, False
-            for i, ok in enumerate(log):
-                get.side_effect, get.return_value = (None, Page()) if ok else (OSError("down"), None)
-                before = get.call_count
-                pages.fetch_page("TWSTHR", str(i), "http://x", "utf-8")
-                self.assertEqual(get.call_count - before, 0 if off else 1)
-                run = 0 if ok else run + 1
-                off = off or run >= pages.HOLDERS_OFFLINE_AFTER
-                self.assertEqual(state["offline"], off)
 
-    @given(days, days, st.booleans())
-    def test_ed304d3_a_delisted_stocks_page_is_kept_for_good(self, fetched, since, delisted):
-        with cache() as (_, get), patch.object(pages.time, "sleep", lambda *_: None), patch.object(fd, "MAX_RETRIES", 1), \
-                patch.object(pages, "_holders", {"sleep": 1.0, "ok": 0, "offline": False}):
-            fd.write_atomic(fd._cache_path("TWSTHR", "1"), json.dumps({"_fetchedOn": fetched.isoformat(), "body": "x"}))
-            self.assertEqual(pages.fetch_page("TWSTHR", "1", "u", "utf-8", permanent=delisted, fresh_since=since.isoformat()), "x")
-            self.assertEqual(get.call_count, 0 if delisted or fetched >= since else 1)
+        with cache() as (tmp, get), patch.object(pages.time, "sleep", lambda *_: None), \
+                patch.object(fd, "MAX_RETRIES", 1), patch("sys.stderr"):
+            tdcc_dir = os.path.join(tmp, pages.TDCC_DIR)
+            os.makedirs(tdcc_dir, exist_ok=True)
+            kept = {"_fetchedOn": "2026-12-19", "date": "2026-12-18",
+                    "rows": {"2330": [5000, 1000, 5.0, 60.0, 10, 4, 40.0]}}
+            fd.write_atomic(os.path.join(tdcc_dir, "2026-12-18.json"), json.dumps(kept))
+            if reply == "error":
+                get.side_effect, get.return_value = OSError("down"), None
+            else:
+                get.side_effect, get.return_value = None, BadPage(reply)
+            out = pages.fetch_tdcc_holders(today=date(2026, 12, 26))
+            self.assertEqual([r["date"] for r in out["2330"]], ["2026-12-18"])
 
 
 class Announcements(unittest.TestCase):

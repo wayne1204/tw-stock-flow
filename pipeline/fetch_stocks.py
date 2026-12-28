@@ -14,7 +14,7 @@ Builds a daily series for EVERY listed (TWSE) and OTC (TPEx) stock and ETF
   4. Valuation (PE/PB/yield)   BWIBBU_d             peQryDate         day, 2-thread TWSE+TPEx
   5. Notice / disposition      announcement/notice  bulletin/attention month, 2-thread TWSE+TPEx
                                announcement/punish  bulletin/disposal
-  6. Shareholder distribution  norway.twsthr.info (both markets)      stock, weekly
+  6. Shareholder distribution  TDCC Open Data CSV (both markets)      week, whole market
 
   Tracked stocks only (one request per stock per session - too many for all)
   7. Main-force net + brokers  fubon-ebrokerdj (DJ)     (daily tables, 5/20-day windows)
@@ -26,9 +26,10 @@ the last --broker-months (default 12); older days are served from the cache only
 The whole-market queries cost six requests a day (three per exchange) however
 many stocks are built; they are cached slimmed down to the columns read back. The trading
 calendar comes from the TAIEX months fetch_data.py already caches. Shareholder
-pages are refreshed once a week (TDCC publishes weekly), so a normal nightly
-run is six exchange requests plus the watchlist's broker pages; the first run
-after each Saturday also walks every stock's shareholder page (~75 min).
+distribution comes from TDCC's official weekly Open Data CSV (one whole-market
+download per week, cached incrementally under raw/TDCC/), so a normal nightly
+run is six exchange requests plus the watchlist's broker pages, and Saturday's
+weekly shareholder refresh adds just one CSV download.
 
 Outputs:
   web/data/stocks/<code>.js  one stock, as window.STOCK_DATA[code] (works over file://)
@@ -47,7 +48,7 @@ Usage:
 
 This file is the build and the command line. The pieces it drives:
   exchange_tables.py  the whole-market TWSE / TPEx tables and split events
-  stock_pages.py      the third-party shareholder and broker pages
+  stock_pages.py      TDCC Open Data shareholder CSV and DJ broker pages
   stock_files.py      the output files (write, read back, index, margin-call tally)
   screener.py         one row per stock for screener.html (web/data/screener.js)
   fetch_data.py       the shared cached fetch, parsers and MarginBook
@@ -180,7 +181,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
                 broker_from=None, adjustments=None, dividends=None, reference=None,
                 valuations=None, notices=None, punishes=None, margin_warmup=None,
                 dealer_splits=None, credits=None, sbl=None, daytrades=None,
-                qfii=None, altered_codes=None, sector_map=None):
+                qfii=None, altered_codes=None, sector_map=None, tdcc_holders=None):
     """
     market: {date: (quotes, t86_rows, margin_rows)} shared across stocks.
     `tracked` adds the per-stock broker data (main force, broker tables).
@@ -191,6 +192,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
     `exchange`: "TWSE" or "TPEx", or its history for a stock that moved (exchange_on).
     `valuations`: {date: {code: [pe, pb, yield]}} from tables.fetch_valuations.
     `notices`, `punishes`: this code's notice / disposition lists from tables.fetch_alerts.
+    `tdcc_holders`: this code's weekly TDCC rows from pages.fetch_tdcc_holders(),
+        merged incrementally with prev.get("holders") so prior history is never lost.
     Returns None for a code with no quotes in range.
     """
     calendar, days = days, [d for d in days if code in market[d][0]]
@@ -296,15 +299,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
             "pe": pe, "pb": pb, "yield": div_yield,
         })
 
-    # A delisted code's TDCC table never changes again: cache any copy permanently
-    # instead of re-polling twsthr every Saturday.
     delisted = is_delisted(calendar, days[-1])
-    holders = pages.parse_holders(
-        pages.fetch_page("TWSTHR", code, pages.HOLDERS_URL.format(code=code), "utf-8", rebuild_only,
-                   permanent=delisted,
-                   fresh_since=None if delisted else pages.holders_fresh_since()))
-    if not holders:
-        holders = prev.get("holders") or []
+    holders = pages.merge_holders(prev.get("holders"), tdcc_holders)
 
     divs = dividend_events(daily, dividends)
     # A dividend scheduled on a typhoon/closure day takes effect on the next
@@ -713,14 +709,7 @@ def main():
     if not args.rebuild and tracked:
         pages.prefetch_brokers([c for c in codes if c in tracked],
                                calendar, market, broker_from)
-    if not args.rebuild:
-        last_traded = {}
-        for d in reversed(calendar):
-            for c in market[d][0]:
-                if c not in last_traded:
-                    last_traded[c] = d
-        delisted_codes = {c for c in codes if is_delisted(calendar, last_traded.get(c))}
-        pages.prefetch_holders(codes, permanent_codes=delisted_codes)
+    tdcc_holders = pages.fetch_tdcc_holders(rebuild_only=args.rebuild)
 
     def reference(d, code, exchange):
         return tables.fetch_reference(d.replace("-", ""), code, exchange, args.rebuild)
@@ -745,7 +734,8 @@ def main():
                             margin_warmup=(warmup_cal, warmup_market),
                             dealer_splits=dealer_splits, credits=credits,
                             sbl=sbl, daytrades=daytrades, qfii=qfii,
-                            altered_codes=altered_codes, sector_map=sector_map)
+                            altered_codes=altered_codes, sector_map=sector_map,
+                            tdcc_holders=tdcc_holders.get(code))
         except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
             failed += 1
             print(f"  !! {code} failed: {e}", file=sys.stderr)

@@ -17,9 +17,8 @@ workers_dev = false
 
 [triggers]
 # UTC times corresponding to Taipei (UTC+8) 15:30 (market), 19:00 (full), and
-# 21:00 (margin), Mon-Fri, plus a Saturday 12:00 full run that takes the weekly
-# TDCC shareholder refresh (every stock's holders page goes stale each Saturday)
-# off Monday's run.
+# 21:00 (margin), Mon-Fri, plus a Saturday 12:00 full run that refreshes the
+# weekly TDCC shareholder Open Data CSV and rebuilds the market backtest.
 # Use day names: in Cloudflare cron 1 = Sunday, so "1-5" means Sun-Thu.
 crons = [
   "30 7 * * MON-FRI",

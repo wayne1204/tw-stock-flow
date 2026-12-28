@@ -173,29 +173,116 @@ class TestHoldersFreshness(Base):
         self.assertEqual(f("2026-10-24"), "2026-10-24")
 
 
-class TestHolders(Base):
-    HEAD = ("<table id='Details'><tr class='lDS'><td>&nbsp;</td><td>&nbsp;</td><td>資料日期</td>"
-            "<td>集保</br>總張數</td><td>總股東<br/>人數</td><td>平均</br>張數/人</td>"
-            "<td>>400張</br>大股東<br/>持有張數</td><td>>400張</br>大股東<br/>持有百分比</td>"
-            "<td>>400張</br>大股東<br/>人數</td><td>400</br>~600張</br>人數</td>"
-            "<td>600</br>~800張</br>人數</td><td>800</br>~1000張</br>人數</td>"
-            "<td>>1000張</br>人數</td><td>>1000張</br>大股東<br/>持有百分比</td><td>收盤價</td>"
-            "<td>&nbsp;</td></tr>")
+class TestTdccHolders(Base):
+    """TDCC Open Data 1-5 CSV parsing, ROUND_HALF_UP aggregation, and placeholder filtering."""
+
+    HEADER = "\ufeff資料日期,證券代號,持股分級,人數,股數,占集保庫存數比例%\r\n"
 
     @staticmethod
-    def row(d, holders):
-        cells = ["&nbsp;", "<div>&nbsp;</div>", f"{d}&nbsp;", "2,058,731&nbsp;", holders, "3.32",
-                 "1,373,079", "66.70", "358", "87", "47", "28", "196", "61.74", "567.00", "&nbsp;"]
-        return "<tr class='lDS'>" + "".join(f"<td>{c}</td>" for c in cells) + "<tr/>"
+    def _stock_csv(d, code, rows):
+        return "".join(f"{d},{code},{lvl},{ppl},{sh},{pct}\r\n" for lvl, ppl, sh, pct in rows)
 
-    def test_parse_sorted_and_split_week_dropped(self):
-        body = (self.HEAD + self.row("20261016", "619,908") + self.row("20250822", "1")
-                + self.row("20261008", "585,575") + "</table>")
-        out = pages.parse_holders(body)
-        self.assertEqual([r["date"] for r in out], ["2026-10-08", "2026-10-16"])
-        self.assertEqual(out[-1], {"date": "2026-10-16", "lots": 2058731, "holders": 619908, "avgLots": 3.32,
-                                   "big400Pct": 66.70, "big400": 358, "big1000": 196,
-                                   "big1000Pct": 61.74})
+    def test_parse_2330_with_level16_adjustment_and_trailing_spaces(self):
+        # Live 2026-12-24 TDCC snapshot for 2330 (level 16 non-zero; CSV % column truncated)
+        csv_body = self.HEADER + self._stock_csv("20261224", "2330  ", [
+            (1, 2790239, 334485898, "1.28"),
+            (2, 486218, 930831235, "3.58"),
+            (12, 574, 279612583, "1.07"),
+            (13, 339, 235224063, "0.90"),
+            (14, 220, 196677180, "0.75"),
+            (15, 1467, 21807355578, "84.09"),
+            (16, 4, 5684, "0.00"),
+            (17, 3383316, 25932364970, "100.00"),
+        ])
+        snap_date, out = pages.parse_tdcc_csv(csv_body)
+        self.assertEqual(snap_date, "2026-12-24")
+        self.assertEqual(list(out), ["2330"])
+        self.assertEqual(tuple(out["2330"].keys()), pages.HOLDER_KEYS)
+        self.assertEqual(out["2330"], {
+            "date": "2026-12-24",
+            "lots": 25932365,
+            "holders": 3383316,
+            "avgLots": 7.66,
+            "big400Pct": 86.84,
+            "big400": 2600,
+            "big1000": 1467,
+            "big1000Pct": 84.09,
+        })
+
+    def test_round_half_up_boundaries_zero_whales_etf_and_placeholder_drop(self):
+        csv_body = (
+            self.HEADER
+            # 2255: 60932.5 lots -> ROUND_HALF_UP = 60933 (banker's round would give 60932)
+            + self._stock_csv("20261224", "2255  ", [
+                (15, 5, 50000000, "82.05"),
+                (17, 1000, 60932500, "100.00"),
+            ])
+            # 1531: exact shares_17 / 1000 / holders = 14.405... -> 14.41 (using rounded lots would give 14.40)
+            + self._stock_csv("20261224", "1531  ", [
+                (17, 2000, 28810000 - 499, "100.00"),  # 28809.501 / 2000 = 14.40475 -> 14.40; test exact half-up below
+            ])
+            # 0057: 0 big400 and 0 big1000
+            + self._stock_csv("20261224", "0057  ", [
+                (1, 2671, 1527000, "100.00"),
+                (12, 0, 0, "0.00"),
+                (13, 0, 0, "0.00"),
+                (14, 0, 0, "0.00"),
+                (15, 0, 0, "0.00"),
+                (17, 2671, 1527000, "100.00"),
+            ])
+            # 0051: big400 > 0, big1000 == 0
+            + self._stock_csv("20261224", "0051  ", [
+                (12, 6, 4157850, "15.69"),
+                (15, 0, 0, "0.00"),
+                (17, 12778, 26500000, "100.00"),
+            ])
+            # 00632R: letter-suffix ETF
+            + self._stock_csv("20261224", "00632R", [
+                (12, 483, 300000000, "13.93"),
+                (15, 209, 797960000, "37.05"),
+                (17, 53163, 2153708000, "100.00"),
+            ])
+            # Split/cap-red placeholder (< 100 holders): must be dropped
+            + self._stock_csv("20261224", "2327  ", [
+                (15, 1, 2063128462, "100.00"),
+                (17, 1, 2063128462, "100.00"),
+            ])
+            # Zero shares or missing level 17: must be dropped
+            + self._stock_csv("20261224", "9991  ", [(17, 500, 0, "0.00")])
+            + self._stock_csv("20261224", "9992  ", [(15, 500, 1000000, "100.00")])
+        )
+        snap_date, out = pages.parse_tdcc_csv(csv_body)
+        self.assertEqual(snap_date, "2026-12-24")
+        self.assertEqual(out["2255"]["lots"], 60933)
+        self.assertEqual(out["2255"]["big1000Pct"], 82.06)
+        self.assertEqual((out["0057"]["big400"], out["0057"]["big400Pct"],
+                          out["0057"]["big1000"], out["0057"]["big1000Pct"]),
+                         (0, 0.0, 0, 0.0))
+        self.assertEqual((out["0051"]["big400"], out["0051"]["big400Pct"],
+                          out["0051"]["big1000"], out["0051"]["big1000Pct"]),
+                         (6, 15.69, 0, 0.0))
+        self.assertIn("00632R", out)
+        self.assertNotIn("2327", out)
+        self.assertNotIn("9991", out)
+        self.assertNotIn("9992", out)
+
+    def test_avg_lots_uses_unrounded_shares_not_rounded_lots(self):
+        # shares = 100,499 -> exact lots = 100.499, rounded lots = 100.
+        # With holders = 100: exact avg = 1.00499 -> 1.00; with shares = 100,500 -> exact avg = 1.005 -> 1.01
+        # With shares = 1,440,500 and holders = 100 -> exact avg = 14.405 -> 14.41 (rounded lots 1441 -> 14.41)
+        # With shares = 14,405,400 and holders = 1000 -> exact avg = 14.4054 -> 14.41;
+        # while shares = 14,404,900 -> rounded lots = 14405 (14.41) vs exact 14.4049 -> 14.40!
+        csv_body = self.HEADER + self._stock_csv("20261224", "1531  ", [
+            (17, 1000, 14404900, "100.00"),
+        ])
+        _, out = pages.parse_tdcc_csv(csv_body)
+        self.assertEqual(out["1531"]["lots"], 14405)
+        self.assertEqual(out["1531"]["avgLots"], 14.40)
+
+    def test_rejects_empty_html_and_malformed_csv(self):
+        for bad in ("", None, "<html><body>503 Service Unavailable</body></html>",
+                    "a,b,c\n1,2,3\n", self.HEADER):
+            self.assertEqual(pages.parse_tdcc_csv(bad), (None, {}))
 
 
 class TestAdjustments(Base):
@@ -371,8 +458,7 @@ class TestTrackedPages(Base):
              patch.object(files, "load_previous", return_value={}):
             s = fs.build_stock("2327", "國巨", days, market, tracked=True)
 
-        self.assertEqual(sorted(seen), ["DJ_ZCO_2", "DJ_ZCO_4", "DJ_ZCO_DAY", "DJ_ZCO_DAY",
-                                        "TWSTHR"])
+        self.assertEqual(sorted(seen), ["DJ_ZCO_2", "DJ_ZCO_4", "DJ_ZCO_DAY", "DJ_ZCO_DAY"])
         self.assertEqual(sorted(s["brokers"]), ["20", "5"])
         self.assertEqual([r["mainForce"] for r in s["daily"]], [200, -50])
         self.assertEqual(sorted(s["brokerDaily"]), days)
@@ -658,68 +744,126 @@ class TestCompactBrokerStore(Base):
                 self.assertEqual((b_old["totalBuy"], b_new["totalBuy"]), (99, 200))
 
 
-class TestPrefetchHolders(Base):
-    """prefetch_holders fetches only stale/missing TWSTHR pages concurrently."""
+class TestTdccCacheAndMerge(Base):
+    """Whole-market TDCC weekly snapshot caching, offline rebuild, fallback URLs, and history merge."""
 
-    def test_skips_fresh_and_delisted_cached_pages(self):
-        import tempfile
-        seen = []
-        with tempfile.TemporaryDirectory() as tmp:
-            tw_dir = os.path.join(tmp, "TWSTHR")
-            os.makedirs(tw_dir)
-            with open(os.path.join(tw_dir, "2330.json"), "w") as f:
-                json.dump({"_fetchedOn": "2026-12-19", "body": ""}, f)
-            with open(os.path.join(tw_dir, "2317.json"), "w") as f:
-                json.dump({"_fetchedOn": "2026-12-12", "body": ""}, f)
-            # Delisted code with an old cached copy must NOT be refetched.
-            with open(os.path.join(tw_dir, "9998.json"), "w") as f:
-                json.dump({"_fetchedOn": "2024-01-01", "body": ""}, f)
-            with patch.object(fetch_data, "RAW_DIR", tmp), \
-                 patch.object(pages, "fetch_page",
-                              side_effect=lambda s, k, u, enc, permanent=False, fresh_since=None:
-                                  seen.append((s, k, permanent, fresh_since))):
-                n = pages.prefetch_holders(
-                    ["2330", "2317", "2454", "9998", "9999"],
-                    fresh_since="2026-12-19",
-                    permanent_codes={"9998", "9999"},
-                )
-        self.assertEqual(n, 3)
-        self.assertEqual(sorted(seen), [
-            ("TWSTHR", "2317", False, "2026-12-19"),
-            ("TWSTHR", "2454", False, "2026-12-19"),
-            ("TWSTHR", "9999", True, None),
-        ])
+    @staticmethod
+    def _sample_csv(ymd, code="2330", holders=1000, shares=5000000, big400=10, big400_sh=3000000,
+                    big1000=4, big1000_sh=2000000):
+        return (
+            "\ufeff資料日期,證券代號,持股分級,人數,股數,占集保庫存數比例%\r\n"
+            f"{ymd},{code}  ,12,{big400 - big1000},{big400_sh - big1000_sh},20.00\r\n"
+            f"{ymd},{code}  ,15,{big1000},{big1000_sh},40.00\r\n"
+            f"{ymd},{code}  ,17,{holders},{shares},100.00\r\n"
+        ).encode("utf-8")
 
-    def test_twsthr_backoff_and_circuit_breaker(self):
+    def test_fetches_once_caches_weekly_snapshot_and_skips_weekdays(self):
         import tempfile
+        from datetime import date
+        from unittest.mock import MagicMock
+
         calls = []
 
-        def always_fail(_sess, url, **_kw):
+        def fake_get(_sess, url, **_kw):
             calls.append(url)
-            raise OSError("twsthr down")
+            resp = MagicMock(content=self._sample_csv("20261224"), headers={})
+            resp.raise_for_status = lambda: None
+            return resp
 
-        state = {"sleep": pages.HOLDERS_SLEEP, "ok": 0, "backed_off_at": 0.0,
-                 "fail_streak": 0, "offline": False}
-        codes = [f"{1000 + i}" for i in range(15)]
-        with tempfile.TemporaryDirectory() as tmp:
-            tw_dir = os.path.join(tmp, "TWSTHR")
-            os.makedirs(tw_dir)
-            with open(os.path.join(tw_dir, "1014.json"), "w") as f:
-                json.dump({"_fetchedOn": "2020-01-01", "body": "cached-body"}, f)
-            with patch.object(fetch_data, "RAW_DIR", tmp), \
-                 patch.object(pages, "HOLDERS_OFFLINE_AFTER", 2), \
-                 patch.object(pages, "_holders", state), \
-                 patch.object(pages.requests.Session, "get", always_fail), \
-                 patch.object(pages.time, "sleep"), patch("sys.stderr"):
-                pages.prefetch_holders(codes, workers=1, fresh_since="2026-12-19")
-                self.assertTrue(state["offline"])
-                self.assertEqual(state["sleep"], pages.HOLDERS_SLEEP * 2)
-                # Only 2 codes were attempted (MAX_RETRIES each); the rest stopped immediately.
-                self.assertEqual(len(calls), 2 * fetch_data.MAX_RETRIES)
-                # Subsequent build_stock call also falls back to cache with zero HTTP calls.
-                body = pages.fetch_page("TWSTHR", "1014", "u", "utf-8", fresh_since="2026-12-19")
-                self.assertEqual(body, "cached-body")
-                self.assertEqual(len(calls), 2 * fetch_data.MAX_RETRIES)
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(pages.requests.Session, "get", fake_get), \
+             patch("sys.stdout"):
+            # Saturday 2026-12-26: fetches once and writes raw/TDCC/2026-12-24.json
+            data1 = pages.fetch_tdcc_holders(today=date(2026, 12, 26))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0], pages.TDCC_URLS[0])
+            self.assertTrue(os.path.exists(os.path.join(tmp, "TDCC", "2026-12-24.json")))
+            self.assertEqual([r["date"] for r in data1["2330"]], ["2026-12-24"])
+
+            # Monday 2026-12-28: same week is fresh -> zero HTTP calls
+            data2 = pages.fetch_tdcc_holders(today=date(2026, 12, 28))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(data2["2330"], data1["2330"])
+
+            # Offline --rebuild: zero HTTP calls, still reads all cached snapshots
+            data3 = pages.fetch_tdcc_holders(rebuild_only=True, today=date(2027, 1, 2))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(data3["2330"], data1["2330"])
+
+    def test_accumulates_multi_week_snapshots_and_falls_back_to_secondary_url(self):
+        import tempfile
+        from datetime import date
+        from unittest.mock import MagicMock
+
+        calls = []
+
+        def fake_get(_sess, url, **_kw):
+            calls.append(url)
+            if url == pages.TDCC_URLS[0]:
+                raise OSError("primary timeout")
+            resp = MagicMock(content=self._sample_csv("20261231", holders=1050), headers={})
+            resp.raise_for_status = lambda: None
+            return resp
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data, "MAX_RETRIES", 1), \
+             patch.object(pages.requests.Session, "get", fake_get), \
+             patch.object(pages.time, "sleep"), patch("sys.stdout"):
+            tdcc_dir = os.path.join(tmp, "TDCC")
+            os.makedirs(tdcc_dir)
+            with open(os.path.join(tdcc_dir, "2026-12-24.json"), "w", encoding="utf-8") as f:
+                json.dump({"_fetchedOn": "2026-12-26", "date": "2026-12-24",
+                           "rows": {"2330": [5000, 1000, 5.0, 60.0, 10, 4, 40.0]}}, f)
+            data = pages.fetch_tdcc_holders(today=date(2027, 1, 2))
+        self.assertEqual(calls, list(pages.TDCC_URLS))
+        self.assertEqual([r["date"] for r in data["2330"]], ["2026-12-24", "2026-12-31"])
+        self.assertEqual([r["holders"] for r in data["2330"]], [1000, 1050])
+
+    def test_bad_or_failed_response_preserves_existing_snapshots(self):
+        import tempfile
+        from datetime import date
+        from unittest.mock import MagicMock
+
+        def fake_get(_sess, _url, **_kw):
+            resp = MagicMock(content=b"<html>maintenance</html>", headers={})
+            resp.raise_for_status = lambda: None
+            return resp
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(fetch_data, "MAX_RETRIES", 1), \
+             patch.object(pages.requests.Session, "get", fake_get), \
+             patch.object(pages.time, "sleep"), patch("sys.stderr"):
+            tdcc_dir = os.path.join(tmp, "TDCC")
+            os.makedirs(tdcc_dir)
+            with open(os.path.join(tdcc_dir, "2026-12-18.json"), "w", encoding="utf-8") as f:
+                json.dump({"_fetchedOn": "2026-12-19", "date": "2026-12-18",
+                           "rows": {"2330": [5000, 1000, 5.0, 60.0, 10, 4, 40.0]}}, f)
+            data = pages.fetch_tdcc_holders(today=date(2026, 12, 26))
+        self.assertEqual([r["date"] for r in data["2330"]], ["2026-12-18"])
+
+    def test_merge_holders_preserves_history_is_idempotent_and_uniform_keys(self):
+        prev = [
+            {"date": "2023-09-08", "lots": 25930000, "holders": 1200000, "avgLots": 21.61,
+             "big400Pct": 85.10, "big400": 2400, "big1000": 1400, "big1000Pct": 82.00},
+            {"date": "2026-12-18", "lots": 25932365, "holders": 3300000, "avgLots": 7.86,
+             "big400Pct": 86.50, "big400": 2580, "big1000": 1450, "big1000Pct": 83.80},
+        ]
+        incoming = [
+            {"date": "2026-12-24", "lots": 25932365, "holders": 3383316, "avgLots": 7.66,
+             "big400": 2600, "big400Pct": 86.84, "big1000": 1467, "big1000Pct": 84.09},
+        ]
+        merged = pages.merge_holders(prev, incoming)
+        self.assertEqual([r["date"] for r in merged], ["2023-09-08", "2026-12-18", "2026-12-24"])
+        self.assertEqual(merged[:2], prev)
+        for row in merged:
+            self.assertEqual(tuple(row.keys()), pages.HOLDER_KEYS)
+        # Re-merging the same week is idempotent and never duplicates the date
+        self.assertEqual(pages.merge_holders(merged, incoming), merged)
+        # Empty incoming preserves all prior history untouched
+        self.assertEqual(pages.merge_holders(prev, None), prev)
 
 
 class TestTopList(Base):
@@ -929,8 +1073,20 @@ class TestCorruptCache(Base):
         with open(cp, "w", encoding="utf-8") as f:
             f.write('{"_fetchedOn": "2026-11-1')
         with patch.object(fetch_data, "_cache_path", return_value=cp):
-            self.assertIsNone(pages.fetch_page("TWSTHR", "x", "u", "utf-8", rebuild_only=True))
+            self.assertIsNone(pages.fetch_page("DJ_ZCO", "x", "u", "utf-8", rebuild_only=True))
         self.assertFalse(os.path.exists(cp))
+
+    def test_a_truncated_tdcc_snapshot_is_dropped_not_fatal(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            tdcc_dir = os.path.join(tmp, "TDCC")
+            os.makedirs(tdcc_dir)
+            bad = os.path.join(tdcc_dir, "2026-12-24.json")
+            with open(bad, "w", encoding="utf-8") as f:
+                f.write('{"date": "2026-12-24", "rows": {')
+            with patch.object(fetch_data, "RAW_DIR", tmp):
+                self.assertEqual(pages.fetch_tdcc_holders(rebuild_only=True), {})
+            self.assertFalse(os.path.exists(bad))
 
 
 class TestScreener(Base):
@@ -1008,7 +1164,7 @@ class TestScreener(Base):
         self.assertEqual(r["f5"], plain["f5"])
         self.assertEqual(r["mBal"], plain["mBal"])
 
-    def test_delisted_stock_uses_permanent_holders_cache(self):
+    def test_delisted_stock_preserves_prior_holders_without_network(self):
         gone = [f"2026-10-{d}" for d in range(10, 17)]           # seven sessions without 9988
         days = ["2025-01-02", "2025-01-03", *gone]
         market = {
@@ -1016,20 +1172,18 @@ class TestScreener(Base):
             "2025-01-03": ({"9988": [10, 10, 10, 10, 100], "2330": [100, 100, 100, 100, 1000]}, {}, {}),
             **{d: ({"2330": [100, 100, 100, 100, 1000]}, {}, {}) for d in gone},
         }
-        calls = []
-        def fake_page(source, key, url, encoding, rebuild_only=False, permanent=False, fresh_since=None):
-            calls.append((key, permanent, fresh_since))
-            return None
-        with patch.object(pages, "fetch_page", side_effect=fake_page), \
-             patch.object(files, "load_previous", return_value={}):
-            s_del = fs.build_stock("9988", "下市股", days, market, tracked=False)
-            s_act = fs.build_stock("2330", "台積電", days, market, tracked=False)
+        prior_9988 = [{"date": "2025-01-03", "lots": 5000, "holders": 1200, "avgLots": 4.17,
+                       "big400Pct": 45.0, "big400": 5, "big1000": 2, "big1000Pct": 30.0}]
+        new_2330 = [{"date": "2026-10-16", "lots": 25932365, "holders": 3383316, "avgLots": 7.66,
+                     "big400Pct": 86.84, "big400": 2600, "big1000": 1467, "big1000Pct": 84.09}]
+        prev_map = {"9988": {"holders": prior_9988}, "2330": {}}
+        with patch.object(files, "load_previous", side_effect=lambda c: prev_map[c]):
+            s_del = fs.build_stock("9988", "下市股", days, market, tracked=False, tdcc_holders=None)
+            s_act = fs.build_stock("2330", "台積電", days, market, tracked=False, tdcc_holders=new_2330)
         self.assertTrue(s_del["delisted"])
         self.assertFalse(s_act["delisted"])
-        self.assertEqual(calls[0][:2], ("9988", True))
-        self.assertIsNone(calls[0][2])
-        self.assertEqual(calls[1][:2], ("2330", False))
-        self.assertIsNotNone(calls[1][2])
+        self.assertEqual(s_del["holders"], prior_9988)
+        self.assertEqual(s_act["holders"], new_2330)
 
     def test_sell_streak_and_short_history(self):
         s = self.stock(n=3)

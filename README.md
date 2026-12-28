@@ -60,7 +60,7 @@ scripts/daily_update.sh --margin-only --bundle --deploy --export   # 21:00（mar
 
 CI 不等進行中的 `update.yml`，兩邊靠 `scripts/ci.sh` 避免互相蓋掉：`update.yml` 部署前先換成 main 上最新且測試通過的程式；資料推上 R2 後，若期間 CI 也在 main 跑過，就再觸發一次 `ci.yml`，以新程式加新資料重新部署。找不到測試通過的程式時 `update.yml` 自己不部署，資料照樣推上 R2，改由 `ci.yml` 測試通過後發布。
 
-為避開 GitHub Actions `schedule` 尖峰延遲與漏跑，排程由 `worker/` 內的 Cloudflare Worker Cron Trigger（`tw-stock-flow-cron`，週一至五 UTC 11:00 / 13:00，即台北 19:00 / 21:00；另於週六台北 12:00 跑一次 `full`，把每週集保股東頁的整批重抓移出週一）呼叫 GitHub API 觸發 `workflow_dispatch`：
+為避開 GitHub Actions `schedule` 尖峰延遲與漏跑，排程由 `worker/` 內的 Cloudflare Worker Cron Trigger（`tw-stock-flow-cron`，週一至五 UTC 11:00 / 13:00，即台北 19:00 / 21:00；另於週六台北 12:00 跑一次 `full`，更新每週集保股權分散開放資料並重算全市場回測）呼叫 GitHub API 觸發 `workflow_dispatch`：
 
 ```bash
 cd worker
@@ -93,7 +93,7 @@ DAILY_DATA_DIR=~/daily-data python3 pipeline/export_daily.py --days 7  # 回補�
 | 個股估值（本益比、淨值比、殖利率） | TWSE（`BWIBBU_d`）、TPEx（`peQryDate`） | 日（全市場） | `2017-01-03` |
 | 注意股、處置股 | TWSE（`announcement/notice`、`punish`）、TPEx（`bulletin/attention`、`disposal`） | 日（按月快取，每日重抓當月） | `2017-01-03` |
 | 除權息、分割與減資 | TWSE（`TWT49U`、`TWT49UDetail`、分割 / 減資）、TPEx（`exDailyQ`、`revivt`）；其餘分割以當日公布的參考價還原（TWSE `MI_INDEX` / `TWT84U`、TPEx `otc`） | 日（全市場） | `2017-01` 起 |
-| 集保股東與大戶（>400 / >1000 張） | [神秘金字塔](https://norway.twsthr.info/) | 週（全市場） | `2023-09-08`（來源提供約近 170 週） |
+| 集保股東與大戶（>400 / >1000 張） | [臺灣集中保管結算所（TDCC 開放資料 `1-5`）](https://opendata.tdcc.com.tw/getOD.ashx?id=1-5) | 週（全市場單檔 CSV，增量留存） | `2023-09-08`（既有歷史週檔保留，每週六增量併入） |
 | 主力與券商分點前 15 名 | [富邦 e-Broker](https://fubon-ebrokerdj.fbs.com.tw/) | 日（觀察清單 + 前 450 名） | 近 12 個月（舊快取保留最早至 `2024-11-01`；5/20 日表僅最新交易日） |
 | 重大訊息、月營收 | 證交所 / 櫃買中心 OpenAPI（`t187ap04`、`t187ap05`） | 每日併入 | 月營收近 2 個月、重訊近 60 天 |
 

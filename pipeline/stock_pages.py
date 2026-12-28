@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
 """
-Third-party pages for fetch_stocks.py: weekly shareholder distribution
-(norway.twsthr.info) and broker tables / main force (fubon-ebrokerdj, "DJ").
+Third-party pages and datasets for fetch_stocks.py: weekly shareholder
+distribution from TDCC official Open Data CSV (opendata.tdcc.com.tw, "TDCC")
+and broker tables / main force (fubon-ebrokerdj, "DJ").
 
-These are HTML pages, not JSON APIs: fetch_page() caches the raw body and the
-parsers below pull the tables out of it. Broker pages cost one request per
+DJ broker tables are HTML pages: fetch_page() caches the raw body and
+parse_brokers() pulls the table out of it. Broker pages cost one request per
 stock per session, so only the tracked stocks get them.
 
-Note: Chinese string literals below are matched against page content
+TDCC shareholder distribution is a single whole-market weekly CSV (~2.4 MB,
+covering all TWSE/TPEx/emerging securities). fetch_tdcc_holders() downloads it
+at most once per week, parses it into compact weekly snapshots under
+raw/TDCC/<YYYY-MM-DD>.json, and returns accumulated weekly rows per stock so
+--rebuild works offline and merge_holders() preserves all prior history.
+
+Note: Chinese string literals below are matched against upstream content
 (column headers, labels). They are data and must not be translated.
 """
 
+import csv
 import html
+import io
 import json
 import os
 import re
@@ -20,6 +29,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 import requests
 
@@ -37,15 +47,25 @@ DJ_SLEEP, DJ_SLEEP_MAX, DJ_RECOVER = 0.8, 3.2, 200
 DJ_BACKOFF_COOLDOWN = 5.0
 _dj = {"sleep": DJ_SLEEP, "ok": 0, "backed_off_at": 0.0}
 
-# Weekly TDCC shareholder pages (norway.twsthr.info) refresh ~2,400 stocks
-# every Saturday; prefetch_holders() warms stale pages with HOLDERS_WORKERS
-# concurrent workers, adaptive backoff, and a consecutive-failure circuit
-# breaker so an outage does not block the whole run.
-HOLDERS_WORKERS = 3
-HOLDERS_SLEEP, HOLDERS_SLEEP_MAX, HOLDERS_RECOVER = 1.0, 4.0, 200
-HOLDERS_OFFLINE_AFTER = 10
-_holders = {"sleep": HOLDERS_SLEEP, "ok": 0, "backed_off_at": 0.0,
-            "fail_streak": 0, "offline": False}
+# Official TDCC Open Data 1-5 (集保戶股權分散表): one whole-market CSV per week.
+# Primary endpoint responds in <1s; smart.tdcc.com.tw is kept as a fallback.
+TDCC_DIR = "TDCC"
+TDCC_URLS = (
+    "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5",
+    "https://smart.tdcc.com.tw/opendata/getOD.ashx?id=1-5",
+)
+TDCC_TIMEOUT = 45
+TDCC_MIN_HOLDERS = 100
+TDCC_SNAPSHOT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
+
+# Uniform holder row key order for TWPack.packRows (matches existing stock files
+# so historical rows and new TDCC rows share the exact same Object.keys order).
+HOLDER_KEYS = (
+    "date", "lots", "holders", "avgLots",
+    "big400Pct", "big400", "big1000", "big1000Pct",
+)
+_HOLDER_VAL_KEYS = HOLDER_KEYS[1:]
+_TWO_PLACES = Decimal("0.01")
 
 _dj_lock = threading.Lock()
 _dj_tls = threading.local()
@@ -150,7 +170,6 @@ def _save_broker_day(code, d, compact):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         fd.write_atomic(path, json.dumps(store, ensure_ascii=False, separators=(",", ":")))
 
-HOLDERS_URL = "https://norway.twsthr.info/StockHolders.aspx?stock={code}"
 DJ_BASE = "https://fubon-ebrokerdj.fbs.com.tw"
 # zco_<code>_N.djhtm is a window as of the latest session, N from the page's own
 # <select name="D">: 2 = 5 days, 4 = 20. Only these are fetched: the one-day
@@ -185,10 +204,6 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             return cached.get("body")
     if rebuild_only:
         return None
-    if source == "TWSTHR":
-        with _dj_lock:
-            if _holders.get("offline"):
-                return cached.get("body") if cached else None
 
     sess = getattr(_dj_tls, "session", None) or fd.SESSION
     delay, last_err = 2.0, None
@@ -210,16 +225,6 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
                         print(f"  .. DJ pacing back to {_dj['sleep']:.1f}s",
                               file=sys.stderr, flush=True)
                     pause = _dj["sleep"]
-            elif source == "TWSTHR":
-                with _dj_lock:
-                    _holders["ok"] += 1
-                    _holders["fail_streak"] = 0
-                    if _holders["ok"] >= HOLDERS_RECOVER and _holders["sleep"] > HOLDERS_SLEEP:
-                        _holders["sleep"], _holders["ok"] = (
-                            max(_holders["sleep"] / 2, HOLDERS_SLEEP), 0)
-                        print(f"  .. TWSTHR pacing back to {_holders['sleep']:.1f}s",
-                              file=sys.stderr, flush=True)
-                    pause = _holders["sleep"]
             else:
                 pause = fd.SLEEP_BASE
             time.sleep(pause)
@@ -237,26 +242,9 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
                         _dj["backed_off_at"] = now
                         print(f"  .. {source} {key}: {e}; DJ pacing now {_dj['sleep']:.1f}s",
                               file=sys.stderr, flush=True)
-                elif source == "TWSTHR":
-                    _holders["ok"] = 0
-                    if (_holders["sleep"] < HOLDERS_SLEEP_MAX
-                            and now - _holders.get("backed_off_at", 0.0) >= DJ_BACKOFF_COOLDOWN):
-                        _holders["sleep"] = min(_holders["sleep"] * 2, HOLDERS_SLEEP_MAX)
-                        _holders["backed_off_at"] = now
-                        print(f"  .. {source} {key}: {e}; TWSTHR pacing now {_holders['sleep']:.1f}s",
-                              file=sys.stderr, flush=True)
             if attempt < fd.MAX_RETRIES - 1:
                 time.sleep(delay)
                 delay *= 2
-    if source == "TWSTHR":
-        with _dj_lock:
-            _holders["fail_streak"] = _holders.get("fail_streak", 0) + 1
-            if (_holders["fail_streak"] >= HOLDERS_OFFLINE_AFTER
-                    and not _holders.get("offline")):
-                _holders["offline"] = True
-                print(f"  !! TWSTHR offline after {_holders['fail_streak']} consecutive "
-                      "failures; falling back to cached copies for this run",
-                      file=sys.stderr, flush=True)
     print(f"  !! {source} {key} failed: {last_err}", file=sys.stderr)
     return cached.get("body") if cached else None
 
@@ -277,53 +265,238 @@ def html_rows(body):
     return out
 
 
-# Header text (whitespace removed) -> output key
-HOLDER_COLS = {
-    "資料日期": "date",
-    "集保總張數": "lots",
-    "總股東人數": "holders",
-    "平均張數/人": "avgLots",
-    ">400張大股東持有百分比": "big400Pct",
-    ">400張大股東人數": "big400",
-    ">1000張人數": "big1000",
-    ">1000張大股東持有百分比": "big1000Pct",
-}
+def _round_half_up_2(num, den):
+    """Exact Decimal ROUND_HALF_UP to 2 decimal places for ratio num / den."""
+    return float((Decimal(num) / Decimal(den)).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP))
 
 
-def parse_holders(body):
+def normalize_holder_row(r):
+    """Return a holder row with identical HOLDER_KEYS order for TWPack.packRows."""
+    return {k: r.get(k) for k in HOLDER_KEYS}
+
+
+def merge_holders(existing, incoming):
     """
-    twsthr StockHolders page -> weekly rows, oldest first:
-    {date, lots, holders, avgLots, big400, big400Pct, big1000, big1000Pct}.
-    lots is the depository's total (集保總張數): the shares outstanding, in lots.
-
-    A row with a handful of holders is the depository's placeholder in the
-    week of a share split or capital reduction (2327 shows 1 holder owning
-    100%); it is dropped rather than plotted as a cliff.
+    Merge existing historical holder rows (e.g. prev["holders"]) with new TDCC
+    weekly snapshot rows. Preserves all prior weeks intact, updates matching
+    dates idempotently with incoming TDCC rows, normalizes key order for
+    TWPack.packRows, and returns rows sorted oldest-first by date.
     """
-    if not body:
-        return []
-    m = re.search(r"id='Details'.*?</table>", body, flags=re.S)
-    rows = html_rows(m.group(0) if m else body)
-    idx = None
-    out = []
-    for cells in rows:
-        keys = [re.sub(r"\s+", "", c) for c in cells]
-        if "資料日期" in keys:
-            idx = {HOLDER_COLS[k]: i for i, k in enumerate(keys) if k in HOLDER_COLS}
+    by_date = {}
+    for r in existing or ():
+        if isinstance(r, dict) and r.get("date"):
+            by_date[r["date"]] = normalize_holder_row(r)
+    for r in incoming or ():
+        if isinstance(r, dict) and r.get("date"):
+            by_date[r["date"]] = normalize_holder_row(r)
+    return [by_date[d] for d in sorted(by_date)]
+
+
+def parse_tdcc_csv(body):
+    """
+    Parse TDCC Open Data 1-5 CSV into `(snap_date, {code: holder_row})`.
+
+    Expected headers: 資料日期, 證券代號, 持股分級, 人數, 股數 (and 占集保庫存數比例%,
+    which is intentionally ignored because TDCC truncates per-level percentages
+    to 2 decimals). Levels 12..15 are >400 lots, level 15 is >1000 lots,
+    level 16 is the depository adjustment (excluded from level 17 headcount and
+    already netted into level 17 shares), and level 17 is the authoritative total.
+
+    Drops placeholder rows with < TDCC_MIN_HOLDERS holders or <= 0 total shares
+    (e.g. split / capital-reduction weeks where TDCC briefly reports 1 holder).
+    Returns `(None, {})` on empty, HTML, or unrecognized input.
+    """
+    if not body or not isinstance(body, str):
+        return None, {}
+    text = body.lstrip("\ufeff")
+    reader = csv.reader(io.StringIO(text))
+    header = None
+    for row in reader:
+        if any(cell.strip() for cell in row):
+            header = [re.sub(r"\s+", "", cell) for cell in row]
+            break
+    if not header:
+        return None, {}
+    req = ("資料日期", "證券代號", "持股分級", "人數", "股數")
+    col = {name: header.index(name) for name in req if name in header}
+    if len(col) != len(req):
+        return None, {}
+    i_date, i_code, i_lvl = col["資料日期"], col["證券代號"], col["持股分級"]
+    i_ppl, i_sh = col["人數"], col["股數"]
+    need = max(col.values()) + 1
+
+    grouped = {}
+    for row in reader:
+        if len(row) < need:
             continue
-        if idx is None or "date" not in idx or len(cells) <= max(idx.values()):
+        iso_date = fd.parse_twse_date(row[i_date].strip())
+        code = row[i_code].strip()
+        if not iso_date or not code:
             continue
-        raw = re.sub(r"\D", "", cells[idx["date"]])
-        if not re.fullmatch(r"\d{8}", raw):
+        try:
+            lvl = int(row[i_lvl].strip())
+            ppl = int(row[i_ppl].strip().replace(",", ""))
+            sh = int(row[i_sh].strip().replace(",", ""))
+        except ValueError:
             continue
-        rec = {"date": fd.parse_twse_date(raw)}
-        for k, i in idx.items():
-            if k != "date":
-                rec[k] = fd.parse_num(cells[i])
-        if rec.get("holders") is None or rec["holders"] < 100:
+        grouped.setdefault(iso_date, {}).setdefault(code, {})[lvl] = (ppl, sh)
+
+    if not grouped:
+        return None, {}
+    snap_date = max(grouped)
+    out = {}
+    for code, levels in grouped[snap_date].items():
+        if 17 not in levels:
             continue
-        out.append(rec)
-    return sorted(out, key=lambda r: r["date"])
+        holders, total_shares = levels[17]
+        if holders < TDCC_MIN_HOLDERS or total_shares <= 0:
+            continue
+        big400 = sum(levels[k][0] for k in (12, 13, 14, 15) if k in levels)
+        big400_shares = sum(levels[k][1] for k in (12, 13, 14, 15) if k in levels)
+        big1000, big1000_shares = levels.get(15, (0, 0))
+        if big400 < 0 or big400_shares < 0 or big1000 < 0 or big1000_shares < 0:
+            continue
+        out[code] = {
+            "date": snap_date,
+            "lots": (total_shares + 500) // 1000,
+            "holders": holders,
+            "avgLots": _round_half_up_2(total_shares, 1000 * holders),
+            "big400Pct": _round_half_up_2(big400_shares * 100, total_shares),
+            "big400": big400,
+            "big1000": big1000,
+            "big1000Pct": _round_half_up_2(big1000_shares * 100, total_shares),
+        }
+    if not out:
+        return None, {}
+    return snap_date, out
+
+
+def _compact_holder_row(r):
+    return [r.get(k) for k in _HOLDER_VAL_KEYS]
+
+
+def _expand_holder_row(d, raw):
+    if isinstance(raw, dict):
+        return normalize_holder_row({**raw, "date": d})
+    if isinstance(raw, list) and len(raw) == len(_HOLDER_VAL_KEYS):
+        rec = {"date": d}
+        for k, v in zip(_HOLDER_VAL_KEYS, raw):
+            rec[k] = v
+        return rec
+    return None
+
+
+def _tdcc_dir():
+    return os.path.join(fd.RAW_DIR, TDCC_DIR)
+
+
+def _read_tdcc_snapshots():
+    """
+    Read all cached weekly TDCC snapshots from raw/TDCC/<YYYY-MM-DD>.json.
+    Returns (snapshots_by_date, latest_fetched_on) where snapshots_by_date maps
+    ISO date -> {code: compact_or_dict_row}.
+    """
+    d = _tdcc_dir()
+    if not os.path.isdir(d):
+        return {}, None
+    snapshots = {}
+    latest_fetched = None
+    for name in sorted(os.listdir(d)):
+        if not TDCC_SNAPSHOT_RE.fullmatch(name):
+            continue
+        payload = fd.read_cache(os.path.join(d, name))
+        if not payload:
+            continue
+        snap_date = payload.get("date") or name[:-5]
+        rows = payload.get("rows")
+        if not isinstance(rows, dict) or not rows:
+            continue
+        snapshots[snap_date] = rows
+        fetched_on = payload.get("_fetchedOn") or ""
+        if fetched_on and (latest_fetched is None or fetched_on > latest_fetched):
+            latest_fetched = fetched_on
+    return snapshots, latest_fetched
+
+
+def _download_tdcc_csv(urls=TDCC_URLS):
+    """Download the official TDCC Open Data 1-5 CSV, trying fallback URLs on failure."""
+    headers = {"Accept": "text/csv, */*;q=0.8", "Referer": "https://www.tdcc.com.tw/"}
+    last_err = None
+    for url in urls:
+        delay = 2.0
+        for attempt in range(fd.MAX_RETRIES):
+            try:
+                fd._stat_inc("requests")
+                r = fd.SESSION.get(url, timeout=TDCC_TIMEOUT, headers=headers)
+                r.raise_for_status()
+                cl = r.headers.get("Content-Length")
+                if cl and cl.isdigit() and len(r.content) < int(cl):
+                    raise OSError(f"truncated TDCC CSV ({len(r.content)}/{cl} bytes)")
+                body = r.content.decode("utf-8-sig", errors="replace")
+                snap_date, parsed = parse_tdcc_csv(body)
+                if not snap_date or not parsed:
+                    raise ValueError("unrecognized or empty TDCC CSV response")
+                return snap_date, parsed, url
+            except Exception as e:  # noqa: BLE001 - retry across transient errors and fallback URL
+                last_err = e
+                fd._stat_inc("retries")
+                if attempt < fd.MAX_RETRIES - 1:
+                    time.sleep(delay)
+                    delay *= 2
+    print(f"  !! TDCC Open Data fetch failed: {last_err}", file=sys.stderr, flush=True)
+    return None, {}, None
+
+
+def fetch_tdcc_holders(rebuild_only=False, fresh_since=None, today=None, urls=TDCC_URLS):
+    """
+    Ensure this week's official TDCC Open Data 1-5 CSV snapshot is cached under
+    raw/TDCC/<YYYY-MM-DD>.json (at most one whole-market download per week),
+    then return `{code: [holder_row, ...]}` accumulated across all cached weekly
+    snapshots, oldest-first.
+
+    With `rebuild_only=True`, issues zero network requests and loads strictly
+    from cached snapshots on disk. On network or parse failure, preserves all
+    existing cached snapshots untouched and returns them as fallback.
+    """
+    today = today or date.today()
+    today_iso = today.isoformat()
+    cutoff = fresh_since or holders_fresh_since(today)
+    week_start = (date.fromisoformat(cutoff) - timedelta(days=6)).isoformat()
+
+    snapshots, latest_fetched = _read_tdcc_snapshots()
+    latest_snap = max(snapshots) if snapshots else None
+
+    is_fresh = (
+        (latest_snap is not None and latest_snap >= week_start)
+        or (latest_fetched is not None and latest_fetched >= today_iso)
+    )
+    if rebuild_only or is_fresh:
+        if snapshots:
+            fd._stat_inc("cache_hits")
+    else:
+        snap_date, parsed, used_url = _download_tdcc_csv(urls=urls)
+        if snap_date and parsed:
+            compact_rows = {code: _compact_holder_row(rec) for code, rec in parsed.items()}
+            out_dir = _tdcc_dir()
+            os.makedirs(out_dir, exist_ok=True)
+            path = os.path.join(out_dir, f"{snap_date}.json")
+            payload = {
+                "_fetchedOn": today_iso,
+                "date": snap_date,
+                "url": used_url,
+                "rows": compact_rows,
+            }
+            fd.write_atomic(path, json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+            snapshots[snap_date] = compact_rows
+            print(f"  [TDCC] {snap_date}: {len(compact_rows)} securities cached", flush=True)
+
+    by_code = {}
+    for snap_date in sorted(snapshots):
+        for code, raw in snapshots[snap_date].items():
+            rec = _expand_holder_row(snap_date, raw)
+            if rec is not None:
+                by_code.setdefault(code, []).append(rec)
+    return by_code
 
 
 def parse_brokers(body):
@@ -532,71 +705,6 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
             for kind, code, _arg in batch:
                 if kind == "day":
                     release_broker_store(code)
-    return total
-
-
-def prefetch_holders(codes, workers=HOLDERS_WORKERS, fresh_since=None, permanent_codes=None):
-    """
-    Concurrently refresh stale or missing weekly TDCC shareholder pages
-    (raw/TWSTHR/<code>.json) ahead of build_stock(). On weekdays all pages
-    fetched since Saturday are already fresh so this returns 0 immediately;
-    on Saturday it cuts the ~2,400-stock crawl from ~75 min to ~20 min.
-
-    Codes in `permanent_codes` (e.g. delisted stocks) are treated as permanent
-    once any cached copy exists, matching build_stock()'s rule. Stops early if
-    the TWSTHR circuit breaker trips (`_holders["offline"]`).
-    """
-    if not codes:
-        return 0
-    cutoff = fresh_since or holders_fresh_since()
-    perm_set = set(permanent_codes or ())
-    stale = []
-    seen = set()
-    for code in codes:
-        if code in seen:
-            continue
-        seen.add(code)
-        is_perm = code in perm_set
-        cp = os.path.join(fd.RAW_DIR, "TWSTHR", f"{code}.json")
-        cached = fd.read_cache(cp) if os.path.exists(cp) else None
-        if is_perm:
-            if cached is None:
-                stale.append((code, True))
-        elif not (cached and (cached.get("_fetchedOn") or "") >= cutoff):
-            stale.append((code, False))
-
-    total = len(stale)
-    if not total:
-        return 0
-    print(f"  prefetching {total} TWSTHR shareholder page(s) with {workers} worker(s)", flush=True)
-    t0 = time.monotonic()
-
-    def _run(item):
-        code, is_perm = item
-        with _dj_lock:
-            if _holders.get("offline"):
-                return
-        _worker_session()
-        fetch_page("TWSTHR", code, HOLDERS_URL.format(code=code), "utf-8",
-                   permanent=is_perm, fresh_since=None if is_perm else cutoff)
-
-    done = 0
-    batch_size = 600
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        for start in range(0, total, batch_size):
-            with _dj_lock:
-                if _holders.get("offline"):
-                    break
-            futs = [ex.submit(_run, item) for item in stale[start:start + batch_size]]
-            for f in as_completed(futs):
-                try:
-                    f.result()
-                except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
-                    print(f"  !! TWSTHR prefetch failed: {e}", file=sys.stderr, flush=True)
-                done += 1
-                if done % 300 == 0 or done == total:
-                    print(f"    TWSTHR prefetch {done}/{total} ({(time.monotonic() - t0) / 60:.1f} min)",
-                          flush=True)
     return total
 
 

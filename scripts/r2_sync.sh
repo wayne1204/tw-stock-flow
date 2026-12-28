@@ -49,7 +49,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --margin)
       # Margin-only runs never touch broker or shareholder raw caches.
-      EXTRA_FILTERS+=(--exclude 'raw/DJ_ZCO_DAY/**' --exclude 'raw/DJ_ZCO_DAYS/**' --exclude 'raw/DJ_ZCO/**' --exclude 'raw/TWSTHR/**')
+      EXTRA_FILTERS+=(--exclude 'raw/DJ_ZCO_DAY/**' --exclude 'raw/DJ_ZCO_DAYS/**' --exclude 'raw/DJ_ZCO/**' --exclude 'raw/TDCC/**')
       shift
       ;;
     --remote-size) REMOTE_SIZE=1; shift ;;

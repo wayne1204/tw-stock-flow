@@ -107,7 +107,7 @@ Each test name starts with its commit.
 | 1d835ed | Market cap uses `sharesRatio`; baselines carry no t |
 | afff036 | An empty event detail is asked again |
 | 05bbd15 | `--build-only` needs only the standard library |
-| ed304d3 | A broker store is never lost; TWSTHR breaker; delisted pages kept; empty stores wipe nothing |
+| ed304d3 | A broker store is never lost; TDCC merge preserves history & bad replies wipe nothing; empty stores wipe nothing |
 | 2b5ed9b, c524405 | Notices merge, dispositions keep the latest, a glitch never replaces a month; every interval from 1 to 99 |
 | f06f2fb | Disposition bands are disjoint and cover exactly the disposed sessions |
 | 665904f | A warmed-up history has a ratio from its first session |

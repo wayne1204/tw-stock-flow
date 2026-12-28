@@ -90,6 +90,8 @@ module.exports = {
     t.ok("r2_sync.sh uses local size only under GitHub Actions on weekdays and excludes untouched raw caches on --margin",
       r2Sh.includes('GITHUB_ACTIONS:-') &&
       r2Sh.includes("--exclude 'raw/DJ_ZCO_DAYS/**'") &&
+      r2Sh.includes("--exclude 'raw/TDCC/**'") &&
+      !r2Sh.includes("TWSTHR") &&
       r2Sh.includes("--exclude '*.corrupt*'"));
     const mopsIdx = cronSh.indexOf("pipeline/fetch_announcements.py");
     const exportIdx = cronSh.indexOf("if (( DO_EXPORT ))");

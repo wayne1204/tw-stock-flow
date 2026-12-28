@@ -8,8 +8,8 @@
 
 // Keys must match worker/wrangler.toml exactly. Cloudflare counts 1 = Sunday,
 // so day names are used: "1-5" would mean Sun-Thu and skip Fridays.
-// Saturday's full run refetches every stock's weekly shareholder page
-// (stock_pages.holders_fresh_since), which would otherwise land on Monday's.
+// Saturday's full run downloads the weekly TDCC shareholder distribution CSV
+// (stock_pages.holders_fresh_since) and rebuilds the market backtest.
 export const CRON_TO_RUN = Object.freeze({
   "30 7 * * MON-FRI": "market",
   "0 11 * * MON-FRI": "full",
