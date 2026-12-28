@@ -17,7 +17,7 @@
     return;
   }
 
-  const { has, nf, sgn, cls, fd, updatedAt, esc, segHandler, initTheme, staleNote, TIERS, capRanks } = window.TWF;
+  const { has, nf, sgn, cls, fd, updatedAt, esc, segHandler, initTheme, staleNote, stockUrl, TIERS, capRanks } = window.TWF;
 
   // Rows arrive as arrays under a shared header; name the fields once.
   const ROWS = D.rows.map(a => {
@@ -359,7 +359,7 @@
         has(r.notice) && !has(r.punish) && r.warnDispose !== 1
           ? `<span class="tag tag-notice" title="最新交易日列為注意股">${esc(noticeTxt)}</span>` : ''
       ].filter(Boolean).join('');
-      return `<tr><td class="stk"><a href="stock.html#${encodeURIComponent(r.code)}">` +
+      return `<tr><td class="stk"><a href="${stockUrl(r.code)}">` +
         `<span class="rk">${i + 1}</span><span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
         (tags ? `<span class="tags">${tags}</span>` : '') +
         '</a></td>' +

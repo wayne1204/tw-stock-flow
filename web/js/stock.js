@@ -10,7 +10,7 @@
   // Palette (refilled on a theme change; renderers read COLORS at draw time)
   // and formatting come from js/common.js.
   const { barWidth, COLORS, alpha, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
-          segHandler: seg, initTheme, staleNote, touchPan, updatedAt } = window.TWF;
+          segHandler: seg, initTheme, staleNote, touchPan, updatedAt, stockUrl, stockCodeFromLocation } = window.TWF;
   const colorOf = v => !has(v) ? COLORS.ink2 : v>=0 ? COLORS.up : COLORS.down;
   const gap = v => has(v) ? v : '-';          // '-' renders as a gap in ECharts
   const sumOf = vs => { const xs = vs.filter(has); return xs.length ? xs.reduce((a,b)=>a+b,0) : null; };
@@ -175,7 +175,15 @@
     const entry = LIST.find(s => s.code === code);
     if(entry){ q.value = label(entry); lastPickedValue = q.value; }
     else lastPickedValue = null;
-    history.replaceState(null, '', '#'+code);
+    const nextUrl = stockUrl(code);
+    if(nextUrl.startsWith('/stock/') && !document.querySelector('base[href]')){
+      const base = document.createElement('base');
+      base.href = '/';
+      document.head.prepend(base);
+    }
+    try { history.replaceState(null, '', nextUrl); } catch {
+      try { history.replaceState(null, '', '#' + encodeURIComponent(code)); } catch {}
+    }
     show(code);
   }
   function submitSearch(){
@@ -1246,7 +1254,24 @@
       q.value = label(entry || stock);
       renderChips(); syncFav();
       document.getElementById('title').textContent = `${stock.code} ${stock.name}`;
-      document.title = `${stock.code} ${stock.name} · 台股籌碼透鏡`;
+      document.title = `${stock.code} ${stock.name} 籌碼分析：三大法人、融資維持率、集保大戶與分點 · 台股籌碼透鏡`;
+      const descText = `${stock.code} ${stock.name}（${mkt(stock)}）最新個股籌碼分析：日K/週K走勢、三大法人買賣超、主力券商分點進出、集保大戶持股（>400張/>1000張）、融資餘額與維持率、當沖比與月營收重訊。`;
+      let descMeta = document.querySelector('meta[name="description"]');
+      if(!descMeta){
+        descMeta = document.createElement('meta');
+        descMeta.setAttribute('name', 'description');
+        document.head.appendChild(descMeta);
+      }
+      descMeta.setAttribute('content', descText);
+      const canonOrigin = (location.protocol === 'https:' && location.origin && location.origin !== 'null')
+        ? location.origin : 'https://tw-stock-flow.pages.dev';
+      let canonLink = document.querySelector('link[rel="canonical"]');
+      if(!canonLink){
+        canonLink = document.createElement('link');
+        canonLink.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonLink);
+      }
+      canonLink.setAttribute('href', `${canonOrigin}/stock/${encodeURIComponent(stock.code)}`);
       const upd = updatedAt(stock.generatedAt);
       document.getElementById('meta').textContent =
         `${mkt(stock)}${stock.sector ? ' · ' + stock.sector : ''}${capNote(entry)}${upd ? ' · ' + upd : ''}` +
@@ -1465,10 +1490,12 @@
     renderChart();
     if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
   }
-  window.addEventListener('hashchange', ()=>{
-    const c = location.hash.slice(1);
+  function syncFromLocation(){
+    const c = stockCodeFromLocation();
     if(c && (!S || c !== S.stock.code) && LIST.some(s=>s.code===c)) show(c);
-  });
+  }
+  window.addEventListener('hashchange', syncFromLocation);
+  window.addEventListener('popstate', syncFromLocation);
   let resizeT;
   window.addEventListener('resize', ()=>{
     clearTimeout(resizeT);
@@ -1938,7 +1965,7 @@
   });
   initAccount();
 
-  const want = location.hash.slice(1);
+  const want = stockCodeFromLocation();
   const has_ = c => LIST.some(s=>s.code===c);
   show(has_(want) ? want : has_(DEFAULT_CODE) ? DEFAULT_CODE : LIST[0].code);
 })();

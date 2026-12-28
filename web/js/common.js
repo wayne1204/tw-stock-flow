@@ -250,9 +250,31 @@
   // slot, or fixed when there are too few days to fill the chart.
   const barWidth = n => n < 20 ? 12 : '70%';
 
+  // Stock page URLs: clean /stock/<code> paths when deployed over HTTPS (or
+  // already under /stock/), falling back to stock.html#<code> over file://,
+  // local http.server and jsdom tests.
+  const STOCK_PATH_RE = /^\/stock\/([0-9]{4,6}[A-Z]?)\/?$/i;
+  function stockUrl(code, loc){
+    const c = encodeURIComponent(String(code || ''));
+    const l = loc || (typeof location !== 'undefined' ? location : null);
+    const usePath = !!(l && (l.protocol === 'https:' || (typeof l.pathname === 'string' && l.pathname.startsWith('/stock/'))));
+    return usePath ? `/stock/${c}` : `stock.html#${c}`;
+  }
+  function stockCodeFromLocation(loc){
+    const l = loc || (typeof location !== 'undefined' ? location : null);
+    if(!l) return '';
+    if(typeof l.pathname === 'string'){
+      const m = STOCK_PATH_RE.exec(l.pathname);
+      if(m) return m[1].toUpperCase();
+    }
+    const raw = typeof l.hash === 'string' ? l.hash.slice(1).trim() : '';
+    if(!raw) return '';
+    try { return decodeURIComponent(raw); } catch { return raw; }
+  }
+
   window.TWF = { barWidth, C, alpha, COLORS, BAND, readColors, CHART_FONT, chartTooltip, axisPointerLabel,
                  has, nf, sgn, yi, sgnYi, fd, updatedAt, pct, cls, esc,
                  isNarrow, isCoarse, reducedMotion, scrollOpts, segHandler, initTheme, showNoData, staleNote, touchPan,
-                 whenCharts, chartsReady,
+                 whenCharts, chartsReady, stockUrl, stockCodeFromLocation,
                  TIERS, tierOfRank, capRanks, capText };
 })();

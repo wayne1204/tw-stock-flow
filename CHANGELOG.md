@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.10.1 — 2026-12-29
+
+- Declutter mobile layouts across all 7 pages with progressive disclosure, compact controls, and mobile-default collapsed KPI detail sheet (`31e854c`)
+- Add dynamic `/stock/:code` SEO routing via Cloudflare Pages Function (`functions/stock/[code].js`) with per-stock `<title>`, meta description, canonical URL, Open Graph/Twitter tags, `<base href="/">` injection, and graceful fallback
+- Add dynamic `/sitemap.xml` (`functions/sitemap.xml.js`), `web/robots.txt`, structured JSON-LD + targeted SEO keywords across all 7 pages, and `TWF.stockUrl` / `TWF.stockCodeFromLocation` helpers preserving `file://` and localhost hash compatibility
+
 ## v1.10.0 — 2026-12-28
 
 - Rebrand site to 台股籌碼透鏡 with a unified optical-lens icon across all 7 pages and an institutional quant opening pop-up modal on 大盤今日

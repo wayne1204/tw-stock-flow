@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, CHART_FONT, chartTooltip, isNarrow } = window.TWF;
+  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, CHART_FONT, chartTooltip, isNarrow, stockUrl } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   const rows = window.TAIEX_DATA;
@@ -350,7 +350,7 @@
     ];
     document.getElementById('focus-grid').innerHTML = lists.map(l => {
       const body = l.top.length ? l.top.map(r =>
-        `<a class="focus-row" href="stock.html#${encodeURIComponent(r.code)}">` +
+        `<a class="focus-row" href="${stockUrl(r.code)}">` +
         `<span class="code">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span>` +
         `<span class="chg ${cls(r.chgPct)}">${has(r.chgPct) ? sgn(r.chgPct, 1) + '%' : ''}</span>` +
         `<span class="amt ${cls(r.amt)}">${sgn(r.amt, 1)} 億</span></a>`).join('')

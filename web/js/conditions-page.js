@@ -31,7 +31,7 @@
     return;
   }
 
-  const { COLORS, CHART_FONT, chartTooltip, has, nf, sgn, pct, cls, esc, fd, updatedAt, initTheme, staleNote, scrollOpts } = window.TWF;
+  const { COLORS, CHART_FONT, chartTooltip, has, nf, sgn, pct, cls, esc, fd, updatedAt, initTheme, staleNote, scrollOpts, stockUrl } = window.TWF;
   // The table in use: one look-back window's cells and baselines. Ranges
   // without inline cells (the built page) come from their own file.
   const RANGES = D.ranges && D.ranges.length ? D.ranges
@@ -386,7 +386,7 @@
     if(!stock.code){ stockOut.hidden = true; stockOut.innerHTML = ''; return; }
     stockOut.hidden = false;
     const title = `<div class="sub-head"><h3>${esc(stock.code)} ${esc(stock.name)} · 個股事件</h3>` +
-      `<a class="stock-link" href="stock.html#${encodeURIComponent(stock.code)}">個股籌碼 →</a></div>`;
+      `<a class="stock-link" href="${stockUrl(stock.code)}">個股籌碼 →</a></div>`;
     if(stock.loading){ stockOut.innerHTML = title + '<p class="muted">載入中…</p>'; return; }
     if(stock.err || !stock.p){ stockOut.innerHTML = title + `<p class="muted">${esc(stock.err || '沒有資料。')}</p>`; return; }
     const x = stockEvents(st);
@@ -629,7 +629,7 @@
       `。<b>新</b> = 前一${isWeekly(st) ? '週' : '個交易日'}籌碼條件不符合。僅供觀察，不是買賣訊號。</p>` +
       bar +
       (hits.length ? '<div class="chips">' + hits.slice(0, SHOW).map(r =>
-        `<a class="chip stock" href="stock.html#${encodeURIComponent(r.code)}">` +
+        `<a class="chip stock" href="${stockUrl(r.code)}">` +
         `${isNew(r) ? '<i class="new">新</i>' : ''}<b>${esc(r.code)}</b> ${esc(r.name)}` +
         `<span class="${cls(r.ret5)}">${pct(r.ret5, 1)}</span></a>`).join('') +
         (hits.length > SHOW ? `<span class="muted">…另 ${nf(hits.length - SHOW)} 檔</span>` : '') + '</div>'

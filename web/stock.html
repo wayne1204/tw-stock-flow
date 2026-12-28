@@ -3,7 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>個股籌碼監控 · 台股籌碼透鏡</title>
+<title>個股籌碼分析：日K週K、三大法人、分點主力、集保大戶與融資維持率 · 台股籌碼透鏡</title>
+<meta name="description" content="台股個股籌碼分析工具：提供日K週K走勢、三大法人買賣超、券商分點主力進出、集保大戶持股（&gt;400張/&gt;1000張）、融資餘額與維持率、借券賣出、當沖比、本益比殖利率、月營收與重訊查詢。">
+<meta name="keywords" content="個股籌碼分析,台股個股,日K週K,三大法人買賣超,券商分點主力進出,集保大戶持股,400張大戶,1000張大戶,融資餘額,融資維持率,借券賣出,當沖比,本益比殖利率,月營收重訊">
+<link rel="canonical" href="https://tw-stock-flow.pages.dev/stock">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:site_name" content="台股籌碼透鏡">
+<meta property="og:url" content="https://tw-stock-flow.pages.dev/stock">
+<meta property="og:title" content="個股籌碼分析：日K週K、三大法人、分點主力、集保大戶與融資維持率 · 台股籌碼透鏡">
+<meta property="og:description" content="台股個股籌碼分析工具：提供日K週K走勢、三大法人買賣超、券商分點主力進出、集保大戶持股（&gt;400張/&gt;1000張）、融資餘額與維持率、借券賣出、當沖比、本益比殖利率、月營收與重訊查詢。">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="個股籌碼分析：日K週K、三大法人、分點主力、集保大戶與融資維持率 · 台股籌碼透鏡">
+<meta name="twitter:description" content="台股個股籌碼分析工具：提供日K週K走勢、三大法人買賣超、券商分點主力進出、集保大戶持股（&gt;400張/&gt;1000張）、融資餘額與維持率、借券賣出、當沖比、本益比殖利率、月營收與重訊查詢。">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebApplication","name":"台股籌碼透鏡 — 個股籌碼分析","url":"https://tw-stock-flow.pages.dev/stock","inLanguage":"zh-Hant-TW","applicationCategory":"FinanceApplication","operatingSystem":"Any","isAccessibleForFree":true,"description":"台股個股籌碼分析工具：提供日K週K走勢、三大法人買賣超、券商分點主力進出、集保大戶持股（>400張/>1000張）、融資餘額與維持率、借券賣出、當沖比、本益比殖利率、月營收與重訊查詢。","offers":{"@type":"Offer","price":"0","priceCurrency":"TWD"}}
+</script>
 <!-- Inline so the icon survives file:// and the deploy: an optical lens over chip bars. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a1a19'/%3E%3Crect x='9.8' y='14.5' width='2.4' height='4.8' rx='.8' fill='%231baf7a'/%3E%3Crect x='13.3' y='12' width='2.4' height='7.3' rx='.8' fill='%23e66767'/%3E%3Crect x='16.8' y='9.6' width='2.4' height='9.7' rx='.8' fill='%23e66767'/%3E%3Ccircle cx='14.5' cy='14.5' r='9' fill='none' stroke='%23e5e4dc' stroke-width='2.4'/%3E%3Cpath d='M21.2 21.2L27 27' stroke='%23e5e4dc' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <script>
@@ -15,7 +30,9 @@
 <script>
   // The stock's own file is only asked for once stock.js runs; start it now,
   // next to the scripts. Same code and default as stock.js show().
-  (function(){ var c = location.hash.slice(1) || '2330'; if(!/^[0-9]{4,6}[A-Z]?$/.test(c)) return;
+  (function(){ var m = location.pathname.match(/^\/stock\/([0-9]{4,6}[A-Z]?)\/?$/i);
+    var c = (m ? m[1] : location.hash.slice(1)).toUpperCase() || '2330';
+    if(!/^[0-9]{4,6}[A-Z]?$/.test(c)) return;
     var l = document.createElement('link'); l.rel = 'preload'; l.as = 'script';
     l.href = 'data/stocks/' + c + '.js'; document.head.appendChild(l); })();
 </script>

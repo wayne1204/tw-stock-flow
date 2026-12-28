@@ -12,7 +12,7 @@
   const TWF = window.TWF;
   const {
     COLORS, readColors, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, yi, sgnYi, fd,
-    updatedAt, cls, esc, isNarrow, scrollOpts, segHandler, initTheme, showNoData, staleNote, whenCharts
+    updatedAt, cls, esc, isNarrow, scrollOpts, segHandler, initTheme, showNoData, staleNote, whenCharts, stockUrl
   } = TWF;
 
   const rows = Array.isArray(window.TAIEX_DATA) ? window.TAIEX_DATA : [];
@@ -189,7 +189,7 @@
     const code = String(r.code || "");
     const name = String(r.name || "");
     const otc = r.otc ? '<span class="otc">上櫃</span>' : "";
-    return `<a class="stk-link" href="stock.html#${encodeURIComponent(code)}">` +
+    return `<a class="stk-link" href="${stockUrl(code)}">` +
       `<span class="code">${esc(code)}</span>` +
       `<span class="nm">${esc(name)}</span>${otc}</a>`;
   }
@@ -956,7 +956,7 @@
       const d = params && params.data;
       if (!d) return;
       if (d.code) {
-        window.location.href = "stock.html#" + encodeURIComponent(d.code);
+        window.location.href = stockUrl(d.code);
       } else if (d.sector) {
         state.heatSector = state.heatSector === d.sector ? "all" : d.sector;
         renderHeatmap();
