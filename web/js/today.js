@@ -179,8 +179,19 @@
     const gBreadth = document.getElementById('g-breadth');
     const tBreadth = document.getElementById('t-breadth');
     const br = lastOf(r => has(r.advancing) ? r : null);
+    const mp = window.MARKET_PULSE;
+    const mpb = mp && mp.breadth;
+    const usePulseBreadth = at === newest && mpb && has(mpb.up) && has(mpb.down) &&
+      (!br || (mp.date && mp.date > br.r.date));
     if(gBreadth && tBreadth){
-      if(br){
+      if(usePulseBreadth){
+        const mpLag = mp.date && mp.date !== latestDate
+          ? ` <span class="lag">· 資料日 ${fd(mp.date).slice(5)}</span>` : '';
+        tBreadth.innerHTML = tile('',
+          `<span class="pos">漲 ${nf(mpb.up,0)}</span> / <span class="neg">跌 ${nf(mpb.down,0)}</span>`,
+          `平 ${nf(mpb.flat,0)} · 漲停 ${nf(mpb.limitUp,0)} / 跌停 ${nf(mpb.limitDown,0)} · 中位數 <span class="${cls(mpb.medianPct)}">${sgn(mpb.medianPct,2)}%</span>${mpLag}`);
+        gBreadth.hidden = false;
+      }else if(br){
         const r = br.r;
         tBreadth.innerHTML = tile('',
           `<span class="pos">漲 ${nf(r.advancing,0)}</span> / <span class="neg">跌 ${nf(r.declining,0)}</span>`,
@@ -383,12 +394,41 @@
     box.hidden = false;
   }
 
+  function renderDataDates(){
+    const el = document.getElementById('data-dates');
+    if(!el) return;
+    const latestDateOf = key => {
+      for(let i = N - 1; i >= 0; i--) if(has(rows[i][key])) return rows[i].date;
+      return null;
+    };
+    const parts = [];
+    const add = (label, d, gen) => {
+      if(!d) return;
+      parts.push(`${label} ${fd(d)}` + (gen ? `（${updatedAt(gen)}）` : ''));
+    };
+    add('大盤收盤', latestDateOf('close'), META.generatedAt);
+    add('三大法人', latestDateOf('foreignNetYi'));
+    add('台指期', latestDateOf('foreignTxNetOI'));
+    add('融資融券', latestDateOf('marginBalanceYi'));
+    add('櫃買指數', latestDateOf('tpexClose'));
+    add('當沖／借券', latestDateOf('dayTradePct') || latestDateOf('sblShortBalanceLots'));
+    const mcDays = window.MARGIN_CALL && Array.isArray(window.MARGIN_CALL.days) ? window.MARGIN_CALL.days : [];
+    if(mcDays.length) add('維持率<130%', mcDays[mcDays.length - 1][0]);
+    const pulse = window.MARKET_PULSE;
+    if(pulse && pulse.date) add('漲跌分布', pulse.date, pulse.generatedAt);
+    const F = window.SCREENER_FOCUS || window.ScreenerFocus.pick(window.SCREENER);
+    if(F && F.date) add('籌碼焦點', F.date);
+    el.innerHTML = parts.length ? `<strong>目前資料抓取日</strong>：${parts.join(' · ')}` : '';
+    el.hidden = !parts.length;
+  }
+
   // Reveal before the chart initialises: ECharts measures its container once,
   // and a hidden one measures 0x0.
   document.getElementById('app').hidden = false;
   renderTiles();
   renderBreadthSection();
   renderFocus();
+  renderDataDates();
 
   // Picking a session (date box, its buttons, or a click on the chart) reads
   // the tiles as of that day.

@@ -265,9 +265,9 @@ module.exports = suite("properties — every fixed bug, JavaScript side", async 
   const toml = [...read("worker/wrangler.toml").replace(/#.*/g, "").match(/crons\s*=\s*\[([\s\S]*?)\]/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
   const DAY = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
   const runsOn = (cron, day) => { const [a, b = a] = cron.split(" ")[4].split("-"); return DAY.indexOf(a) <= day && day <= DAY.indexOf(b); };
-  P.everyCase("1b1cb44 every weekday gets a full and a margin run, Saturday a full one, Sunday none", [0, 1, 2, 3, 4, 5, 6], day => {
+  P.everyCase("1b1cb44 every weekday gets market, full and margin runs, Saturday a full one, Sunday none", [0, 1, 2, 3, 4, 5, 6], day => {
     const runs = toml.filter(c => runsOn(c, day)).map(c => CRON_TO_RUN[c]).sort().join();
-    return runs === (day === 0 ? "" : day === 6 ? "full" : "full,margin");
+    return runs === (day === 0 ? "" : day === 6 ? "full" : "full,margin,market");
   });
   P.everyCase("1b1cb44 cron days are names (Cloudflare reads 1 as Sunday)", [...toml, ...Object.keys(CRON_TO_RUN)], c => /^[A-Z]{3}(-[A-Z]{3})?$/.test(c.split(" ")[4]));
 

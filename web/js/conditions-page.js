@@ -54,6 +54,16 @@
 
   const metaEl = document.getElementById('meta');
   if(metaEl) metaEl.textContent = [has(M.stocks) && `${nf(M.stocks)} 檔股票（不含 ETF）`, updatedAt(M.generatedAt)].filter(Boolean).join(' · ');
+  const datesEl = document.getElementById('data-dates');
+  if(datesEl){
+    const span = Array.isArray(M.span) && M.span.length >= 2 ? M.span
+      : (Array.isArray(D.span) && D.span.length >= 2 ? D.span : null);
+    const tail = M.generatedAt ? `（${updatedAt(M.generatedAt)}）` : '';
+    datesEl.innerHTML = span
+      ? `<strong>目前資料抓取日</strong>：回測期間 ${fd(span[0])} – ${fd(span[1])}${tail}`
+      : (M.generatedAt ? `<strong>目前資料抓取日</strong>：${updatedAt(M.generatedAt)}` : '');
+    datesEl.hidden = !datesEl.innerHTML;
+  }
   document.getElementById('app').hidden = false;
   const DIMS = D.dims, SIZES = DIMS.map(d => d.states.length), HS = D.horizons;
   const DAILY = DIMS.map((d, i) => d.weekly ? -1 : i).filter(i => i >= 0);

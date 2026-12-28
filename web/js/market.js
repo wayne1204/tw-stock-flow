@@ -1593,6 +1593,25 @@
   document.getElementById("meta").textContent = [dateText, genText].filter(Boolean).join(" · ");
   staleNote((pulse && pulse.date) || (rows.length ? rows[rows.length - 1].date : null));
 
+  const datesEl = document.getElementById("data-dates");
+  if (datesEl) {
+    const parts = [];
+    if (pulse && pulse.date) {
+      parts.push(`盤後脈動 ${fd(pulse.date)}` + (pulse.generatedAt ? `（${updatedAt(pulse.generatedAt)}）` : ""));
+    }
+    if (rows.length) {
+      parts.push(`大盤序列 ${fd(rows[rows.length - 1].date)}` + (META.generatedAt ? `（${updatedAt(META.generatedAt)}）` : ""));
+      const sblHit = lastOf("sblShortBalanceLots") || lastOf("shortBalanceLots");
+      const dtHit = lastOf("dayTradePct") || lastOf("tpexDayTradePct");
+      const futHit = lastOf("foreignTxNetOI");
+      if (sblHit) parts.push(`融券／借券 ${fd(sblHit.r.date)}`);
+      if (dtHit) parts.push(`當沖 ${fd(dtHit.r.date)}`);
+      if (futHit) parts.push(`期貨未平倉 ${fd(futHit.r.date)}`);
+    }
+    datesEl.innerHTML = parts.length ? `<strong>目前資料抓取日</strong>：${parts.join(" · ")}` : "";
+    datesEl.hidden = !parts.length;
+  }
+
   const noticeEl = document.getElementById("pulse-notice");
   if (!pulse) {
     noticeEl.hidden = false;

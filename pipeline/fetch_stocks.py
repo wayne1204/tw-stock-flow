@@ -464,12 +464,13 @@ def margin_only():
         "TPEx": tables.fetch_tpex_day(ymd, min_version=2)[3],
     }
     print(f"[MARGIN] {d}: TWSE {len(rows['TWSE'])} / TPEx {len(rows['TPEx'])} margin rows")
-    # Read v2 credit, SBL, and QFII details from cached payloads without extra requests.
+    # Read v2 credit details from the margin payloads fetched above, and refresh
+    # SBL (TWT93U, ~20:30) and QFII (MI_QFIIS, ~20:30-21:30) if not yet cached.
     _, tw_credit = tables.fetch_margin_all_detail_day(ymd, rebuild_only=True)
     tp_credit = tables.fetch_tpex_detail_day(ymd, rebuild_only=True).get("credit") or {}
     credit = {**tw_credit, **tp_credit}
-    sbl_rows = tables.fetch_sbl_day(ymd, rebuild_only=True)
-    qfii_map = tables.fetch_qfii_day(ymd, rebuild_only=True)
+    sbl_rows = tables.fetch_sbl_day(ymd)
+    qfii_map = tables.fetch_qfii_day(ymd)
     # Merged as build_stock merges them: a code is on one exchange at a time
     mg = {**rows["TWSE"], **rows["TPEx"]}
     unpublished = [ex for ex, r in rows.items() if not r]

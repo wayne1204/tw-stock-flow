@@ -14,15 +14,15 @@ name: Update data
 run-name: Update data (${{ inputs.run || 'full' }})
 
 # Triggered via workflow_dispatch by the Cloudflare Worker in worker/
-# (19:00 and 21:00 Taipei Mon-Fri, full at 12:00 Saturday) or manually from
-# the Actions tab.
+# (15:30 market, 19:00 full, and 21:00 margin Taipei Mon-Fri; full at 12:00
+# Saturday) or manually from the Actions tab.
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: 'full = the 19:00 run; margin = the 21:00 run (--margin-only --export)'
+        description: 'market = 15:30 fast market run (--market-only); full = 19:00 run; margin = 21:00 run (--margin-only --export)'
         type: choice
-        options: [full, margin]
+        options: [market, full, margin]
         default: full
       backtest:
         description: 'full runs only: auto = skip on weekday (21:00 margin rebuilds it), always, or skip'
@@ -65,6 +65,14 @@ jobs:
           backtest="${INPUT_BACKTEST:-auto}"
           dow="$(date +%u)"
           case "$run" in
+            market)
+              # Weekday 15:30 fast run: refresh TAIEX/TPEx/BFI82U/TAIFEX + MOPS
+              # without rebuilding stock pages or backtest; reuse --margin push
+              # filters since broker/holder raw caches are untouched.
+              flags='--market-only --bundle'
+              export=0
+              push_flags='--margin'
+              ;;
             full)
               # Weekday 19:00 skips the backtest by default; 21:00 margin rebuilds
               # it once margin is published. Saturday's full run has no margin run

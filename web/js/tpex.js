@@ -219,6 +219,19 @@
   document.getElementById("meta").textContent = [fd(lastDate) + " 收盤", genText].filter(Boolean).join(" · ");
   staleNote(lastDate);
 
+  const datesEl = document.getElementById("data-dates");
+  if (datesEl) {
+    const parts = [];
+    const add = (label, hit) => { if (hit) parts.push(`${label} ${fd(hit.r.date)}`); };
+    add("櫃買指數", latestTpex);
+    add("上櫃法人", lastOf("tpexForeignNetYi") || lastOf("tpexTrustNetYi") || lastOf("tpexDealerNetYi"));
+    add("櫃買融資", lastOf("tpexMarginBalanceYi"));
+    add("櫃買當沖", lastOf("tpexDayTradePct"));
+    const tail = genText ? `（${genText}）` : "";
+    datesEl.innerHTML = parts.length ? `<strong>目前資料抓取日</strong>：${parts.join(" · ")}${tail}` : "";
+    datesEl.hidden = !parts.length;
+  }
+
   document.getElementById("app").hidden = false;
   document.querySelectorAll("#seg-tpex-range button").forEach(b =>
     b.setAttribute("aria-pressed", String(b.dataset.v === String(tpexMonths))));

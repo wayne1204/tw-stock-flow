@@ -11,6 +11,7 @@
 // Saturday's full run refetches every stock's weekly shareholder page
 // (stock_pages.holders_fresh_since), which would otherwise land on Monday's.
 export const CRON_TO_RUN = Object.freeze({
+  "30 7 * * MON-FRI": "market",
   "0 11 * * MON-FRI": "full",
   "0 13 * * MON-FRI": "margin",
   "0 4 * * SAT": "full",

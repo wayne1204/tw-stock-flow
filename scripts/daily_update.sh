@@ -6,6 +6,8 @@
 #   scripts/daily_update.sh --start 2026-01  Narrow the fetch window (see pipeline/fetch_data.py)
 #   scripts/daily_update.sh --bundle         Also rebuild dist/taiex-atlas-standalone.html
 #   scripts/daily_update.sh --deploy         Publish to Cloudflare Pages (see run.sh deploy)
+#   scripts/daily_update.sh --market-only    Market data + MOPS only; skip fetch_stocks.py and
+#                                           backtest (used by weekday 15:30 fast market run)
 #   scripts/daily_update.sh --margin-only    Stocks: patch in the newest margin and rebuild
 #                                           the market backtest; for a run after margin is out (~20:45)
 #   scripts/daily_update.sh --export         Write the day's JSON summary into $DAILY_DATA_DIR
@@ -46,6 +48,7 @@ MAX_LOG_BYTES=$((5 * 1024 * 1024))
 DO_BUNDLE=0
 DO_DEPLOY=0
 DO_EXPORT=0
+MARKET_ONLY=0
 MARGIN_ONLY=0
 NO_BACKTEST=0
 QUIET=0
@@ -57,6 +60,7 @@ while [[ $# -gt 0 ]]; do
     --deploy) DO_DEPLOY=1; shift ;;
     --export) DO_EXPORT=1; shift ;;
     --quiet)  QUIET=1; shift ;;
+    --market-only) MARKET_ONLY=1; shift ;;
     --margin-only) MARGIN_ONLY=1; shift ;;
     --no-backtest) NO_BACKTEST=1; shift ;;
     --start)  START_ARGS=(--start "$2"); shift 2 ;;
@@ -133,7 +137,9 @@ rebuild_backtest() {
 
 # The watchlist is optional; a failure here is reported but does not block the
 # market-level refresh and deploy below.
-if [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
+if (( MARKET_ONLY )); then
+  say "  market-only run: skipping stock pages and backtest"
+elif [[ -s config/stocks.txt ]] && (( MARGIN_ONLY )); then
   # The rest of each stock file was built by the last full run; patch in the
   # evening's margin and rebuild the market backtest so margin conditions and
   # today's matches reflect the newly published figures.
@@ -179,7 +185,7 @@ say "[$(date '+%F %T')] latest trading day ${LATEST% *} (${LATEST#* } rows)"
 # A failed quote fetch is retried quietly on the next run, but until then that
 # exchange's stock pages stay a session behind (fetch_stocks.py builds from the
 # latest quotes). Say so, rather than leave it to one line deep in the log.
-if [[ -s config/stocks.txt ]]; then
+if [[ -s config/stocks.txt ]] && (( ! MARKET_ONLY )); then
   if ! MISSING="$("$PYTHON" -c 'import sys; sys.path.insert(0, "pipeline"); import exchange_tables as t; print(*t.missing_quotes(sys.argv[1].replace("-", "")))' "${LATEST% *}" 2>>"$LOG")"; then
     say "  WARNING: could not check the quote cache for ${LATEST% *} (see $LOG)"
     MISSING=""

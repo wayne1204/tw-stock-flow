@@ -1120,6 +1120,23 @@
       // rebuilt; say so instead of letting the series pass for current.
       staleNote(stock.end, entry && entry.delisted
         ? `此股已不在上市櫃行情表內，資料停在 ${fd(stock.end)}，不再更新。` : '');
+      const datesEl = document.getElementById('data-dates');
+      if(datesEl){
+        const lastRowDate = k => {
+          for(let i = S.rows.length - 1; i >= 0; i--) if(has(S.rows[i][k])) return S.rows[i].date;
+          return null;
+        };
+        const hList = Array.isArray(stock.holders) ? stock.holders : [];
+        const parts = [
+          ['日線收盤', lastRowDate('close')],
+          ['三大法人', lastRowDate('foreign')],
+          ['融資融券', lastRowDate('marginBalance')],
+          ['集保大戶', hList.length ? hList[hList.length - 1].date : null]
+        ].filter(([, d]) => d).map(([lbl, d]) => `${lbl} ${fd(d)}`);
+        const tail = stock.generatedAt ? `（${updatedAt(stock.generatedAt)}）` : '';
+        datesEl.innerHTML = parts.length ? `<strong>目前個股資料抓取日</strong>：${parts.join(' · ')}${tail}` : '';
+        datesEl.hidden = !parts.length;
+      }
       sel = S.rows.length - 1;
       trackedBroker = null;
       syncDate();

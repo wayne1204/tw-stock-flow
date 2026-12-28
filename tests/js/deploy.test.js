@@ -28,6 +28,8 @@ module.exports = {
       t.ok(`${page} loads the shared stylesheet`, html.includes('<link rel="stylesheet" href="css/common.css">'));
       t.ok(`${page} sets viewport-fit=cover for phone safe areas`, html.includes("viewport-fit=cover"));
       t.ok(`${page} folds footer notes via details.notes`, /<footer>[\s\S]*<details class="notes"/.test(html));
+      t.ok(`${page} footer notes document the update schedule and data-dates slot`,
+        html.includes("資料更新排程（台北時間）") && html.includes('id="data-dates"'));
     }
     t.ok("the shared stylesheet hides the empty stamp",
       read("web/css/common.css").includes(".deployed:empty{display:none}"));
@@ -74,8 +76,13 @@ module.exports = {
       /elif \[\[ -s config\/stocks\.txt \]\][\s\S]*?NO_BACKTEST[\s\S]*?rebuild_backtest/.test(cronSh) &&
       /NO_BACKTEST=0/.test(cronSh) &&
       /rebuild_backtest\(\)[\s\S]*?build_market_backtest\.js/.test(cronSh));
+    t.ok("daily_update.sh supports --market-only and skips fetch_stocks.py when set",
+      cronSh.includes("--market-only) MARKET_ONLY=1") &&
+      /if \(\( MARKET_ONLY \)\); then[\s\S]*?elif \[\[ -s config\/stocks\.txt \]\] && \(\( MARGIN_ONLY \)\)/.test(cronSh));
     const updateYml = read(".github/workflows/update.yml");
-    t.ok("update.yml skips backtest on weekday auto full runs and passes --margin on margin push",
+    t.ok("update.yml supports market/full/margin runs, skips backtest on weekday auto full runs and passes --margin on market/margin push",
+      updateYml.includes("options: [market, full, margin]") &&
+      updateYml.includes("flags='--market-only --bundle'") &&
       updateYml.includes("flags='--no-backtest --bundle'") &&
       updateYml.includes("push_flags='--margin'") &&
       updateYml.includes("scripts/r2_sync.sh push $PUSH_FLAGS"));

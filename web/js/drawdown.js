@@ -532,6 +532,21 @@
 
   document.getElementById('meta').textContent =
     `${fd(dates[N-1])} 收盤` + (META.generatedAt ? ` · ${updatedAt(META.generatedAt)}` : '');
+  const datesEl = document.getElementById('data-dates');
+  if(datesEl){
+    const lastKey = k => {
+      for(let i = N - 1; i >= 0; i--) if(window.TWF.has(rows[i][k])) return rows[i].date;
+      return null;
+    };
+    const parts = [
+      ['加權指數', lastKey('close')],
+      ['三大法人', lastKey('foreignNetYi')],
+      ['融資餘額', lastKey('marginBalanceYi')]
+    ].filter(([, d]) => d).map(([lbl, d]) => `${lbl} ${fd(d)}`);
+    const tail = META.generatedAt ? `（${updatedAt(META.generatedAt)}）` : '';
+    datesEl.innerHTML = parts.length ? `<strong>目前資料抓取日</strong>：${parts.join(' · ')}${tail}` : '';
+    datesEl.hidden = !parts.length;
+  }
 
   recompute();
 

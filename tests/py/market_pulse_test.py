@@ -176,12 +176,14 @@ class TestStockHeaderAndUniformDaily(Base):
              patch.object(fd, "RAW_DIR", os.path.join(tmp, "raw")), \
              patch.object(tables, "fetch_margin_all_day", return_value={"2330": [60, 75]}), \
              patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
-             patch.object(tables, "fetch_sbl_day", return_value={"2330": [35, 120, 1000]}), \
-             patch.object(tables, "fetch_qfii_day", return_value={"2330": [74.5, 100.0]}), \
+             patch.object(tables, "fetch_sbl_day", return_value={"2330": [35, 120, 1000]}) as sbl_mock, \
+             patch.object(tables, "fetch_qfii_day", return_value={"2330": [74.5, 100.0]}) as qfii_mock, \
              patch.object(market_pulse, "build", wraps=market_pulse.build) as mp_build, \
              patch("sys.stdout"):
             files.write_stock(s)
             fs.margin_only()
+            sbl_mock.assert_called_once_with("20261211")
+            qfii_mock.assert_called_once_with("20261211")
             self.assertEqual(mp_build.call_count, 1)
             self.assertTrue(os.path.exists(mp_js))
             reloaded = files.load_previous("2330")

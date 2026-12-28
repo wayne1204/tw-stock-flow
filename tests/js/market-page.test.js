@@ -231,6 +231,10 @@ module.exports = {
         await sleep(800);
         t.ok("app revealed, error and pulse-notice hidden",
           !doc.getElementById("app").hidden && doc.getElementById("error").hidden && doc.getElementById("pulse-notice").hidden);
+        t.ok("market.html footer populates #data-dates with pulse & series dates",
+          !doc.getElementById("data-dates").hidden &&
+          doc.getElementById("data-dates").textContent.includes("盤後脈動 2026/10/30") &&
+          doc.getElementById("data-dates").textContent.includes("大盤序列"));
 
         // Default tab is #sectors (TPEx lives on standalone tpex.html)
         t.eq("market.html defaults to #sectors with 6 sub-tabs and omits #tab-tpex",
@@ -569,6 +573,10 @@ module.exports = {
           doc.querySelector("header .back-link")?.getAttribute("href") === "index.html" &&
           !doc.querySelector('.tabs a[aria-current="page"]'));
         t.eq("[tpex.html] renders 6 TPEx KPIs", doc.querySelectorAll("#tpex-kpis .kpi").length, 6);
+        t.ok("[tpex.html] footer populates #data-dates",
+          !doc.getElementById("data-dates").hidden &&
+          doc.getElementById("data-dates").textContent.includes("目前資料抓取日") &&
+          doc.getElementById("data-dates").textContent.includes("櫃買指數"));
         const tpexC = window.echarts && window.echarts.getInstanceByDom(doc.getElementById("tpex-chart"));
         t.ok("[tpex.html] #tpex-chart initialized with 3 stacked grids",
           !!tpexC && tpexC.getOption().grid.length === 3);

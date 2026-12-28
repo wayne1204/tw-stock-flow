@@ -775,6 +775,8 @@ class TestMarginOnly(Base):
             files.write_stock(self.build("6488", partial, exchange="TPEx"))
             with patch.object(tables, "fetch_margin_all_day", return_value={"2327": [14, 12]}), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+                 patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
             twse, tpex = files.load_previous("2327"), files.load_previous("6488")
@@ -791,6 +793,8 @@ class TestMarginOnly(Base):
             files.write_stock(self.build("6488", self.MARGIN[:2] + [{}], exchange="TPEx"))
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {"5236": [1, 1]})), \
+                 patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
             s = files.load_previous("6488")
@@ -817,6 +821,8 @@ class TestMarginOnly(Base):
             files.write_stock(built)
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+                 patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
             reloaded = files.load_previous("2327")
@@ -837,6 +843,8 @@ class TestMarginOnly(Base):
             files.write_stock(self.build("2327", self.MARGIN[:2] + [{}]))
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
+                 patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
         with open(self.mc_js, encoding="utf-8") as f:
@@ -1712,6 +1720,21 @@ class TestExchangeTablesV2(Base):
                     status_code=200, text=json.dumps(snap2))):
                 r2 = tables.fetch_tpex_index_ohlc(today=dt_date(2026, 12, 2))
             self.assertEqual(sorted(r2.keys()), ["2026-12-01", "2026-12-02"])
+
+            # Early same-day run before today's bar is published must NOT poison later runs
+            snap3_early = [{"Date": "20261202", "Open": "251", "High": "255", "Low": "250", "Close": "254"}]
+            snap3_late = [{"Date": "20261203", "Open": "254", "High": "258", "Low": "253", "Close": "257"}]
+            with patch.object(fetch_data.SESSION, "get", side_effect=[
+                    MagicMock(status_code=200, text=json.dumps(snap3_early)),
+                    MagicMock(status_code=200, text=json.dumps(snap3_late)),
+            ]) as get_mock:
+                r3a = tables.fetch_tpex_index_ohlc(today=dt_date(2026, 12, 3))
+                self.assertNotIn("2026-12-03", r3a)
+                r3b = tables.fetch_tpex_index_ohlc(today=dt_date(2026, 12, 3))
+                self.assertIn("2026-12-03", r3b)
+                r3c = tables.fetch_tpex_index_ohlc(today=dt_date(2026, 12, 3))
+                self.assertEqual(r3c["2026-12-03"]["tpexClose"], 257.0)
+                self.assertEqual(get_mock.call_count, 2)
 
             # L4: fetch_sector_map only stamps _fetchedOn when both exchanges succeed
             tw_resp = MagicMock(status_code=200, text=json.dumps([{"公司代號": "2330", "產業別": "24"}]))

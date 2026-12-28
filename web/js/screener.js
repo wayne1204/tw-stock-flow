@@ -584,6 +584,12 @@
 
   document.getElementById('meta').textContent =
     `${fd(D.date)} 收盤 · ${updatedAt(D.generatedAt)}`;
+  const datesEl = document.getElementById('data-dates');
+  if(datesEl){
+    const tail = D.generatedAt ? `（${updatedAt(D.generatedAt)}）` : '';
+    datesEl.innerHTML = D.date ? `<strong>目前資料抓取日</strong>：籌碼排行 ${fd(D.date)}${tail}` : '';
+    datesEl.hidden = !D.date;
+  }
   document.getElementById('app').hidden = false;
   initTheme(document.getElementById('btn-theme'), () => {});
   staleNote(D.date);

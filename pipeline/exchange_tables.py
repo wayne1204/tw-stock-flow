@@ -1687,11 +1687,17 @@ def fetch_tpex_index_ohlc(rebuild_only=False, today=None):
     today_iso = today.isoformat()
     cp = fd._cache_path("TPEX_INDEX_OHLC", "latest")
     cached = fd.read_cache(cp)
-    if cached is not None and (rebuild_only or cached.get("_fetchedOn") == today_iso):
+    cached_rows = (cached or {}).get("rows") or {}
+    fresh_today = (
+        cached is not None
+        and cached.get("_fetchedOn") == today_iso
+        and (today_iso in cached_rows or today.weekday() >= 5)
+    )
+    if cached is not None and (rebuild_only or fresh_today):
         fd._stat_inc("cache_hits")
-        raw = cached.get("rows") or {}
+        raw = cached_rows
     elif rebuild_only or _tpex_offline("tpex_index"):
-        raw = (cached or {}).get("rows") or {}
+        raw = cached_rows
     else:
         data, status = _fetch_openapi_list(f"{TPEX_OPENAPI}/tpex_index", headers=TPEX_HEADERS)
         _record_tpex(status, family="tpex_index")

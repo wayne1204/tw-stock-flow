@@ -116,6 +116,12 @@ module.exports = {
           tileText(doc, "外資台指期淨未平倉").v, fmt(futLast.foreignTxNetOI, 0) + " 口");
         t.ok("meta line names the latest session", doc.getElementById("meta").textContent
           .startsWith(last.date.replace(/-/g, "/")), doc.getElementById("meta").textContent);
+        const dataDates = doc.getElementById("data-dates");
+        t.ok("footer notes render #data-dates with latest fetch dates",
+          dataDates && !dataDates.hidden &&
+          dataDates.textContent.includes("目前資料抓取日") &&
+          dataDates.textContent.includes(last.date.replace(/-/g, "/")),
+          dataDates && dataDates.textContent);
 
         const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
         const opt = chart.getOption();
@@ -712,6 +718,30 @@ module.exports = {
           !!bChart && bChart.getOption().series[0].data.length === 9);
         t.eq("R2-R4: zero errors", errors, []);
       } finally { dom.window.close(); }
+
+      // Regression: when MARKET_PULSE.breadth is newer than TAIEX_DATA, #g-breadth shows MARKET_PULSE (dated) instead of stale TAIEX_DATA
+      const newerPulse = {
+        date: "2099-01-02",
+        breadth: {
+          total: 1929, up: 526, down: 1253, flat: 150, limitUp: 36, limitDown: 27, medianPct: -0.69,
+          bins: [{ label: "0%", count: 150 }]
+        }
+      };
+      const newerDom = await boot(asJs(META, enriched), "", "", null, 600,
+        `window.MARKET_PULSE=${JSON.stringify(newerPulse)};`);
+      try {
+        const gb = newerDom.doc.getElementById("g-breadth");
+        t.ok("newer MARKET_PULSE.breadth supersedes older TAIEX_DATA in #g-breadth with date tag",
+          !gb.hidden &&
+          gb.textContent.includes("漲 526 / 跌 1,253") &&
+          gb.textContent.includes("中位數 -0.69%") &&
+          gb.textContent.includes("資料日 01/02"),
+          gb.textContent);
+        newerDom.doc.getElementById("d-prev").click();
+        t.ok("stepping to an earlier session reverts #g-breadth to historical TAIEX_DATA",
+          gb.textContent.includes("漲 920 / 跌 710"), gb.textContent);
+        t.eq("newer MARKET_PULSE breadth: zero errors", newerDom.errors, []);
+      } finally { newerDom.dom.window.close(); }
 
       // Optimized home page: SCREENER_FOCUS.disposalSummary drives disposal sidebar card & hides when viewing earlier dates
       const focusJs = `window.SCREENER_FOCUS=${JSON.stringify({
