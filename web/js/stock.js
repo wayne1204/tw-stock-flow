@@ -46,7 +46,16 @@
   const DEFAULT_CODE = '2330';
   const UNIT_KEY = 'atlas-stock-unit';
   const PANEL_KEY = 'atlas-stock-panels';
+  const KPI_OPEN_KEY = 'stock-kpi-open';
   const SYNC_KEY = 'atlas-watchlist-sync';
+  let ledgerOpen = (() => {
+    try {
+      const saved = localStorage.getItem(KPI_OPEN_KEY);
+      if(saved === 'true' || saved === '1') return true;
+      if(saved === 'false' || saved === '0') return false;
+    } catch {}
+    return !(isNarrow && isNarrow());
+  })();
   const panelOn = { main:true, margin:true, holders:true, pe:false, credit:false, qfii:false };
   try {
     const savedPanels = JSON.parse(localStorage.getItem(PANEL_KEY) || 'null');
@@ -436,9 +445,25 @@
     return upcoming.length ? { rec: best(upcoming), upcoming: true } : null;
   }
 
-  // ── KPI cards ─────────────────────────────────────────────
+  // ── KPI cards (Refined Concept C: Swiss Financial Tear-Sheet) ──
+  const WARN_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L14.5 13.5H1.5L8 2Z"/><path d="M8 6.5V9.5"/><circle cx="8" cy="11.6" r=".6" fill="currentColor" stroke="none"/></svg>';
+  const kpisEl = document.getElementById('kpis');
+  kpisEl.addEventListener('click', e => {
+    const btn = e.target.closest('#kpi-toggle');
+    if(!btn) return;
+    ledgerOpen = !ledgerOpen;
+    try { localStorage.setItem(KPI_OPEN_KEY, String(ledgerOpen)); } catch {}
+    const bar = kpisEl.querySelector('.kpi-bar');
+    const ledger = document.getElementById('kpi-ledger');
+    if(bar) bar.dataset.open = String(ledgerOpen);
+    if(ledger) ledger.hidden = !ledgerOpen;
+    btn.setAttribute('aria-expanded', String(ledgerOpen));
+    const lbl = btn.querySelector('.kpi-toggle-lbl');
+    if(lbl) lbl.textContent = ledgerOpen ? '收合明細' : '展開明細';
+  });
+
   function renderKpis(){
-    // Everything on the cards is "as of" the selected session.
+    // Everything on the sheet is "as of" the selected session.
     const R = S.rows.slice(0, sel+1), n = R.length, last = R[n-1], prev = R[n-2] || {};
     const lastN = (k, d) => sumOf(R.slice(-d).map(r=>r[k]));
     const chg = has(last.close) && has(prev.close) ? last.close - prev.close : null;
@@ -450,17 +475,6 @@
     const mfRow = [...R].reverse().find(r=>has(r.mainForce));
     const mfIdx = mfRow ? R.indexOf(mfRow) : -1;
     const mf5 = mfIdx >= 0 ? sumOf(R.slice(Math.max(0,mfIdx-4), mfIdx+1).map(r=>r.mainForce)) : null;
-
-    const card = (k, v, n, c='') =>
-      `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="n">${n}</div></div>`;
-    // A 5/20-day sum converts at the selected day's close and average
-    // volume, as 籌碼排行 does, so the two pages agree.
-    const flow = (label, key) => {
-      const v1 = conv(last[key], sel), v5 = conv(lastN(key,5), sel), v20 = conv(lastN(key,20), sel);
-      return card(label+'買賣超', fsgn(v1),
-        `5 日 <span class="${cls(v5)}">${fsgn(v5)}</span> · 20 日 <span class="${cls(v20)}">${fsgn(v20)}</span>`, cls(v1));
-    };
-    const mf1 = mfRow ? conv(mfRow.mainForce, mfIdx) : null, mf5u = conv(mf5, mfIdx);
 
     // The phone's quick bar repeats who and where, as of the same session
     document.getElementById('qbar-name').textContent = `${S.stock.code} ${S.stock.name}`;
@@ -520,62 +534,188 @@
       alertBox.innerHTML = pills.join('');
     }
 
-    const valBits = [
-      has(last.pe) ? `PE ${nf(last.pe,1)}` : null,
-      has(last.pb) ? `PB ${nf(last.pb,2)}` : null,
-      has(last.yield) ? `殖利率 ${nf(last.yield,1)}%` : null
-    ].filter(Boolean);
+    const avgV = S.avgVol[sel];
+    const volRatio = has(last.volume) && has(avgV) && avgV > 0 ? last.volume / avgV : null;
+
+    // A 5/20-day sum converts at the selected day's close and average
+    // volume, as 籌碼排行 does, so the two pages agree.
+    const f1 = conv(last.foreign, sel), f5 = conv(lastN('foreign', 5), sel), f20 = conv(lastN('foreign', 20), sel);
+    const t1 = conv(last.trust, sel),   t5 = conv(lastN('trust', 5), sel),   t20 = conv(lastN('trust', 20), sel);
+    const d1 = conv(last.dealer, sel);
+    const hasDealerSplit = has(last.dealerProp) || has(last.dealerHedge);
+    const dSub = hasDealerSplit
+      ? [`自行 ${fsgn(conv(last.dealerProp, sel))}`, `避險 ${fsgn(conv(last.dealerHedge, sel))}`]
+      : [`5日 ${fsgn(conv(lastN('dealer', 5), sel))}`, `20日 ${fsgn(conv(lastN('dealer', 20), sel))}`];
+    const mf1 = mfRow ? conv(mfRow.mainForce, mfIdx) : null;
+    const mf5u = conv(mf5, mfIdx);
+    const instTot = conv(S.instTotal[sel], sel);
+    const unitName = UNITS[unit].name;
+
+    const instDriver = (() => {
+      const af = has(last.foreign) ? Math.abs(last.foreign) : -1;
+      const at = has(last.trust) ? Math.abs(last.trust) : -1;
+      if(af >= at && af > 0) return last.foreign > 0 ? '外資主導買超' : '外資主導賣超';
+      if(at > 0) return last.trust > 0 ? '投信主導買超' : '投信主導賣超';
+      if(has(last.dealer) && last.dealer !== 0) return last.dealer > 0 ? '自營主導買超' : '自營主導賣超';
+      return '';
+    })();
+
     const smRatio = has(last.shortBalance) && has(last.marginBalance) && last.marginBalance > 0
       ? +(last.shortBalance / last.marginBalance * 100).toFixed(2) : null;
     const mUtil = has(last.marginBalance) && has(last.marginQuota) && last.marginQuota > 0
       ? +(last.marginBalance / last.marginQuota * 100).toFixed(2) : null;
+    const fh5Row = n > 5 ? R[n - 6] : null;
+    const fh5Chg = has(last.foreignHoldPct) && fh5Row && has(fh5Row.foreignHoldPct)
+      ? +(last.foreignHoldPct - fh5Row.foreignHoldPct).toFixed(2) : null;
+    const ratioLow = has(last.marginRatio) && last.marginRatio < MARGIN_CALL;
 
-    document.getElementById('kpis').innerHTML = [
-      card(`收盤 · ${fd(last.date)}`, nf(last.close,2),
-        `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span>`, cls(chg)),
-      card('成交量 · 估值', has(last.volume) ? `${nf(last.volume)} 張` : '—',
-        valBits.length ? valBits.join(' · ') : '—'),
-      flow('外資', 'foreign'), flow('投信', 'trust'),
-      card(`主力買賣超${mfRow && mfRow!==last ? ' · '+fd(mfRow.date).slice(5) : ''}`,
-        fsgn(mf1), `5 日 <span class="${cls(mf5u)}">${fsgn(mf5u)}</span>`, cls(mf1)),
-      card('融資餘額', nf(last.marginBalance),
-        `增減 <span class="${cls(last.marginChange)}">${sgn(last.marginChange)}</span> · 5 日 <span class="${cls(lastN('marginChange',5))}">${sgn(lastN('marginChange',5))}</span>` +
-        ` · 維持率 <span class="${has(last.marginRatio) && last.marginRatio < MARGIN_CALL ? 'neg' : ''}">${has(last.marginRatio) ? nf(last.marginRatio,1)+'%' : '—'}</span>` +
-        (has(smRatio) ? ` · 券資比 ${nf(smRatio,1)}%` : '') +
-        (has(mUtil) ? ` · 使用率 ${nf(mUtil,1)}%` : '')),
-      card(`股東人數${h1 ? ' · '+fd(h1.date).slice(5) : ''}`, nf(h1 && h1.holders),
-        `較前週 <span class="${cls(hd('holders'))}">${sgn(hd('holders'))}</span>`),
-      card('大戶持有佔比 (>400張)', has(h1 && h1.big400Pct) ? nf(h1.big400Pct,2)+'%' : '—',
-        `較前週 <span class="${cls(hd('big400Pct'))}">${sgn(hd('big400Pct'),2)}%</span> · 人數 ${nf(h1 && h1.big400)} (<span class="${cls(hd('big400'))}">${sgn(hd('big400'))}</span>)`)
-    ].join('');
+    // 4px diverging mini-bars in 法人與主力 normalized to max abs flow
+    const flowRows = [
+      { k: '外資買賣超', v: f1, subs: [`5日 ${fsgn(f5)}`, `20日 ${fsgn(f20)}`] },
+      { k: '投信買賣超', v: t1, subs: [`5日 ${fsgn(t5)}`, `20日 ${fsgn(t20)}`] },
+      { k: '自營買賣超', v: d1, subs: dSub },
+      { k: `主力買賣超${mfRow && mfRow !== last ? ' · ' + fd(mfRow.date).slice(5) : ''}`, v: mf1, subs: [`5日 ${fsgn(mf5u)}`] }
+    ];
+    const maxAbsFlow = Math.max(0, ...flowRows.map(x => has(x.v) ? Math.abs(x.v) : 0));
 
-    const extraEl = document.getElementById('kpis-extra');
-    if(extraEl){
-      const hasExtra = [last.dealerProp, last.dealerHedge, last.shortBalance, last.marginQuota,
-        last.sblShortBalance, last.dayTradePct, last.foreignHoldPct].some(has);
-      if(!hasExtra){
-        extraEl.hidden = true;
-        extraEl.innerHTML = '';
-      } else {
-        const dp = conv(last.dealerProp, sel), dh = conv(last.dealerHedge, sel), dtot = conv(last.dealer, sel);
-        const fh5Row = n > 5 ? R[n - 6] : null;
-        const fh5Chg = has(last.foreignHoldPct) && fh5Row && has(fh5Row.foreignHoldPct)
-          ? +(last.foreignHoldPct - fh5Row.foreignHoldPct).toFixed(2) : null;
-        extraEl.hidden = false;
-        extraEl.innerHTML = [
-          card('自營買賣超（自行 / 避險）', fsgn(dtot),
-            `自行 <span class="${cls(dp)}">${fsgn(dp)}</span> · 避險 <span class="${cls(dh)}">${fsgn(dh)}</span>`, cls(dtot)),
-          card('融券餘額 · 券資比', has(last.shortBalance) ? `${nf(last.shortBalance)} 張` : '—',
-            `增減 <span class="${cls(last.shortChange)}">${sgn(last.shortChange)}</span> · 券資比 ${has(smRatio) ? nf(smRatio,1)+'%' : '—'}`),
-          card('融資使用率', has(mUtil) ? `${nf(mUtil,1)}%` : '—',
-            `限額 ${has(last.marginQuota) ? nf(last.marginQuota)+' 張' : '—'}`),
-          card('借券賣出 · 當沖比', has(last.sblShortBalance) ? `${nf(last.sblShortBalance)} 張` : (has(last.dayTradePct) ? `當沖 ${nf(last.dayTradePct,1)}%` : '—'),
-            `當日借券賣 ${has(last.sblShortSell) ? nf(last.sblShortSell)+' 張' : '—'} · 當沖 ${has(last.dayTradePct) ? nf(last.dayTradePct,1)+'%' : '—'}`),
-          card('外資持股比率', has(last.foreignHoldPct) ? `${nf(last.foreignHoldPct,2)}%` : '—',
-            has(fh5Chg) ? `5 日 <span class="${cls(fh5Chg)}">${sgn(fh5Chg,2)} pp</span>` : '—')
-        ].join('');
-      }
-    }
+    // 4px margin maintenance gauge (80%..240%, 130% call line at 31.25%)
+    const ratioMin = 80, ratioMax = 240;
+    const callPos = ((MARGIN_CALL - ratioMin) / (ratioMax - ratioMin) * 100).toFixed(2);
+    const ratioPos = has(last.marginRatio)
+      ? Math.max(3, Math.min(100, (last.marginRatio - ratioMin) / (ratioMax - ratioMin) * 100)).toFixed(1)
+      : null;
+
+    const spans = arr => arr.filter(Boolean).map(s => `<span>${s}</span>`).join('');
+    const ledgerRow = (k, v, subs = [], opts = {}) => {
+      const { valCls = '', rowCls = '', inlineSub = '', extra = '' } = opts;
+      const kHtml = inlineSub
+        ? `<span class="lr-k"><span class="k">${k}</span><span class="lr-k-sub n">${inlineSub}</span></span>`
+        : `<span class="lr-k k">${k}</span>`;
+      const subHtml = subs.length ? `<div class="lr-sub n">${spans(subs)}</div>` : '';
+      return `<div class="lr kpi${rowCls ? ' ' + rowCls : ''}">` +
+        `<div class="lr-main">${kHtml}<span class="lr-v v${valCls ? ' ' + valCls : ''}">${v}</span></div>` +
+        `${extra}${subHtml}</div>`;
+    };
+    const flowLedgerRow = item => {
+      const halfPct = maxAbsFlow > 0 && has(item.v) && item.v !== 0
+        ? Math.max(4, Math.min(50, Math.abs(item.v) / maxAbsFlow * 50)).toFixed(1) : 0;
+      const barFill = halfPct
+        ? `<span class="lr-divbar-fill ${item.v >= 0 ? 'pos-bar' : 'neg-bar'}" style="width:${halfPct}%"></span>` : '';
+      return `<div class="lr kpi">` +
+        `<div class="lr-main"><span class="lr-k k">${item.k}</span>` +
+        `<span class="lr-flow-r"><span class="lr-divbar" aria-hidden="true">${barFill}</span>` +
+        `<span class="lr-v v ${cls(item.v)}">${fsgn(item.v)}</span></span></div>` +
+        `<div class="lr-sub n">${spans(item.subs)}</div></div>`;
+    };
+
+    const creditPulse = has(last.marginRatio)
+      ? `<div class="pulse-cell${ratioLow ? ' is-alert' : ''}" data-pulse="credit">` +
+          `<div class="pulse-eyebrow"><span>融資維持率</span>${ratioLow
+            ? `<span class="kpi-warn">${WARN_SVG}低於 ${MARGIN_CALL}% 追繳線</span>`
+            : `<span>追繳線 ${MARGIN_CALL}%</span>`}</div>` +
+          `<div class="pulse-main"><span class="pulse-val${ratioLow ? ' alert-val' : ''}">${nf(last.marginRatio, 1)}%</span>` +
+            `<span class="pulse-unit">融資 ${has(last.marginBalance) ? nf(last.marginBalance) + ' 張' : '—'}</span></div>` +
+          `<div class="pulse-sub">${spans([
+            `增減 ${has(last.marginChange) ? sgn(last.marginChange) + ' 張' : '—'}`,
+            has(last.dayTradePct) ? `當沖 ${nf(last.dayTradePct, 1)}%` : (has(smRatio) ? `券資比 ${nf(smRatio, 1)}%` : '')
+          ])}</div></div>`
+      : has(last.marginBalance)
+        ? `<div class="pulse-cell" data-pulse="credit">` +
+            `<div class="pulse-eyebrow"><span>融資餘額</span><span>${has(smRatio) ? '券資比 ' + nf(smRatio, 1) + '%' : '—'}</span></div>` +
+            `<div class="pulse-main"><span class="pulse-val">${nf(last.marginBalance)}</span><span class="pulse-unit">張</span></div>` +
+            `<div class="pulse-sub">${spans([
+              `增減 ${has(last.marginChange) ? sgn(last.marginChange) + ' 張' : '—'}`,
+              has(last.dayTradePct) ? `當沖 ${nf(last.dayTradePct, 1)}%` : ''
+            ])}</div></div>`
+        : `<div class="pulse-cell" data-pulse="credit">` +
+            `<div class="pulse-eyebrow"><span>信用 / 當沖</span><span>—</span></div>` +
+            `<div class="pulse-main"><span class="pulse-val">${has(last.dayTradePct) ? nf(last.dayTradePct, 1) + '%' : '—'}</span><span class="pulse-unit">當沖比</span></div>` +
+            `<div class="pulse-sub">${spans([
+              `當沖量 ${has(last.dayTradeLots) ? nf(last.dayTradeLots) + ' 張' : '—'}`
+            ])}</div></div>`;
+
+    const hDateShort = h1 ? fd(h1.date).slice(5) : '';
+    const bigPctChg = hd('big400Pct'), bigCntChg = hd('big400'), holdChg = hd('holders');
+    const ratioGauge = ratioPos !== null
+      ? `<div class="lr-gauge" aria-hidden="true" title="${MARGIN_CALL}% 追繳警戒線">` +
+          `<span class="lr-gauge-zone" style="width:${callPos}%"></span>` +
+          `<span class="lr-gauge-fill${ratioLow ? ' is-danger' : ''}" style="width:${ratioPos}%"></span>` +
+          `<span class="lr-gauge-call" style="left:${callPos}%"></span></div>`
+      : '';
+
+    const groupCol = (id, title, metaTxt, rowsHtml) =>
+      `<section class="kpi-group ledger-col" data-group="${id}" aria-labelledby="kg-${id}">` +
+        `<div class="ledger-hd"><h3 id="kg-${id}">${title}</h3><span class="ledger-meta">${metaTxt}</span></div>` +
+        `<div class="lr-list">${rowsHtml}</div></section>`;
+
+    kpisEl.innerHTML =
+      `<h2 class="sr-only" id="kpis-heading">個股籌碼概況</h2>` +
+      `<div class="kpi-pulse" aria-label="核心籌碼摘要">` +
+        `<div class="pulse-cell pulse-price" data-pulse="price">` +
+          `<div class="pulse-eyebrow"><span>收盤價</span><span>${fd(last.date)}</span></div>` +
+          `<div class="pulse-main"><span class="pulse-val ${cls(chg)}">${nf(last.close, 2)}</span>` +
+            (has(chg) ? `<span class="pulse-delta ${cls(chg)}">${sgn(chg, 2)} (${sgn(pct, 2)}%)</span>` : '') + `</div>` +
+          `<div class="pulse-sub">${spans([
+            `成交量 ${has(last.volume) ? nf(last.volume) + ' 張' : '—'}`,
+            has(volRatio) ? `量比 ${volRatio.toFixed(2)}x` : ''
+          ])}</div></div>` +
+        `<div class="pulse-cell" data-pulse="inst">` +
+          `<div class="pulse-eyebrow"><span>三大法人合計</span><span class="pulse-tag">單位：${unitName}</span></div>` +
+          `<div class="pulse-main"><span class="pulse-val ${cls(instTot)}">${fsgn(instTot)}</span></div>` +
+          `<div class="pulse-sub">${spans([
+            `主力 ${fsgn(mf1)}${mfRow && mfRow !== last ? ' (' + fd(mfRow.date).slice(5) + ')' : ''}`,
+            instDriver
+          ])}</div></div>` +
+        creditPulse +
+        `<div class="pulse-cell" data-pulse="holders">` +
+          `<div class="pulse-eyebrow"><span>大戶<span class="pulse-long">持股</span> (&gt;400張)</span><span>${hDateShort ? '<span class="pulse-long">集保 </span>' + hDateShort : '—'}</span></div>` +
+          `<div class="pulse-main"><span class="pulse-val">${has(h1 && h1.big400Pct) ? nf(h1.big400Pct, 2) + '%' : '—'}</span>` +
+            (has(bigPctChg) ? `<span class="pulse-delta ${cls(bigPctChg)}">${sgn(bigPctChg, 2)}%</span>` : '') + `</div>` +
+          `<div class="pulse-sub">${spans([
+            `大戶 ${has(h1 && h1.big400) ? nf(h1.big400) + ' 人' : '—'}${has(bigCntChg) ? ' (' + sgn(bigCntChg) + ')' : ''}`,
+            `散戶 ${has(holdChg) ? sgn(holdChg) : '—'}`
+          ])}</div></div>` +
+      `</div>` +
+      `<div class="kpi-bar" data-open="${ledgerOpen}">` +
+        `<div class="kpi-bar-meta"><strong>完整指標明細</strong>` +
+          `<span class="meta-detail">價量估值 · 法人主力（單位：${unitName}）· 信用交易 · 持股結構${hDateShort ? ' ' + hDateShort : ''}</span></div>` +
+        `<button type="button" class="kpi-toggle" id="kpi-toggle" aria-expanded="${ledgerOpen}" aria-controls="kpi-ledger">` +
+          `<span class="kpi-toggle-lbl">${ledgerOpen ? '收合明細' : '展開明細'}</span>` +
+          `<span class="chev" aria-hidden="true">▴</span></button></div>` +
+      `<div class="kpi-ledger" id="kpi-ledger"${ledgerOpen ? '' : ' hidden'}>` +
+        groupCol('price', '價量與估值', fd(last.date).slice(5), [
+          ledgerRow('成交量', has(last.volume) ? `${nf(last.volume)} 張` : '—',
+            has(avgV) && avgV > 0 ? [`20日均 ${nf(Math.round(avgV))} 張`, has(volRatio) ? `量比 ${volRatio.toFixed(2)}x` : ''] : ['—']),
+          ledgerRow('本益比 (PE)', has(last.pe) ? `${nf(last.pe, 1)} 倍` : '—'),
+          ledgerRow('淨值比 (PB)', has(last.pb) ? `${nf(last.pb, 2)} 倍` : '—'),
+          ledgerRow('殖利率', has(last.yield) ? `${nf(last.yield, 1)}%` : '—')
+        ].join('')) +
+        groupCol('inst', '法人與主力', `單位：${unitName}`, flowRows.map(flowLedgerRow).join('')) +
+        groupCol('credit', '信用交易', '張 / %', [
+          ledgerRow('融資餘額', has(last.marginBalance) ? `${nf(last.marginBalance)} 張` : '—',
+            [`增減 ${sgn(last.marginChange)}`, `5日 ${sgn(lastN('marginChange', 5))}`]),
+          ledgerRow('融資維持率',
+            `${ratioLow ? `<span class="kpi-warn">${WARN_SVG}低於 ${MARGIN_CALL}%</span>` : ''}${has(last.marginRatio) ? nf(last.marginRatio, 1) + '%' : '—'}`,
+            [], { valCls: ratioLow ? 'alert-val' : '', rowCls: ratioLow ? 'lr-alert' : '', extra: ratioGauge }),
+          ledgerRow('融券餘額', has(last.shortBalance) ? `${nf(last.shortBalance)} 張` : '—',
+            [`增減 ${sgn(last.shortChange)}`, `券資比 ${has(smRatio) ? nf(smRatio, 1) + '%' : '—'}`]),
+          ledgerRow('融資使用率', has(mUtil) ? `${nf(mUtil, 1)}%` : '—', [],
+            { inlineSub: `限額 ${has(last.marginQuota) ? nf(last.marginQuota) : '—'}` }),
+          ledgerRow('借券賣出', has(last.sblShortBalance) ? `${nf(last.sblShortBalance)} 張` : '—', [],
+            { inlineSub: `當日賣 ${has(last.sblShortSell) ? nf(last.sblShortSell) : '—'}` }),
+          ledgerRow('當沖比', has(last.dayTradePct) ? `${nf(last.dayTradePct, 1)}%` : '—', [],
+            { inlineSub: `量 ${has(last.dayTradeLots) ? nf(last.dayTradeLots) + ' 張' : '—'}` })
+        ].join('')) +
+        groupCol('holders', '持股結構', hDateShort ? `集保 ${hDateShort}` : '集保', [
+          ledgerRow('股東人數（散戶）', has(h1 && h1.holders) ? `${nf(h1.holders)} 人` : '—',
+            [`較前週 ${sgn(holdChg)}`]),
+          ledgerRow('大戶持有佔比 (>400張)', has(h1 && h1.big400Pct) ? `${nf(h1.big400Pct, 2)}%` : '—',
+            [`較前週 ${has(bigPctChg) ? sgn(bigPctChg, 2) + '%' : '—'}`,
+             `人數 ${nf(h1 && h1.big400)} (${sgn(bigCntChg)})`]),
+          ledgerRow('外資持股比率', has(last.foreignHoldPct) ? `${nf(last.foreignHoldPct, 2)}%` : '—',
+            [has(fh5Chg) ? `5日 ${sgn(fh5Chg, 2)} pp` : '—'])
+        ].join('')) +
+      `</div>`;
   }
 
   // ── Chart ─────────────────────────────────────────────────

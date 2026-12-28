@@ -39,9 +39,9 @@
 
   // ── State ─────────────────────────────────────────────────
   const PAGE = 100;
-  const TABS = ["sectors", "heatmap", "movers", "credit", "flows", "disposal"];
+  const TABS = ["heatmap", "sectors", "movers", "credit", "flows", "disposal"];
   const state = {
-    tab: "sectors",
+    tab: "heatmap",
     creditMonths: isNarrow() ? 3 : 6,
     flowsMonths: isNarrow() ? 3 : 6,
     sectorMetric: "avgChgPct",
@@ -1563,7 +1563,7 @@
   }
 
   function selectTab(nextTab, pushHash) {
-    const tab = TABS.includes(nextTab) ? nextTab : "sectors";
+    const tab = TABS.includes(nextTab) ? nextTab : "heatmap";
     state.tab = tab;
     document.querySelectorAll("#subtabs .subtab").forEach(btn => {
       const on = btn.dataset.tab === tab;
@@ -1743,7 +1743,7 @@
 
   // Initial tab from hash
   const initialHash = window.location.hash.slice(1);
-  selectTab(TABS.includes(initialHash) ? initialHash : "sectors", false);
+  selectTab(TABS.includes(initialHash) ? initialHash : "heatmap", false);
 
   whenCharts(() => {
     chartsReadyFlag = true;

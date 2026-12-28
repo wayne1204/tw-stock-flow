@@ -184,7 +184,7 @@ module.exports = {
       };
     </script>`;
 
-    // ── 1. Unknown/legacy hash falls back cleanly to #sectors ─────────────
+    // ── 1. Unknown/legacy hash falls back cleanly to #heatmap ─────────────
     {
       const vc = new VirtualConsole();
       const errors = [];
@@ -196,9 +196,9 @@ module.exports = {
       try {
         await sleep(600);
         const doc = dom.window.document;
-        t.eq("[legacy #tpex] falls back cleanly to #sectors tab with no #tpex or duplicate breadth panel",
-          [doc.getElementById("tab-sectors").getAttribute("aria-selected"),
-           doc.getElementById("panel-sectors").hidden,
+        t.eq("[legacy #tpex] falls back cleanly to #heatmap tab with no #tpex or duplicate breadth panel",
+          [doc.getElementById("tab-heatmap").getAttribute("aria-selected"),
+           doc.getElementById("panel-heatmap").hidden,
            !doc.getElementById("tab-tpex"),
            !doc.getElementById("breadth-wrap")],
           ["true", false, true, true]);
@@ -236,46 +236,17 @@ module.exports = {
           doc.getElementById("data-dates").textContent.includes("盤後脈動 2026/10/30") &&
           doc.getElementById("data-dates").textContent.includes("大盤序列"));
 
-        // Default tab is #sectors (TPEx lives on standalone tpex.html)
-        t.eq("market.html defaults to #sectors with 6 sub-tabs and omits #tab-tpex",
-          [doc.querySelectorAll("#subtabs .subtab").length,
-           doc.getElementById("tab-sectors").getAttribute("aria-selected"),
+        // Default & first tab is #heatmap (TPEx lives on standalone tpex.html)
+        const tabIds = [...doc.querySelectorAll("#subtabs .subtab")].map(b => b.dataset.tab);
+        t.eq("market.html defaults to #heatmap as first of 6 sub-tabs and omits #tab-tpex",
+          [tabIds[0], tabIds.length,
+           doc.getElementById("tab-heatmap").getAttribute("aria-selected"),
+           !doc.getElementById("panel-heatmap").hidden,
            !doc.getElementById("tab-tpex"),
            !doc.getElementById("breadth-wrap")],
-          [6, "true", true, true]);
-        t.eq("#sectors renders 2 official sectors and horizontal bar chart",
-          [doc.querySelectorAll("#sectors-table tbody tr").length, !!chartOf("sectors-chart")],
-          [2, true]);
-        doc.querySelector('#seg-sector-metric [data-v="foreignNetYi"]').click();
-        t.ok("#sectors switching metric re-renders chart",
-          chartOf("sectors-chart").getOption().series[0].data.some(d => Math.abs(d.value - 120.4) < 0.01));
+          ["heatmap", 6, "true", true, true, true]);
 
-        // Clicking a sector row expands constituent stocks inline directly underneath that row
-        const semiRow = doc.querySelector('#sectors-table tbody tr[data-sector="半導體業"]');
-        t.ok("#sector-detail starts absent until a sector is clicked", !doc.getElementById("sector-detail"));
-        semiRow.querySelector(".sector-btn").click();
-        const expandedSemi = doc.querySelector('#sectors-table tbody tr[data-sector="半導體業"]');
-        const inlineRow = expandedSemi && expandedSemi.nextElementSibling;
-        t.ok("#sector-detail expands inline directly below the clicked sector row with constituent stocks",
-          !!inlineRow && inlineRow.classList.contains("sector-expand-row") &&
-          !!inlineRow.querySelector("#sector-detail") &&
-          doc.getElementById("sector-detail-title").textContent.includes("半導體業") &&
-          doc.querySelectorAll("#sector-stocks-table tbody tr").length === 2 &&
-          doc.getElementById("sector-stocks-table").textContent.includes("飆漲股") &&
-          doc.getElementById("sector-stocks-table").textContent.includes("外資股0") &&
-          doc.getElementById("sector-screener-link").getAttribute("href") === "screener.html#sector=" + encodeURIComponent("半導體業"));
-        const secQ = doc.getElementById("sector-stocks-q");
-        secQ.value = "3000";
-        secQ.dispatchEvent(new window.Event("input", { bubbles: true }));
-        t.eq("#sector-stocks-q filters inline constituent stocks without collapsing",
-          doc.querySelectorAll("#sector-stocks-table tbody tr").length, 1);
-        doc.getElementById("sector-detail-close").click();
-        t.ok("#sector-detail-close collapses the inline constituent stocks row",
-          !doc.getElementById("sector-detail") && !doc.querySelector("#sectors-table tr.sector-expand-row"));
-
-        // #heatmap tab: TradingView-style 3-level treemap (root -> category header -> stocks) with roam/zoom
-        doc.getElementById("tab-heatmap").click();
-        await sleep(50);
+        // #heatmap tab (initial): TradingView-style 3-level treemap (root -> category header -> stocks) with roam/zoom
         const hmC = chartOf("heatmap-chart");
         const hmSeries = hmC && hmC.getOption().series[0];
         t.ok("#heatmap renders 4 KPIs, legend, roam=true, and 3-level treemap with category upperLabel",
@@ -307,6 +278,39 @@ module.exports = {
         t.eq("#heatmap back button returns to all sectors",
           [hs.value, doc.getElementById("btn-heat-back").hidden, chartOf("heatmap-chart").getOption().series[0].data.length],
           ["all", true, 2]);
+
+        // #sectors tab
+        doc.getElementById("tab-sectors").click();
+        await sleep(50);
+        t.eq("#sectors renders 2 official sectors and horizontal bar chart",
+          [doc.querySelectorAll("#sectors-table tbody tr").length, !!chartOf("sectors-chart")],
+          [2, true]);
+        doc.querySelector('#seg-sector-metric [data-v="foreignNetYi"]').click();
+        t.ok("#sectors switching metric re-renders chart",
+          chartOf("sectors-chart").getOption().series[0].data.some(d => Math.abs(d.value - 120.4) < 0.01));
+
+        // Clicking a sector row expands constituent stocks inline directly underneath that row
+        const semiRow = doc.querySelector('#sectors-table tbody tr[data-sector="半導體業"]');
+        t.ok("#sector-detail starts absent until a sector is clicked", !doc.getElementById("sector-detail"));
+        semiRow.querySelector(".sector-btn").click();
+        const expandedSemi = doc.querySelector('#sectors-table tbody tr[data-sector="半導體業"]');
+        const inlineRow = expandedSemi && expandedSemi.nextElementSibling;
+        t.ok("#sector-detail expands inline directly below the clicked sector row with constituent stocks",
+          !!inlineRow && inlineRow.classList.contains("sector-expand-row") &&
+          !!inlineRow.querySelector("#sector-detail") &&
+          doc.getElementById("sector-detail-title").textContent.includes("半導體業") &&
+          doc.querySelectorAll("#sector-stocks-table tbody tr").length === 2 &&
+          doc.getElementById("sector-stocks-table").textContent.includes("飆漲股") &&
+          doc.getElementById("sector-stocks-table").textContent.includes("外資股0") &&
+          doc.getElementById("sector-screener-link").getAttribute("href") === "screener.html#sector=" + encodeURIComponent("半導體業"));
+        const secQ = doc.getElementById("sector-stocks-q");
+        secQ.value = "3000";
+        secQ.dispatchEvent(new window.Event("input", { bubbles: true }));
+        t.eq("#sector-stocks-q filters inline constituent stocks without collapsing",
+          doc.querySelectorAll("#sector-stocks-table tbody tr").length, 1);
+        doc.getElementById("sector-detail-close").click();
+        t.ok("#sector-detail-close collapses the inline constituent stocks row",
+          !doc.getElementById("sector-detail") && !doc.querySelector("#sectors-table tr.sector-expand-row"));
 
         // #movers tab
         doc.getElementById("tab-movers").click();
@@ -438,14 +442,14 @@ module.exports = {
            emptyGroup.getAttribute("aria-pressed")],
           [4, "false"]);
 
-        // Keyboard navigation across subtabs (Home -> sectors, End -> disposal)
-        doc.getElementById("tab-sectors").focus();
+        // Keyboard navigation across subtabs (Home -> heatmap, End -> disposal)
+        doc.getElementById("tab-heatmap").focus();
         doc.getElementById("subtabs").dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true }));
         t.eq("[keyboard] End key jumps to #disposal subtab",
           doc.getElementById("tab-disposal").getAttribute("aria-selected"), "true");
         doc.getElementById("subtabs").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
-        t.eq("[keyboard] Home key returns to #sectors subtab",
-          doc.getElementById("tab-sectors").getAttribute("aria-selected"), "true");
+        t.eq("[keyboard] Home key returns to #heatmap subtab",
+          doc.getElementById("tab-heatmap").getAttribute("aria-selected"), "true");
 
         // Theme toggle re-renders without errors
         doc.getElementById("btn-theme").click();

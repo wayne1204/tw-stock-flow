@@ -128,12 +128,20 @@ module.exports = {
       t.eq("a plain visit leaves the URL alone", window.location.hash, "");
       t.eq("date box starts on the latest session", doc.getElementById("d-pick").value, fx.stock.end);
 
+      const pulseCells = [...doc.querySelectorAll("#kpis .kpi-pulse .pulse-cell")];
+      t.eq("Tier 1 renders 4 executive pulse headlines", pulseCells.length, 4);
+      t.ok("sr-only h2 landmark + h3 ledger headings preserve h1 -> h2 -> h3",
+        doc.querySelector("#kpis > h2.sr-only") &&
+        doc.querySelectorAll("#kpi-ledger .kpi-group h3").length === 4);
+      const groups = [...doc.querySelectorAll("#kpis .kpi-group")];
+      t.eq("4 KPI ledger groups in order", groups.map(g => g.dataset.group), ["price", "inst", "credit", "holders"]);
       const kpis = [...doc.querySelectorAll("#kpis .kpi")];
-      t.eq("8 KPI cards", kpis.length, 8);
+      t.eq("17 Tier-2 spec ledger rows (4+4+6+3)", kpis.length, 17);
       const last = fx.stock.daily[fx.stock.daily.length - 1];
       const kv = k => [...doc.querySelectorAll("#kpis .kpi")].find(x => x.querySelector(".k").textContent.startsWith(k)).querySelector(".v").textContent;
       t.eq("foreign KPI is the last day's net", kv("外資"), (last.foreign > 0 ? "+" : "") + last.foreign.toLocaleString("en-US"));
-      t.eq("margin KPI is the last balance", kv("融資餘額"), last.marginBalance.toLocaleString("en-US"));
+      t.eq("margin KPI is the last balance", kv("融資餘額"), last.marginBalance.toLocaleString("en-US") + " 張");
+      t.eq("4 diverging flow mini-bars in 法人與主力", doc.querySelectorAll('#kpis [data-group="inst"] .lr-divbar').length, 4);
 
       const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
       const opt = chart.getOption();
@@ -183,9 +191,12 @@ module.exports = {
         el.dispatchEvent(new window.Event("change")); };
       const d60 = fx.stock.daily[60];
       pickDate(d60.date);
-      t.ok("KPIs follow the picked date", kv("收盤").includes(d60.close.toLocaleString("en-US")) &&
-        kpis.length && doc.querySelector("#kpis .kpi .k").textContent.includes(d60.date.replace(/-/g, "/")),
-        doc.querySelector("#kpis .kpi .k").textContent);
+      const pricePulse = doc.querySelector('#kpis .pulse-price');
+      t.ok("KPIs follow the picked date",
+        pricePulse.querySelector(".pulse-val").textContent.includes(d60.close.toLocaleString("en-US")) &&
+        pricePulse.querySelector(".pulse-eyebrow").textContent.includes(d60.date.replace(/-/g, "/")) &&
+        doc.querySelector('#kpis [data-group="price"] .ledger-meta').textContent === d60.date.slice(5).replace("-", "/"),
+        pricePulse.textContent);
       doc.querySelector('#seg-period button[data-v="1"]').click();
       t.ok("1-day brokers come from that day's own table",
         doc.querySelector("#brokers tbody td").textContent === "過去券商");
@@ -220,20 +231,51 @@ module.exports = {
       const D = fx.stock.daily, N = D.length;
       const avg = D.slice(N - 21, N - 1).reduce((a, r) => a + r.volume, 0) / 20;   // the 20 sessions before
       const f5 = D.slice(-5).reduce((a, r) => a + r.foreign, 0);
+      const instTot = last.foreign + last.trust + last.dealer;
       unitTo("amt");
       t.eq("億: lots × that day's close", kv("外資"), "+" + (last.foreign * last.close / 1e5).toFixed(2));
+      t.eq("Tier 1 unit pill & inst total update for 億",
+        [doc.querySelector('#kpis [data-pulse="inst"] .pulse-tag').textContent,
+         doc.querySelector('#kpis [data-pulse="inst"] .pulse-val').textContent],
+        ["單位：億", "+" + (instTot * last.close / 1e5).toFixed(2)]);
       unitTo("vol");
       t.eq("佔均量: ÷ the 20 sessions' average volume", kv("外資"), "+" + (last.foreign / avg * 100).toFixed(1) + "%");
+      t.eq("Tier 1 & Tier 2 unit badges update for 佔均量 %",
+        [doc.querySelector('#kpis [data-pulse="inst"] .pulse-tag').textContent,
+         doc.querySelector('#kpis [data-group="inst"] .ledger-meta').textContent],
+        ["單位：佔均量 %", "單位：佔均量 %"]);
       t.ok("5-day sum converts the same way", kn("外資").includes("+" + (f5 / avg * 100).toFixed(1) + "%"), kn("外資"));
       t.eq("主力 card follows", kv("主力買賣超"), "+" + (last.mainForce / avg * 100).toFixed(1) + "%");
       const mainBars = chart.getOption().series.find(s => s.name === "主力買賣超").data;
       t.eq("chart bars are converted", +mainBars[N - 1].toFixed(4), +(last.mainForce / avg * 100).toFixed(4));
       t.ok("panel titles name the unit", chart.getOption().title.some(x => x.text === "主力買賣超（佔均量 %）") &&
         chart.getOption().title.some(x => x.text === "三大法人買賣超（佔均量 %）"));
-      t.eq("volume and margin stay in lots", kv("融資餘額"), last.marginBalance.toLocaleString("en-US"));
+      t.eq("volume and margin stay in lots", kv("融資餘額"), last.marginBalance.toLocaleString("en-US") + " 張");
       unitTo("lots");
       t.eq("back to lots", kv("外資"), (last.foreign > 0 ? "+" : "") + last.foreign.toLocaleString("en-US"));
+      t.eq("Tier 1 unit pill returns to 張", doc.querySelector('#kpis [data-pulse="inst"] .pulse-tag').textContent, "單位：張");
       t.eq("unit preference is persisted", window.localStorage.getItem("atlas-stock-unit"), "lots");
+
+      // ── Tier 2 ledger collapse / expand toggle & persistence ──
+      const kpiToggle = () => doc.getElementById("kpi-toggle");
+      const kpiLedger = () => doc.getElementById("kpi-ledger");
+      t.eq("desktop starts expanded", [kpiToggle().getAttribute("aria-expanded"), kpiLedger().hidden], ["true", false]);
+      kpiToggle().click();
+      t.eq("clicking toggle collapses Tier 2 and persists to localStorage",
+        [kpiToggle().getAttribute("aria-expanded"), kpiLedger().hidden, window.localStorage.getItem("stock-kpi-open"),
+         kpiToggle().textContent.includes("展開明細")],
+        ["false", true, "false", true]);
+      // Switching unit, date, and stock hash preserves collapsed state
+      unitTo("amt");
+      t.eq("unit switch preserves collapsed state", [kpiToggle().getAttribute("aria-expanded"), kpiLedger().hidden], ["false", true]);
+      unitTo("lots");
+      pickDate(d60.date);
+      t.eq("date pick preserves collapsed state", [kpiToggle().getAttribute("aria-expanded"), kpiLedger().hidden], ["false", true]);
+      doc.getElementById("d-latest").click();
+      kpiToggle().click();
+      t.eq("clicking toggle again re-expands Tier 2",
+        [kpiToggle().getAttribute("aria-expanded"), kpiLedger().hidden, window.localStorage.getItem("stock-kpi-open")],
+        ["true", false, "true"]);
 
       // ── Weekly K & panel toggles ──
       doc.querySelector('#seg-kperiod button[data-v="W"]').click();
@@ -254,11 +296,14 @@ module.exports = {
         !chart.getOption().title.some(x => /融資/.test(x.text || "")) && !doc.querySelector('#panel-toggles [data-pg="ratio"]'));
       mBtn.click();
       t.eq("re-enabling 融資 restores 9 panels", chart.getOption().grid.length, 9);
-      const volValKpi = doc.querySelector("#kpis .kpi:nth-child(2)");
-      t.ok("volume & valuation KPI sits next to close and shows volume + PE / PB / yield",
-        volValKpi && /張/.test(volValKpi.querySelector(".v").textContent) &&
-        /PE /.test(volValKpi.querySelector(".n").textContent) &&
-        ![...doc.querySelectorAll("#kpis .kpi .k")].some(k => k.textContent.startsWith("自營商")));
+      const priceKpis = [...doc.querySelectorAll('#kpis [data-group="price"] .kpi')];
+      t.ok("price/valuation ledger holds volume (with 20d avg & ratio), PE, PB, and yield rows",
+        priceKpis.length === 4 &&
+        /張/.test(priceKpis[0].querySelector(".v").textContent) &&
+        /量比/.test(priceKpis[0].querySelector(".n").textContent) &&
+        /倍/.test(priceKpis[1].querySelector(".v").textContent) &&
+        /倍/.test(priceKpis[2].querySelector(".v").textContent) &&
+        /%/.test(priceKpis[3].querySelector(".v").textContent));
       t.ok("alert badges show active disposition and notice",
         !!doc.querySelector("#alert-badges .alert-bdg.punish") &&
         !!doc.querySelector("#alert-badges .alert-bdg.notice"));
@@ -373,6 +418,7 @@ module.exports = {
     await mopsFlow(t, fx);
     await valuationAndAlertFlow(t);
     await p0FeaturesAndFallbackFlow(t);
+    await kpiTearSheetFlow(t);
   }
 };
 
@@ -864,8 +910,10 @@ async function valuationAndAlertFlow(t) {
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
     await sleep(200);
     t.eq("[legacy] stock without alert fields has no alert badges", doc.getElementById("alert-badges").innerHTML, "");
-    t.ok("[legacy] volume & valuation KPI omits PE/PB/yield when absent",
-      !/PE /.test(doc.querySelector("#kpis .kpi:nth-child(2) .n").textContent));
+    t.ok("[legacy] PE/PB/yield ledger rows show dashes when valuation fields are absent",
+      doc.querySelector('#kpis [data-group="price"] .kpi:nth-child(2) .v').textContent === "—" &&
+      doc.querySelector('#kpis [data-group="price"] .kpi:nth-child(3) .v').textContent === "—" &&
+      doc.querySelector('#kpis [data-group="price"] .kpi:nth-child(4) .v').textContent === "—");
 
     // Announced-only future disposition renders 即將處置 · MM/DD 起
     window.STOCK_DATA["8888"].punishes = [{ announced: last.date, start: "2026-12-30", end: "2027-01-12",
@@ -1059,24 +1107,33 @@ async function p0FeaturesAndFallbackFlow(t) {
   const { window } = dom, doc = window.document;
   try {
     await sleep(1200);
-    const kpis = [...doc.querySelectorAll("#kpis .kpi")];
-    t.eq("[P0 stock] #kpis preserves 8 cards and none start with 自營商",
-      [kpis.length, kpis.some(k => k.querySelector(".k").textContent.startsWith("自營商"))],
-      [8, false]);
+    const kpiGroups = [...doc.querySelectorAll("#kpis .kpi-group")];
+    t.eq("[P0 stock] #kpis renders 4 groups (price, inst, credit, holders) with 17 ledger rows",
+      [kpiGroups.map(g => g.dataset.group), doc.querySelectorAll("#kpis .kpi").length, !doc.getElementById("kpis-extra")],
+      [["price", "inst", "credit", "holders"], 17, true]);
     t.ok("[P0 stock] header badges include 全額交割, 處置 countdown, and disposal link",
       !!doc.querySelector("#alert-badges .alert-bdg.full-delivery") &&
       /倒數 \d+ 日出關/.test(doc.querySelector("#alert-badges .alert-bdg.punish").textContent) &&
       doc.querySelector("#alert-badges a.alert-link").getAttribute("href") === "market.html#disposal",
       doc.getElementById("alert-badges").innerHTML);
 
-    const extra = doc.getElementById("kpis-extra");
-    t.ok("[P0 stock] #kpis-extra reveals with 5 R2/R3 secondary tiles",
-      !extra.hidden && extra.querySelectorAll(".kpi").length === 5 &&
-      extra.textContent.includes("自營買賣超（自行 / 避險）") &&
-      extra.textContent.includes("券資比") &&
-      extra.textContent.includes("融資使用率") &&
-      extra.textContent.includes("借券賣出") &&
-      extra.textContent.includes("外資持股比率"));
+    const instGrp = doc.querySelector('#kpis [data-group="inst"]');
+    const creditGrp = doc.querySelector('#kpis [data-group="credit"]');
+    const holdersGrp = doc.querySelector('#kpis [data-group="holders"]');
+    t.ok("[P0 stock] inst, credit, and holders groups surface R2/R3 metrics in their dedicated sections",
+      instGrp.querySelectorAll(".kpi").length === 4 &&
+      instGrp.textContent.includes("自營買賣超") &&
+      instGrp.textContent.includes("自行") && instGrp.textContent.includes("避險") &&
+      creditGrp.querySelectorAll(".kpi").length === 6 &&
+      creditGrp.textContent.includes("融資維持率") &&
+      creditGrp.textContent.includes("融券餘額") &&
+      creditGrp.textContent.includes("融資使用率") &&
+      creditGrp.textContent.includes("借券賣出") &&
+      creditGrp.textContent.includes("當沖比") &&
+      holdersGrp.querySelectorAll(".kpi").length === 3 &&
+      holdersGrp.textContent.includes("股東人數（散戶）") &&
+      holdersGrp.textContent.includes("大戶持有佔比") &&
+      holdersGrp.textContent.includes("外資持股比率"));
 
     const mopsJump = doc.querySelector('#qbar-jump a[href="#mops"]');
     t.eq("[P0 stock] #qbar-jump #mops is visible when MOPS panel has content",
@@ -1164,10 +1221,126 @@ async function p0FeaturesAndFallbackFlow(t) {
     window.location.hash = "#8888";
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
     await sleep(150);
-    t.ok("[P0 stock] legacy stock hides #kpis-extra cleanly",
-      doc.getElementById("kpis-extra").hidden && doc.getElementById("kpis-extra").innerHTML === "");
+    t.ok("[P0 stock] legacy stock falls back to dashes for missing R2/R3 metrics without throwing",
+      doc.querySelector('#kpis [data-group="credit"] .kpi:nth-child(2) .v').textContent === "—" &&
+      doc.querySelector('#kpis [data-group="credit"] .kpi:nth-child(3) .v').textContent === "—" &&
+      !doc.querySelector('#kpis [data-group="credit"] .lr-gauge') &&
+      doc.querySelector('#kpis [data-group="holders"] .kpi:nth-child(3) .v').textContent === "—" &&
+      doc.querySelector('#kpis [data-group="inst"] .kpi:nth-child(3) .n').textContent.includes("5日"));
     t.eq("[P0 stock] zero errors", errors, []);
   } finally {
     window.close();
+  }
+}
+
+async function kpiTearSheetFlow(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  vc.on("error", (...a) => errors.push(a.join(" ")));
+
+  // 1) <130% margin ratio promotion in Tier 1 & Tier 2 gauge + non-color warning badge + hash persistence
+  const fx = fixture(80);
+  const prev = fx.stock.daily[fx.stock.daily.length - 2];
+  prev.marginRatio = 178.4;
+  prev.dayTradePct = 55.2;
+  const last = fx.stock.daily[fx.stock.daily.length - 1];
+  last.marginRatio = 124.6;
+  last.dayTradePct = 68.4;
+  last.dayTradeLots = 684;
+  last.shortBalance = 1200;
+  last.shortChange = 50;
+  last.marginQuota = 10000;
+  last.sblShortBalance = 4500;
+  last.sblShortSell = 180;
+  last.foreignHoldPct = 31.84;
+
+  const dom = new JSDOM(buildHtml(fx), {
+    runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, url: "http://localhost/stock.html"
+  });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(900);
+    const creditPulse = doc.querySelector('#kpis [data-pulse="credit"]');
+    t.ok("[kpi-sheet] <130% margin ratio keeps Slot 3 on 融資維持率 with alert tint, alert-val, margin lots, and non-color warning badge",
+      creditPulse.classList.contains("is-alert") &&
+      creditPulse.querySelector(".pulse-val").classList.contains("alert-val") &&
+      !creditPulse.querySelector(".pulse-val").classList.contains("neg") &&
+      creditPulse.querySelector(".pulse-val").textContent === "124.6%" &&
+      creditPulse.querySelector(".pulse-unit").textContent.includes("融資") &&
+      creditPulse.querySelector(".pulse-unit").textContent.includes("張") &&
+      creditPulse.querySelector(".kpi-warn").textContent.includes("低於 130% 追繳線") &&
+      !!creditPulse.querySelector(".kpi-warn svg[aria-hidden='true']"));
+
+    // Normal (>=130%) margin ratio still headlines 融資維持率 + 融資張數 (never swaps to 當沖比)
+    doc.getElementById("d-prev").click();
+    const normCredit = doc.querySelector('#kpis [data-pulse="credit"]');
+    t.ok("[kpi-sheet] >=130% margin ratio headlines 融資維持率 + 融資張數 consistently",
+      !normCredit.classList.contains("is-alert") &&
+      normCredit.querySelector(".pulse-eyebrow").textContent.includes("融資維持率") &&
+      normCredit.querySelector(".pulse-unit").textContent.includes("融資") &&
+      normCredit.querySelector(".pulse-unit").textContent.includes("張"));
+    doc.getElementById("d-latest").click();
+
+    const ratioRow = doc.querySelector('#kpis [data-group="credit"] .kpi:nth-child(2)');
+    const ratioVal = ratioRow.querySelector(".v");
+    t.ok("[kpi-sheet] Tier 2 margin ratio row uses alert-val (never .neg), warning pill, and 4px gauge with 130% call tick",
+      ratioRow.classList.contains("lr-alert") &&
+      ratioVal.classList.contains("alert-val") && !ratioVal.classList.contains("neg") &&
+      ratioVal.querySelector(".kpi-warn").textContent.includes("低於 130%") &&
+      !!ratioRow.querySelector(".lr-gauge .lr-gauge-fill.is-danger") &&
+      ratioRow.querySelector(".lr-gauge .lr-gauge-call").style.left === "31.25%");
+
+    // Collapsing ledger persists across stock hash switch
+    doc.getElementById("kpi-toggle").click();
+    window.location.hash = "#8888";
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await sleep(150);
+    t.eq("[kpi-sheet] collapsed ledger persists across stock hash switch",
+      [doc.getElementById("kpi-toggle").getAttribute("aria-expanded"), doc.getElementById("kpi-ledger").hidden],
+      ["false", true]);
+    t.ok("[kpi-sheet] sr-only h2 stays present when Tier 2 is collapsed",
+      !!doc.querySelector("#kpis > h2.sr-only"));
+    t.eq("[kpi-sheet] zero errors on desktop alert flow", errors, []);
+  } finally {
+    window.close();
+  }
+
+  // 2) Mobile (<=720px) defaults collapsed with no saved preference; saved preference overrides default
+  const mobDom = new JSDOM(buildHtml(fx), {
+    runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/stock.html",
+    beforeParse(win) {
+      Object.defineProperty(win, "innerWidth", { value: 390, configurable: true });
+    }
+  });
+  try {
+    await sleep(900);
+    const md = mobDom.window.document;
+    t.eq("[kpi-sheet] mobile <=720px defaults Tier 2 collapsed when no preference is stored",
+      [md.getElementById("kpi-toggle").getAttribute("aria-expanded"), md.getElementById("kpi-ledger").hidden],
+      ["false", true]);
+    md.getElementById("kpi-toggle").click();
+    t.eq("[kpi-sheet] mobile user can expand Tier 2 and persist stock-kpi-open=true",
+      [md.getElementById("kpi-toggle").getAttribute("aria-expanded"), md.getElementById("kpi-ledger").hidden,
+       mobDom.window.localStorage.getItem("stock-kpi-open")],
+      ["true", false, "true"]);
+  } finally {
+    mobDom.window.close();
+  }
+
+  // 3) Saved localStorage preference ('false') respected on desktop on reload
+  const savedDom = new JSDOM(
+    buildHtml(fx, `<script>localStorage.setItem("stock-kpi-open", "false");</script>`),
+    { runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/stock.html" }
+  );
+  try {
+    await sleep(900);
+    const sd = savedDom.window.document;
+    t.eq("[kpi-sheet] saved stock-kpi-open=false starts collapsed on desktop reload",
+      [sd.getElementById("kpi-toggle").getAttribute("aria-expanded"), sd.getElementById("kpi-ledger").hidden],
+      ["false", true]);
+  } finally {
+    savedDom.window.close();
   }
 }

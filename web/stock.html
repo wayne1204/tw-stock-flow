@@ -171,14 +171,115 @@
   }
   @media (max-width: 900px) and (hover:none){ .favs button[aria-pressed="true"] .rm{display:inline-flex} }
 
-  .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
-  /* The close reads as the quote it is: price, then change beside it */
-  #kpis > .kpi:first-child{display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:10px}
-  #kpis > .kpi:first-child .k{flex:1 0 100%}
-  #kpis > .kpi:first-child .v{font-size:26px;line-height:1.2}
-  #kpis > .kpi:first-child .n{font-size:14px;font-weight:600}
-  .kpis-extra{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
-  .kpis-extra .v{font-size:17px}
+  /* Refined Concept C — Swiss Financial Tear-Sheet (Tier 1 Pulse + Tier 2 Ledger) */
+  .kpi-sheet{margin-bottom:12px;background:var(--surface);border:1px solid var(--line);
+    border-radius:var(--r);box-shadow:var(--card-shadow);overflow:hidden;
+    container-type:inline-size;container-name:kpis}
+  .kpi-pulse{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .pulse-cell{padding:8px 14px 8px;border-right:1px solid var(--line-2);min-width:0;
+    display:flex;flex-direction:column;justify-content:space-between;gap:2px}
+  .pulse-cell:last-child{border-right:0}
+  .pulse-cell.is-alert{background:color-mix(in srgb, var(--punish-bg) 52%, var(--surface))}
+  .pulse-eyebrow{display:flex;align-items:center;justify-content:space-between;gap:6px;
+    font-size:12px;color:var(--ink-3);line-height:1.35}
+  .pulse-eyebrow > span:last-child{flex:0 0 auto;white-space:nowrap}
+  .pulse-tag{display:inline-flex;align-items:center;padding:0 6px;border-radius:999px;
+    border:1px solid var(--line);background:var(--bg);color:var(--ink-2);
+    font-size:12px;line-height:1.45;white-space:nowrap}
+  .pulse-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;line-height:1.2;margin-top:2px}
+  .pulse-val{font-size:21px;font-weight:700;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
+  .pulse-val.pos{color:var(--c-up)}
+  .pulse-val.neg{color:var(--c-down)}
+  .pulse-val.alert-val{color:var(--punish-ink)}
+  .pulse-price .pulse-val{font-size:24px}
+  .pulse-unit{font-size:12.5px;font-weight:500;color:var(--ink-3);margin-left:2px;white-space:nowrap}
+  .pulse-delta{font-size:13px;font-weight:600;white-space:nowrap}
+  .pulse-sub{margin-top:3px;font-size:12px;color:var(--ink-3);line-height:1.35;
+    display:flex;flex-wrap:wrap;gap:0 10px}
+  .pulse-sub span{white-space:nowrap}
+  .kpi-warn{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;
+    background:var(--punish-bg);color:var(--punish-ink);border:1px solid var(--punish-line);
+    font-size:12px;font-weight:600;line-height:1.35;white-space:nowrap;vertical-align:middle}
+  .kpi-warn svg{flex:0 0 auto;display:block}
+  .kpi-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;
+    padding:3px 15px;border-top:1px solid var(--line-2);
+    background:color-mix(in srgb, var(--surface-2) 45%, var(--surface))}
+  .kpi-bar[data-open="true"]{border-bottom:1px solid var(--line-2)}
+  .kpi-bar-meta{font-size:12px;color:var(--ink-3);display:flex;align-items:center;flex-wrap:wrap;
+    gap:2px 10px;min-width:0}
+  .kpi-bar-meta strong{font-weight:600;color:var(--ink-2)}
+  .kpi-toggle{appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-2);
+    font:inherit;font-size:12px;font-weight:500;padding:3px 8px;border-radius:var(--r-s);cursor:pointer;
+    display:inline-flex;align-items:center;gap:5px;min-height:26px;white-space:nowrap;flex:0 0 auto;
+    transition:background .12s, color .12s, border-color .12s}
+  .kpi-toggle:hover{color:var(--ink);background:var(--surface);border-color:var(--line)}
+  .kpi-toggle .chev{display:inline-block;transition:transform .15s ease}
+  .kpi-toggle[aria-expanded="false"] .chev{transform:rotate(180deg)}
+  .kpi-ledger{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ledger-col{padding:6px 14px 7px;border-right:1px solid var(--line-2);min-width:0}
+  .ledger-col:last-child{border-right:0}
+  .ledger-hd{display:flex;align-items:baseline;justify-content:space-between;gap:6px;
+    padding-bottom:4px;margin-bottom:2px;border-bottom:1px solid var(--line)}
+  .ledger-hd h3{margin:0;font-size:12px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;line-height:1.35}
+  .ledger-hd .ledger-meta{font-size:12px;color:var(--ink-3);white-space:nowrap}
+  .lr-list{margin:0;padding:0}
+  /* Override common.css .kpi card defaults inside the Swiss ledger */
+  .kpi-ledger .kpi.lr{padding:3px 5px;margin:0 -5px;border-radius:3px;box-shadow:none;
+    border-bottom:1px solid color-mix(in srgb, var(--line-2) 62%, transparent);transition:background .1s ease}
+  .kpi-ledger .kpi.lr:last-child{border-bottom:0}
+  .kpi-ledger .kpi.lr:hover{background:var(--row-hover)}
+  .kpi-ledger .kpi.lr.lr-alert{background:color-mix(in srgb, var(--punish-bg) 42%, transparent)}
+  .lr-main{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 8px;line-height:1.35}
+  .kpi-ledger .kpi .lr-k{font-size:12.5px;color:var(--ink-2);display:inline-flex;flex-wrap:wrap;
+    align-items:baseline;gap:0 6px;min-width:0}
+  .kpi-ledger .kpi .lr-k > .k{font-size:inherit;color:inherit}
+  .kpi-ledger .kpi .lr-k-sub{font-size:12px;color:var(--ink-3);margin-top:0;line-height:1.3;white-space:nowrap}
+  .lr-flow-r{display:inline-flex;align-items:center;gap:7px;margin-left:auto;min-width:0}
+  .lr-divbar{position:relative;width:40px;height:4px;border-radius:2px;background:var(--surface-2);flex:0 0 auto}
+  .lr-divbar::after{content:"";position:absolute;left:50%;top:-1.5px;bottom:-1.5px;width:1px;background:var(--ink-4)}
+  .lr-divbar-fill{position:absolute;top:0;bottom:0;min-width:2px}
+  .lr-divbar-fill.pos-bar{left:50%;background:var(--c-up);border-radius:0 2px 2px 0}
+  .lr-divbar-fill.neg-bar{right:50%;background:var(--c-down);border-radius:2px 0 0 2px}
+  .kpi-ledger .kpi .lr-v{font-size:13px;font-weight:500;line-height:1.35;margin-top:0;letter-spacing:0;
+    color:var(--ink);text-align:right;white-space:nowrap;margin-left:auto;
+    display:inline-flex;align-items:center;gap:5px}
+  .kpi-ledger .kpi .lr-flow-r .lr-v{margin-left:0}
+  .kpi-ledger .kpi .lr-v.pos{color:var(--c-up);font-weight:600}
+  .kpi-ledger .kpi .lr-v.neg{color:var(--c-down);font-weight:600}
+  .kpi-ledger .kpi .lr-v.alert-val{color:var(--punish-ink);font-weight:600}
+  .kpi-ledger .kpi .lr-sub{margin-top:1px;font-size:12px;color:var(--ink-3);line-height:1.3;
+    display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 10px;text-align:right;transition:color .1s ease}
+  .kpi-ledger .kpi.lr:hover .lr-sub,.kpi-ledger .kpi.lr:hover .lr-k-sub{color:var(--ink-2)}
+  .lr-sub span{white-space:nowrap}
+  .lr-gauge{position:relative;height:4px;margin-top:4px;margin-bottom:1px;border-radius:99px;background:var(--surface-2)}
+  .lr-gauge-zone{position:absolute;left:0;top:0;bottom:0;border-radius:99px 0 0 99px;
+    background:color-mix(in srgb, var(--punish-ink) 18%, var(--surface-2))}
+  .lr-gauge-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--c-margin)}
+  .lr-gauge-fill.is-danger{background:var(--punish-ink)}
+  .lr-gauge-call{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--punish-ink);
+    box-shadow:0 0 0 1px var(--surface);border-radius:1px;z-index:2}
+  @container kpis (max-width: 920px){
+    .kpi-pulse{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .pulse-cell:nth-child(2n){border-right:0}
+    .pulse-cell:nth-child(-n+2){border-bottom:1px solid var(--line-2)}
+    .kpi-ledger{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ledger-col:nth-child(2n){border-right:0}
+    .ledger-col:nth-child(-n+2){border-bottom:1px solid var(--line-2)}
+  }
+  @container kpis (max-width: 560px){
+    .pulse-cell{padding:8px 10px 7px}
+    .pulse-long{display:none}
+    .pulse-price .pulse-val{font-size:20px}
+    .pulse-val{font-size:18px}
+    .pulse-delta{font-size:12px}
+    .kpi-bar{padding:2px 8px 2px 10px}
+    .kpi-ledger{grid-template-columns:minmax(0,1fr)}
+    .ledger-col{border-right:0;border-bottom:1px solid var(--line-2);padding:8px 10px 9px}
+    .ledger-col:last-child{border-bottom:0}
+  }
+  @container kpis (max-width: 360px){
+    .lr-divbar{display:none}
+  }
   .panel-head > div:first-child:not(.panel-tools){display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
 
   .hint{color:var(--ink-3);font-size:12px}
@@ -280,10 +381,7 @@
     .title-row{gap:8px}
     .btn-fav{padding:5px 10px}
 
-    /* Cards: the close leads full width, a trailing odd card fills its row */
-    .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
-    #kpis > .kpi:first-child,#kpis > .kpi:last-child:nth-child(even){grid-column:1 / -1}
-    .kpis-extra > .kpi:last-child:nth-child(odd){grid-column:1 / -1}
+    .kpi-bar-meta .meta-detail{display:none}
 
     .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
 
@@ -308,6 +406,7 @@
     .fav-colors button::before{width:22px;height:22px}
     .favs .rm{min-width:44px;min-height:44px;width:44px;height:44px}
     .favs .grp-hd,.mops-item > summary,.search-opt{min-height:44px}
+    .kpi-toggle{min-height:44px;padding:8px 12px;font-size:12.5px}
   }
   @media (min-width: 901px) and (pointer: coarse), (min-width: 901px) and (hover: none){
     .favs button[data-code]:not([aria-pressed="true"]):not(:hover):not(:focus-within) .rm{display:none}
@@ -435,8 +534,7 @@
   </header>
 
   <div id="app" hidden>
-    <div class="kpis num" id="kpis"></div>
-    <div class="kpis kpis-extra num" id="kpis-extra" hidden></div>
+    <div class="kpi-sheet num" id="kpis"></div>
 
     <div class="panel" id="chart-panel">
       <div class="panel-head">

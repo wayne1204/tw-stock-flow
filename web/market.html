@@ -147,7 +147,7 @@
   <main id="main">
   <header>
     <div>
-      <h1>市場脈動 · 產業、熱力圖、信用、法人與處置</h1>
+      <h1>市場脈動 · 熱力圖、產業、信用、法人與處置</h1>
       <div class="sub num" id="meta">載入中…</div>
     </div>
   </header>
@@ -157,43 +157,16 @@
     <div id="wl-bar" hidden></div>
 
     <div class="subtabs" id="subtabs" role="tablist" aria-label="市場脈動分頁">
-      <button type="button" class="subtab" role="tab" id="tab-sectors" data-tab="sectors" aria-controls="panel-sectors" aria-selected="true">產業流向</button>
-      <button type="button" class="subtab" role="tab" id="tab-heatmap" data-tab="heatmap" aria-controls="panel-heatmap" aria-selected="false">熱力圖</button>
+      <button type="button" class="subtab" role="tab" id="tab-heatmap" data-tab="heatmap" aria-controls="panel-heatmap" aria-selected="true">熱力圖</button>
+      <button type="button" class="subtab" role="tab" id="tab-sectors" data-tab="sectors" aria-controls="panel-sectors" aria-selected="false">產業流向</button>
       <button type="button" class="subtab" role="tab" id="tab-movers" data-tab="movers" aria-controls="panel-movers" aria-selected="false">強弱勢股</button>
       <button type="button" class="subtab" role="tab" id="tab-credit" data-tab="credit" aria-controls="panel-credit" aria-selected="false">信用與當沖</button>
       <button type="button" class="subtab" role="tab" id="tab-flows" data-tab="flows" aria-controls="panel-flows" aria-selected="false">法人期現貨</button>
       <button type="button" class="subtab" role="tab" id="tab-disposal" data-tab="disposal" aria-controls="panel-disposal" aria-selected="false">注意處置預警</button>
     </div>
 
-    <!-- ── #sectors: 官方產業表現與法人流向 ── -->
-    <section id="panel-sectors" role="tabpanel" aria-labelledby="tab-sectors">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>官方產業類股表現與法人動向</h2>
-          <div class="panel-tools">
-            <div class="seg" id="seg-sector-metric" role="group" aria-label="產業圖表指標">
-              <button type="button" data-v="avgChgPct" aria-pressed="true">平均漲跌 %</button>
-              <button type="button" data-v="capWeightedChgPct">市值加權 %</button>
-              <button type="button" data-v="turnoverYi">成交金額</button>
-              <button type="button" data-v="foreignNetYi">外資買賣超</button>
-              <button type="button" data-v="trustNetYi">投信買賣超</button>
-              <button type="button" data-v="dealerNetYi">自營買賣超</button>
-            </div>
-          </div>
-        </div>
-        <div class="chart-tall" id="sectors-chart"></div>
-        <div class="chart-empty" id="sectors-chart-empty" hidden></div>
-        <div class="tool-row">
-          <span class="hint num" id="sectors-hint"></span>
-        </div>
-        <div class="tbl-wrap pad">
-          <table id="sectors-table" class="num"><thead></thead><tbody></tbody></table>
-        </div>
-      </div>
-    </section>
-
     <!-- ── #heatmap: 全市場產業熱力圖 ── -->
-    <section id="panel-heatmap" role="tabpanel" aria-labelledby="tab-heatmap" hidden>
+    <section id="panel-heatmap" role="tabpanel" aria-labelledby="tab-heatmap">
       <div class="kpis num" id="heatmap-kpis"></div>
       <div class="panel">
         <div class="panel-head">
@@ -234,6 +207,33 @@
         <div class="chart-heat" id="heatmap-chart"></div>
         <div class="chart-empty" id="heatmap-chart-empty" hidden></div>
         <div class="heat-legend" id="heat-legend"></div>
+      </div>
+    </section>
+
+    <!-- ── #sectors: 官方產業表現與法人流向 ── -->
+    <section id="panel-sectors" role="tabpanel" aria-labelledby="tab-sectors" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>官方產業類股表現與法人動向</h2>
+          <div class="panel-tools">
+            <div class="seg" id="seg-sector-metric" role="group" aria-label="產業圖表指標">
+              <button type="button" data-v="avgChgPct" aria-pressed="true">平均漲跌 %</button>
+              <button type="button" data-v="capWeightedChgPct">市值加權 %</button>
+              <button type="button" data-v="turnoverYi">成交金額</button>
+              <button type="button" data-v="foreignNetYi">外資買賣超</button>
+              <button type="button" data-v="trustNetYi">投信買賣超</button>
+              <button type="button" data-v="dealerNetYi">自營買賣超</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-tall" id="sectors-chart"></div>
+        <div class="chart-empty" id="sectors-chart-empty" hidden></div>
+        <div class="tool-row">
+          <span class="hint num" id="sectors-hint"></span>
+        </div>
+        <div class="tbl-wrap pad">
+          <table id="sectors-table" class="num"><thead></thead><tbody></tbody></table>
+        </div>
       </div>
     </section>
 

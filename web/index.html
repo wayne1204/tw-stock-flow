@@ -178,7 +178,7 @@
   .groups{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;margin-bottom:12px}
   .group{min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--line);
     border-radius:var(--r);box-shadow:var(--card-shadow)}
-  .group.g-breadth,.group.g-flow{grid-column:span 12}
+  .group.g-flow{grid-column:span 12}
   .group.g-margin{grid-column:span 7}
   .group.g-fut{grid-column:span 5}
   .group.g-credit,.group.g-disposal{grid-column:span 6}
@@ -196,13 +196,16 @@
   .group .kpi .v{font-size:18px}
 
   /* ── Full-market return distribution (optional, from data/market-pulse.js) ── */
-  .breadth-section{margin-bottom:12px}
-  .breadth-section .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .breadth-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    gap:12px;align-items:stretch;margin-bottom:12px}
+  .breadth-main{display:flex;flex-direction:column;margin-bottom:0;min-width:0}
+  .breadth-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .breadth-section .kpis{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0}
   .breadth-section .panel-head .hint{color:var(--ink-3);font-size:12px}
   .breadth-section .panel-link{color:var(--ink-2);font-size:12.5px;text-decoration:none;white-space:nowrap}
   .breadth-section .panel-link:hover{color:var(--ink);text-decoration:underline}
-  #breadth-chart{width:100%;height:300px}
-  .split-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  #breadth-chart{width:100%;flex:1 1 auto;min-height:280px}
+  .split-grid{display:grid;grid-template-columns:1fr;gap:12px}
   .split-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
     padding:10px 14px;box-shadow:var(--card-shadow)}
   .split-card h3{font-size:13px;font-weight:600;margin:0 0 6px;color:var(--ink-2)}
@@ -299,7 +302,12 @@
     .quote .kpis,.quote .kpis:has(> .kpi:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
     .quote .kpis > .kpi:first-child:nth-last-child(3){grid-column:1 / -1}
   }
-  @media (max-width: 1000px){ .group.g-margin,.group.g-fut,.group.g-credit,.group.g-disposal{grid-column:span 12} }
+  @media (max-width: 1000px){
+    .group.g-margin,.group.g-fut,.group.g-credit,.group.g-disposal{grid-column:span 12}
+    .breadth-section{grid-template-columns:1fr}
+    .breadth-section .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .split-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
   @media (max-width: 900px){ .split-grid{grid-template-columns:1fr} }
   /* Room for a side column: the chart left, the day's figures beside it as a
      list that stays in view while the chart scrolls. */
@@ -322,7 +330,7 @@
   }
 
   @media (max-width: 720px){
-    .group,.group.g-breadth,.group.g-flow,.group.g-margin,.group.g-fut,.group.g-credit,.group.g-disposal{grid-column:span 12}
+    .group,.group.g-flow,.group.g-margin,.group.g-fut,.group.g-credit,.group.g-disposal{grid-column:span 12}
     .group .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
     .group.g-single .kpis{grid-template-columns:1fr}
     /* A group with an odd number of tiles leads with a full-width one, so no
@@ -582,10 +590,6 @@
 
     <div class="desk">
     <div class="groups">
-      <section class="group g-single g-breadth" id="g-breadth" hidden aria-labelledby="h-breadth">
-        <h2 id="h-breadth"><span>上市櫃漲跌廣度</span><a id="breadth-more" href="#breadth-wrap">分布 ↓</a></h2>
-        <div class="kpis" id="t-breadth"></div>
-      </section>
       <section class="group g-flow" aria-labelledby="h-flow">
         <h2 id="h-flow">三大法人買賣超（現貨）</h2>
         <div class="kpis" id="t-flow"></div>
@@ -659,8 +663,7 @@
     </div>
 
     <section class="breadth-section" id="breadth-wrap" hidden aria-labelledby="h-breadth-dist">
-      <div class="kpis num" id="breadth-kpis"></div>
-      <div class="panel">
+      <div class="panel breadth-main">
         <div class="panel-head">
           <h2 id="h-breadth-dist">全市場個股漲跌幅分布</h2>
           <div class="panel-tools">
@@ -670,7 +673,10 @@
         </div>
         <div id="breadth-chart"></div>
       </div>
-      <div class="split-grid num" id="breadth-split"></div>
+      <div class="breadth-side">
+        <div class="kpis num" id="breadth-kpis"></div>
+        <div class="split-grid num" id="breadth-split"></div>
+      </div>
     </section>
 
     <section class="focus" id="focus" hidden aria-labelledby="h-focus">

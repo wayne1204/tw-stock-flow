@@ -175,34 +175,6 @@
         (back ? `自 ${fd(back.date)}` : '') + futPeers, cls(f20))
     ].join('');
 
-    // ── 上市櫃漲跌廣度（右側欄頂部）
-    const gBreadth = document.getElementById('g-breadth');
-    const tBreadth = document.getElementById('t-breadth');
-    const br = lastOf(r => has(r.advancing) ? r : null);
-    const mp = window.MARKET_PULSE;
-    const mpb = mp && mp.breadth;
-    const usePulseBreadth = at === newest && mpb && has(mpb.up) && has(mpb.down) &&
-      (!br || (mp.date && mp.date > br.r.date));
-    if(gBreadth && tBreadth){
-      if(usePulseBreadth){
-        const mpLag = mp.date && mp.date !== latestDate
-          ? ` <span class="lag">· 資料日 ${fd(mp.date).slice(5)}</span>` : '';
-        tBreadth.innerHTML = tile('',
-          `<span class="pos">漲 ${nf(mpb.up,0)}</span> / <span class="neg">跌 ${nf(mpb.down,0)}</span>`,
-          `平 ${nf(mpb.flat,0)} · 漲停 ${nf(mpb.limitUp,0)} / 跌停 ${nf(mpb.limitDown,0)} · 中位數 <span class="${cls(mpb.medianPct)}">${sgn(mpb.medianPct,2)}%</span>${mpLag}`);
-        gBreadth.hidden = false;
-      }else if(br){
-        const r = br.r;
-        tBreadth.innerHTML = tile('',
-          `<span class="pos">漲 ${nf(r.advancing,0)}</span> / <span class="neg">跌 ${nf(r.declining,0)}</span>`,
-          `平 ${nf(r.flat,0)} · 漲停 ${nf(r.limitUp,0)} / 跌停 ${nf(r.limitDown,0)} · 中位數 <span class="${cls(r.medianChgPct)}">${sgn(r.medianChgPct,2)}%</span>${lag(br)}`);
-        gBreadth.hidden = false;
-      }else{
-        gBreadth.hidden = true;
-        tBreadth.innerHTML = '';
-      }
-    }
-
     // ── 借券賣出與當沖（右側欄底部）
     const gCredit = document.getElementById('g-credit');
     const tCredit = document.getElementById('t-credit');
@@ -278,6 +250,7 @@
     if(!breadthChart) breadthChart = window.echarts.init(el, null, { renderer: 'canvas' });
     const C = window.TWF.COLORS;
     const narrow = isNarrow();
+    const compact = narrow || (el.clientWidth > 0 && el.clientWidth < 480);
     const labels = b.bins.map(x => String(x.label || ''));
     const data = b.bins.map(x => {
       const lbl = String(x.label || '');
@@ -289,11 +262,11 @@
       backgroundColor: 'transparent',
       animation: false,
       textStyle: { fontFamily: 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif' },
-      grid: { left: narrow ? 44 : 56, right: 16, top: 24, bottom: narrow ? 46 : 32 },
+      grid: { left: compact ? 44 : 52, right: 16, top: 24, bottom: compact ? 46 : 32 },
       xAxis: {
         type: 'category', data: labels,
         axisLine: { lineStyle: { color: C.line } }, axisTick: { show: false },
-        axisLabel: { color: C.ink2, fontSize: narrow ? 11 : 12, interval: 0, rotate: narrow ? 30 : 0 }
+        axisLabel: { color: C.ink2, fontSize: compact ? 11 : 12, interval: 0, rotate: compact ? 30 : 0 }
       },
       yAxis: {
         type: 'value', splitNumber: 4,
@@ -320,14 +293,11 @@
     const wrap = document.getElementById('breadth-wrap');
     const pulse = window.MARKET_PULSE;
     const b = pulse && pulse.breadth;
-    const more = document.getElementById('breadth-more');
     if(!wrap || !b){
       if(wrap) wrap.hidden = true;
-      if(more){ more.hidden = true; }
       return;
     }
     wrap.hidden = false;
-    if(more){ more.hidden = false; more.setAttribute('href', '#breadth-wrap'); more.textContent = '分布 ↓'; }
     const noteEl = document.getElementById('breadth-note');
     if(noteEl) noteEl.textContent = pulse.date ? `資料日 ${fd(pulse.date)} · 普通股（不含 ETF）` : '';
     document.getElementById('breadth-kpis').innerHTML = [

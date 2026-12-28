@@ -278,17 +278,17 @@
       const floatGap = 80;
       const top0   = narrow ? 30  : 28;
       const foot   = narrow ? 34  : 44;      // room for the zoom slider
-      let mainH = 190, subH = 70;
+      let mainH = 228, subH = 70;
       if(!narrow){
-        // Solve top0 + main + subs*(sub+gap) + foot = avail with main = 2.8*sub,
-        // clamped so a short window still gets readable panels and a tall one
-        // stops growing at the old fixed size.
+        // Solve top0 + main + subs*(sub+gap) + foot = avail for subH, then give
+        // the primary index panel 1.2x height (ratio 3.36, cap 300) without
+        // shrinking the sub-panels.
         const avail = window.innerHeight - reserve;
         const subs = NAMES.length - 1;
         const totalGap = Array.from({length:subs}, (_, k) => small && floatPanels.has(k + 1) ? floatGap : baseGap).reduce((a, b) => a + b, 0);
         subH  = Math.max(58, Math.min(88,
                   Math.floor((avail - top0 - foot - totalGap) / (subs + 2.8))));
-        mainH = Math.min(250, Math.round(subH * 2.8));
+        mainH = Math.min(300, Math.round(subH * 3.36));
       }
       const grids = [];
       let top = top0;
@@ -323,6 +323,18 @@
     });
     const valCommon = i => ({
       type:'value', gridIndex:i, scale:i===0,
+      ...(i===0 ? {
+        min: v => {
+          const span = Math.max(v.max - v.min, 1);
+          const step = span >= 10000 ? 1000 : span >= 2000 ? 500 : span >= 500 ? 100 : 10;
+          return Math.floor((v.min - span * 0.04) / step) * step;
+        },
+        max: v => {
+          const span = Math.max(v.max - v.min, 1);
+          const step = span >= 10000 ? 1000 : span >= 2000 ? 500 : span >= 500 ? 100 : 10;
+          return Math.ceil((v.max + span * 0.04) / step) * step;
+        }
+      } : {}),
       ...(i===MGN_RATIO ? {min:v=>Math.min(MARGIN_CALL-10, Math.floor(v.min/10)*10),
                            max:v=>Math.ceil(v.max/10)*10} : {}),
       // The sub-panels are 60-90px tall: three ticks, not a stack of seven

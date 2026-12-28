@@ -645,8 +645,9 @@ module.exports = {
           !!doc.querySelector('#t-index a[href="tpex.html"]'),
           tpTile && `${tpTile.v} | ${tpTile.n}`);
         const groupOrder = [...doc.querySelectorAll(".groups > section")].map(s => s.id || s.className);
-        t.ok("layout: sidebar places 上市櫃漲跌廣度 first (above 三大法人) and 借券賣出與當沖 after 期貨多空",
-          groupOrder[0] === "g-breadth" &&
+        t.ok("layout: sidebar omits #g-breadth, starts with 三大法人, and places 借券賣出與當沖 after 期貨多空",
+          !doc.getElementById("g-breadth") &&
+          groupOrder[0].includes("g-flow") &&
           groupOrder.indexOf("g-credit") > groupOrder.findIndex(x => x.includes("g-fut")) &&
           groupOrder.indexOf("g-disposal") > groupOrder.indexOf("g-credit"),
           groupOrder.join(", "));
@@ -693,55 +694,28 @@ module.exports = {
           futOpt.series[7].data[enriched.length - 1] === -4200);
         futSeg.querySelector("button[data-v='foreign']").click();
 
-        const gBreadth = doc.getElementById("g-breadth");
         const gCredit = doc.getElementById("g-credit");
         const gDisposal = doc.getElementById("g-disposal");
-        t.ok("R4/R2/R1: sidebar groups render breadth, SBL/day-trade, and disposal counts",
-          !gBreadth.hidden && !gCredit.hidden && !gDisposal.hidden &&
-          gBreadth.textContent.includes("漲 920 / 跌 710") &&
+        t.ok("R2/R1: sidebar groups render SBL/day-trade and disposal counts",
+          !gCredit.hidden && !gDisposal.hidden &&
           gCredit.textContent.includes("當沖 33.4%") &&
           gDisposal.textContent.includes("明日預警 1") &&
           gDisposal.textContent.includes("即將出關 2") &&
           gDisposal.textContent.includes("全額交割 1"),
-          [gBreadth.textContent, gCredit.textContent, gDisposal.textContent].join(" | "));
-        t.eq("breadth sidebar link points to #breadth-wrap when distribution section is present",
-          doc.getElementById("breadth-more").getAttribute("href"), "#breadth-wrap");
+          [gCredit.textContent, gDisposal.textContent].join(" | "));
 
         const bw = doc.getElementById("breadth-wrap");
         const bChart = window.echarts.getInstanceByDom(doc.getElementById("breadth-chart"));
-        t.ok("R4: #breadth-wrap renders 4 KPIs, 9-bin bar chart, and TWSE/TPEx split cards on index.html",
+        t.ok("R4: #breadth-wrap places chart in left .breadth-main and 4 KPIs + TWSE/TPEx split cards in right .breadth-side",
           !bw.hidden &&
-          doc.querySelectorAll("#breadth-kpis .kpi").length === 4 &&
-          doc.querySelectorAll("#breadth-split .split-card").length === 2 &&
+          !!bw.querySelector(".breadth-main #breadth-chart") &&
+          bw.querySelectorAll(".breadth-side #breadth-kpis .kpi").length === 4 &&
+          bw.querySelectorAll(".breadth-side #breadth-split .split-card").length === 2 &&
           doc.getElementById("breadth-split").textContent.includes("上市普通股（TWSE）") &&
           doc.getElementById("breadth-split").textContent.includes("上櫃普通股（TPEx）") &&
           !!bChart && bChart.getOption().series[0].data.length === 9);
         t.eq("R2-R4: zero errors", errors, []);
       } finally { dom.window.close(); }
-
-      // Regression: when MARKET_PULSE.breadth is newer than TAIEX_DATA, #g-breadth shows MARKET_PULSE (dated) instead of stale TAIEX_DATA
-      const newerPulse = {
-        date: "2099-01-02",
-        breadth: {
-          total: 1929, up: 526, down: 1253, flat: 150, limitUp: 36, limitDown: 27, medianPct: -0.69,
-          bins: [{ label: "0%", count: 150 }]
-        }
-      };
-      const newerDom = await boot(asJs(META, enriched), "", "", null, 600,
-        `window.MARKET_PULSE=${JSON.stringify(newerPulse)};`);
-      try {
-        const gb = newerDom.doc.getElementById("g-breadth");
-        t.ok("newer MARKET_PULSE.breadth supersedes older TAIEX_DATA in #g-breadth with date tag",
-          !gb.hidden &&
-          gb.textContent.includes("漲 526 / 跌 1,253") &&
-          gb.textContent.includes("中位數 -0.69%") &&
-          gb.textContent.includes("資料日 01/02"),
-          gb.textContent);
-        newerDom.doc.getElementById("d-prev").click();
-        t.ok("stepping to an earlier session reverts #g-breadth to historical TAIEX_DATA",
-          gb.textContent.includes("漲 920 / 跌 710"), gb.textContent);
-        t.eq("newer MARKET_PULSE breadth: zero errors", newerDom.errors, []);
-      } finally { newerDom.dom.window.close(); }
 
       // Optimized home page: SCREENER_FOCUS.disposalSummary drives disposal sidebar card & hides when viewing earlier dates
       const focusJs = `window.SCREENER_FOCUS=${JSON.stringify({
@@ -757,9 +731,8 @@ module.exports = {
           gDisp.textContent.includes("明日預警 3") &&
           gDisp.textContent.includes("即將出關 2") &&
           gDisp.textContent.includes("全額交割 1"));
-        t.ok("without MARKET_PULSE, #breadth-wrap and #breadth-more link stay hidden",
-          optDom.doc.getElementById("breadth-wrap").hidden &&
-          optDom.doc.getElementById("breadth-more").hidden);
+        t.ok("without MARKET_PULSE, #breadth-wrap stays hidden",
+          optDom.doc.getElementById("breadth-wrap").hidden);
         optDom.doc.getElementById("d-prev").click();
         t.ok("SCREENER_FOCUS: hides disposal sidebar group when ds.date > latestDate (historical view)",
           gDisp.hidden);
@@ -779,8 +752,7 @@ module.exports = {
       }));
       const leg = await boot(asJs(META, legacy));
       try {
-        t.ok("legacy fallback: #g-breadth, #g-credit, #g-disposal, #breadth-wrap and #seg-fut-desk stay hidden",
-          leg.doc.getElementById("g-breadth").hidden &&
+        t.ok("legacy fallback: #g-credit, #g-disposal, #breadth-wrap and #seg-fut-desk stay hidden",
           leg.doc.getElementById("g-credit").hidden &&
           leg.doc.getElementById("g-disposal").hidden &&
           leg.doc.getElementById("breadth-wrap").hidden &&
