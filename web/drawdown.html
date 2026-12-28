@@ -19,12 +19,12 @@
     /* Chart colors — validated against this dark surface with the dataviz
        validator: lightness band / chroma floor / CVD separation /
        normal-vision floor / contrast all PASS. */
-    --c-index:#c3c2b7;      /* The index in the tooltip: neutral ink */
-    --c-turnover:#3987e5;   /* Picked episode, zoom slider */
-    --c-cum:#c98500;        /* Cumulative foreign net */
-    --c-margin:#9085e9;     /* Margin balance */
-    --c-band-on:rgba(230,103,103,.30);   /* correction mask, selected episode */
-    --band-label:#ffb4b4; --band-label-off:#b38989;
+    --c-index:#d2dbe8;      /* The index in the tooltip: neutral ink */
+    --c-turnover:#60a5fa;   /* Picked episode, zoom slider */
+    --c-cum:#e8a838;        /* Cumulative foreign net */
+    --c-margin:#a79bfa;     /* Margin balance */
+    --c-band-on:rgba(248,123,123,.28);   /* correction mask, selected episode */
+    --band-label:#ffc2c2; --band-label-off:#cfa3a8;
   }
   :root[data-theme="light"]{
     --c-index:#34332d; --c-turnover:#2468c4; --c-cum:#915800; --c-margin:#6a5bd6;
@@ -35,8 +35,8 @@
   [hidden]{display:none !important}
 
   /* ── Header ─────────────────────────────── */
-  .back-link{display:inline-block;color:var(--ink-3);text-decoration:none;font-size:12px;margin-bottom:3px}
-  .back-link:hover{color:var(--ink)}
+  .back-link{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12.5px;margin-bottom:4px}
+  .back-link:hover{color:var(--ink);text-decoration:underline}
   .ctrl-fold{display:contents}
   .ctrl-toggle{display:none}
   .ctrl-chev{display:inline-block;transition:transform .15s ease}
@@ -48,18 +48,18 @@
   .ep-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .ep-nav h2{margin-right:6px}
   .ep-label{color:var(--ink-2);font-size:12.5px;min-width:9.5em;text-align:center}
-  .ep-sum{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 10px 6px;padding:8px 12px;
-    background:var(--bg);border:1px solid var(--line);border-radius:var(--r-s);font-size:12.5px}
+  .ep-sum{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 12px 8px;padding:9px 13px;
+    background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-s);font-size:13px}
   .ep-sum span{white-space:nowrap}
-  .ep-sum b{color:var(--ink-3);font-weight:400;margin-right:5px}
+  .ep-sum b{color:var(--ink-3);font-weight:500;margin-right:5px}
   .panel-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-  .date-pick{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3);font-size:12px}
+  .date-pick{display:inline-flex;align-items:center;gap:7px;color:var(--ink-2);font-size:12.5px}
   .date-pick input{background:var(--bg);color:var(--ink);border:1px solid var(--line);
-    border-radius:var(--r-s);padding:4px 8px;font:inherit;font-size:13px}
+    border-radius:var(--r-s);padding:4px 8px;font:inherit;font-size:13px;font-variant-numeric:tabular-nums}
   .chart-wrap{position:relative}
   .chart-float{position:absolute;z-index:2;background:var(--bg)}
   #overlay{width:100%;height:340px}
-  .legend{display:flex;flex-wrap:wrap;gap:16px;padding:6px 14px 10px;color:var(--ink-3);font-size:12px}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;padding:8px 14px 10px;color:var(--ink-2);font-size:12.5px}
   .legend span{display:inline-flex;align-items:center;gap:6px}
 
   /* ── Current-episode context ─────────────
@@ -67,49 +67,51 @@
      visual classes, not one per episode — identity comes from the row label and
      the printed value, never from a hue. */
   .ctx{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
-    padding:14px 16px 6px;margin-bottom:12px;box-shadow:var(--card-shadow)}
+    padding:14px 16px 8px;margin-bottom:14px;box-shadow:var(--card-shadow)}
   .ctx-head{display:flex;justify-content:space-between;align-items:baseline;
     gap:12px;flex-wrap:wrap;margin-bottom:12px}
-  .ctx-sub{color:var(--ink-3);font-size:12px}
-  .ctx-row{display:grid;grid-template-columns:96px 1fr 104px 96px;gap:12px;
-    align-items:center;padding:7px 0;border-bottom:1px solid var(--line-2)}
+  .ctx-sub{color:var(--ink-3);font-size:12.5px}
+  .ctx-row{display:grid;grid-template-columns:104px 1fr 112px 108px;gap:12px;
+    align-items:center;padding:8px 0;border-bottom:1px solid var(--line-2)}
   .ctx-row:last-child{border-bottom:0}
-  .ctx-k{color:var(--ink-3);font-size:12px}
+  .ctx-k{color:var(--ink-2);font-size:13px;font-weight:500}
   .ctx-strip{position:relative;height:16px}
   .ctx-strip::before{content:"";position:absolute;left:0;right:0;top:7px;height:1px;
     background:var(--line)}
-  .ctx-dot{position:absolute;top:4px;width:8px;height:8px;margin-left:-4px;
+  .ctx-dot{position:absolute;top:3.5px;width:9px;height:9px;margin-left:-4.5px;
     border-radius:50%;background:var(--ink-4)}
   .ctx-dot.on{width:12px;height:12px;top:2px;margin-left:-6px;background:var(--c-cum);
     box-shadow:0 0 0 2px var(--surface)}
-  .ctx-v{text-align:right;font-size:13px}
-  .ctx-r{color:var(--ink-3);font-size:12px;text-align:right;white-space:nowrap}
+  .ctx-v{text-align:right;font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
+  .ctx-r{color:var(--ink-3);font-size:12.5px;text-align:right;white-space:nowrap}
 
   /* ── Table ──────────────────────────────── */
   .table-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;gap:12px;flex-wrap:wrap}
 
-  .hint{color:var(--ink-3);font-size:12px}
+  .hint{color:var(--ink-3);font-size:12.5px}
   .tbl-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);
-    margin-bottom:12px;box-shadow:var(--card-shadow)}
-  table{border-collapse:collapse;width:100%;min-width:1460px;font-size:13px}
-  th,td{padding:6px 11px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
+    margin-bottom:14px;box-shadow:var(--card-shadow)}
+  table{border-collapse:collapse;width:100%;min-width:1460px;font-size:13.5px}
+  th,td{padding:8px 11px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
   /* The sort affordance is a real <button> inside the th, so it is reachable by
      keyboard and announced as a control. The th keeps the sticky positioning
      and the sort arrow; the button carries the padding and the hit area. */
   th{
-    color:var(--ink-3);font-weight:500;font-size:12px;text-align:right;
+    color:var(--ink-2);font-weight:600;font-size:12.5px;text-align:right;
     user-select:none;position:sticky;top:0;background:var(--surface-2);
-    letter-spacing:.02em;padding:0}
+    border-bottom:1px solid var(--line);
+    letter-spacing:.01em;padding:0}
   th button{
     appearance:none;background:transparent;border:0;color:inherit;font:inherit;
     letter-spacing:inherit;text-align:inherit;white-space:nowrap;
-    width:100%;padding:7px 11px;cursor:pointer}
+    width:100%;padding:8px 11px;cursor:pointer}
   th button:hover{color:var(--ink)}
   th.sorted button::after{content:" ▾";opacity:.85}
   th.sorted.asc button::after{content:" ▴"}
   th:first-child,td:first-child{text-align:center}
   th.txt,td.txt{text-align:left}
   tbody tr{cursor:pointer}
+  tbody tr:nth-child(even){background:var(--row-stripe)}
   tbody tr:hover{background:var(--row-hover)}
   th button:focus-visible,tbody tr:focus-visible{
     outline:2px solid var(--focus-ring);outline-offset:-2px}
@@ -177,11 +179,11 @@
     tbody{display:block}
     /* Each episode is a compact card: #, 跌幅 and 期間 as its heading line,
        then the other figures three to a row with the label above the value. */
-    tr{
+    tr,tbody tr:nth-child(even){
       display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px 8px;
       background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
       padding:8px 12px 10px;margin-bottom:8px;box-shadow:var(--card-shadow)}
-    tr[aria-selected="true"]{box-shadow:var(--card-shadow), inset 3px 0 0 var(--c-up);background:var(--row-sel)}
+    tbody tr[aria-selected="true"]{box-shadow:var(--card-shadow), inset 3px 0 0 var(--c-up);background:var(--row-sel)}
     td{
       grid-column:span 2;display:flex;flex-direction:column;align-items:flex-start;gap:1px;
       text-align:left;padding:0;border:0;white-space:nowrap;font-size:12.5px;line-height:1.35}

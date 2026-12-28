@@ -9,7 +9,7 @@
 
   // Palette (refilled on a theme change; renderers read COLORS at draw time)
   // and formatting come from js/common.js.
-  const { barWidth, COLORS, alpha, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
+  const { barWidth, COLORS, alpha, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
           segHandler: seg, initTheme, staleNote, touchPan, updatedAt } = window.TWF;
   const colorOf = v => !has(v) ? COLORS.ink2 : v>=0 ? COLORS.up : COLORS.down;
   const gap = v => has(v) ? v : '-';          // '-' renders as a gap in ECharts
@@ -735,7 +735,7 @@
     const p = view.rows[i-1];
     const li = (label,val,color)=>
       `<div style="display:flex;justify-content:space-between;gap:18px;line-height:1.65">
-         <span style="color:${COLORS.ink3}">${color?`<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:6px"></i>`:''}${label}</span>
+         <span style="color:${COLORS.ink2}">${color?`<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:6px"></i>`:''}${label}</span>
          <span style="font-variant-numeric:tabular-nums;color:${COLORS.ink}">${val}</span></div>`;
     const sv = v => has(v) ? `<span style="color:${colorOf(v)}">${sgn(v)}</span>` : '—';
     const fv = v => { const u = conv(v, i, view); return has(u) ? `<span style="color:${colorOf(u)}">${fsgn(u)}</span>` : '—'; };
@@ -800,7 +800,7 @@
     }).filter(Boolean);
     return {silent:true, symbol:'none', animation:false,
       lineStyle:{color:COLORS.ink4, width:1, type:'dotted'},
-      label:{position:'insideEndTop', color:COLORS.ink3, fontSize:10, formatter:p=>p.name}, data};
+      label:{position:'insideEndTop', color:COLORS.ink2, fontSize:11, formatter:p=>p.name}, data};
   };
 
   // Historical disposition (處置) windows shaded gently on the K panel.
@@ -838,7 +838,7 @@
     });
     return {silent:true, animation:false,
       itemStyle:{color:alpha(COLORS.punishInk, .10), borderColor:alpha(COLORS.punishInk, .45), borderWidth:1},
-      label:{position:'insideTop', color:COLORS.punishInk, fontSize:10}, data};
+      label:{position:'insideTop', color:COLORS.punishInk, fontSize:11, fontWeight:600}, data};
   };
 
   // MA legend over the K panel, reading the selected session's values.
@@ -846,9 +846,9 @@
   const MAS = {MA5:'ma5', MA20:'ma20', MA60:'ma60', MA240:'ma240'};
   const maLegend = () => {
     const view = V(), si = vSel();
-    return {data:Object.keys(MAS), top:L.grids[0].top-(L.narrow?22:21), right:L.right,
-      itemWidth:L.narrow?10:12, itemHeight:3, itemGap:L.narrow?6:14, icon:'rect',
-      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10.5:11.5},
+    return {data:Object.keys(MAS), top:L.grids[0].top-22, right:L.right,
+      itemWidth:L.narrow?10:14, itemHeight:3, itemGap:L.narrow?6:14, icon:'rect',
+      textStyle:{color:COLORS.ink2, fontSize:L.narrow?11:12},
       inactiveColor:COLORS.ink4,
       formatter:n => {
         if(L.narrow) return n;
@@ -909,10 +909,10 @@
       { name: kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barWidth:barWidth(R.length),
         markLine: adjMarks(), ...(pArea ? { markArea: pArea } : {}),
         itemStyle:{color:COLORS.up, borderColor:COLORS.up, color0:COLORS.down, borderColor0:COLORS.down} },
-      line('MA5',  view.ma5,  0, COLORS.ma5,  {width:1}),
-      line('MA20', view.ma20, 0, COLORS.ma20, {width:1}),
-      line('MA60', view.ma60, 0, COLORS.ma60, {width:1}),
-      line('MA240', view.ma240, 0, COLORS.ma240, {width:1}),
+      line('MA5',  view.ma5,  0, COLORS.ma5,  {width:1.5}),
+      line('MA20', view.ma20, 0, COLORS.ma20, {width:1.5}),
+      line('MA60', view.ma60, 0, COLORS.ma60, {width:1.5}),
+      line('MA240', view.ma240, 0, COLORS.ma240, {width:1.5}),
       { name:'成交量', type:'bar', xAxisIndex:idx.VOL, yAxisIndex:idx.VOL, barWidth:barWidth(R.length),
         data: R.map(r=>({value:gap(r.volume),
           itemStyle:{color: has(r.close) && has(r.open) && r.close < r.open ? COLORS.down : COLORS.up}})) },
@@ -950,18 +950,18 @@
 
     chart.setOption({
       backgroundColor:'transparent', animation:false,
-      textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
+      textStyle:{fontFamily:CHART_FONT},
       title: L.grids.map((g)=>({text: g.id==='K' ? (kPeriod==='W' ? '週 K' : '日 K')
           : g.id==='INST' ? instTitle()
           : g.id==='MAIN' ? mainTitle() : g.name,
-        left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
-        textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5, fontWeight:500}})),
+        left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:22),
+        textStyle:{color:COLORS.ink2, fontSize:L.narrow?11.5:12, fontWeight:600}})),
       grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height, outerBoundsMode:'none'})),
       xAxis: all.map(i=>({
         type:'category', data:dates, gridIndex:i,
         axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false}, splitLine:{show:false},
-        axisPointer:{show:true, label:{show:i===lastIdx, backgroundColor:COLORS.line, color:COLORS.ink}},
-        axisLabel: i===lastIdx ? {color:COLORS.ink3, fontSize:L.narrow?10.5:11, hideOverlap:true,
+        axisPointer:{show:true, label:axisPointerLabel(i===lastIdx)},
+        axisLabel: i===lastIdx ? {color:COLORS.ink3, fontSize:L.narrow?11:12, hideOverlap:true,
           formatter:v=>v.slice(5,7)+'/'+v.slice(8,10)} : {show:false}
       })),
       yAxis: L.grids.map((g,i)=>({
@@ -971,7 +971,7 @@
                                max:v=>Math.ceil(v.max/10)*10} : {}),
         splitNumber: i===0 ? 5 : 3,
         axisLine:{show:false}, axisTick:{show:false}, splitLine:{lineStyle:{color:COLORS.line2}},
-        axisLabel:{color:COLORS.ink3, fontSize:L.narrow?10.5:11, formatter:v=>{
+        axisLabel:{color:COLORS.ink3, fontSize:L.narrow?11:12, formatter:v=>{
           const a = Math.abs(v);
           if(a>=10000) return (v/10000).toFixed(v%10000===0 ? 0 : v%1000===0 ? 1 : 2)+'萬';
           if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
@@ -982,22 +982,18 @@
         }}
       })),
       axisPointer:{link:[{xAxisIndex:'all'}], lineStyle:{color:COLORS.pointer, width:1, type:'dashed'},
-        label:{backgroundColor:COLORS.line}},
+        label:axisPointerLabel(true)},
       // Keep which MA lines the user switched off across rebuilds.
       legend: {...maLegend(), selected:((chart.getOption() || {}).legend || [{}])[0].selected},
-      tooltip:{trigger:'axis', axisPointer:{type:'cross'},
-        backgroundColor:alpha(COLORS.surface,.97), borderColor:COLORS.line, borderWidth:1,
-        padding:L.narrow?[8,9]:[10,12], confine:true,
-        extraCssText:'backdrop-filter:blur(4px);border-radius:8px;max-width:88vw',
-        textStyle:{color:COLORS.ink, fontSize:L.narrow?11:12.5}, formatter:tooltipFormatter},
+      tooltip: chartTooltip({trigger:'axis', axisPointer:{type:'cross'}, formatter:tooltipFormatter}),
       dataZoom:[
         {type:'inside', xAxisIndex:all, ...zoomOpt(), moveOnMouseMove:!L.narrow, preventDefaultMouseMove:!L.narrow},
         {type:'slider', xAxisIndex:all, height:L.narrow?26:20, bottom:10, ...zoomOpt(),
-         backgroundColor:COLORS.surface, borderColor:COLORS.line, fillerColor:alpha(COLORS.foreign,.14),
-         handleStyle:{color:COLORS.ink4}, moveHandleStyle:{color:COLORS.ink4},
+         backgroundColor:COLORS.surface, borderColor:COLORS.line, fillerColor:alpha(COLORS.foreign,.16),
+         handleStyle:{color:COLORS.zoomTrackOn, borderColor:COLORS.ink3}, moveHandleStyle:{color:COLORS.zoomTrackOn},
          dataBackground:{lineStyle:{color:COLORS.zoomTrack}, areaStyle:{color:COLORS.line2}},
          selectedDataBackground:{lineStyle:{color:COLORS.zoomTrackOn}, areaStyle:{color:COLORS.zoomFill}},
-         textStyle:{color:COLORS.ink3, fontSize:10},
+         textStyle:{color:COLORS.ink2, fontSize:11},
          labelFormatter:v => dates[Math.round(v)] ? fd(dates[Math.round(v)]) : ''}
       ],
       series
@@ -1060,25 +1056,24 @@
     const narrow = isNarrow();
     brChart.setOption({
       backgroundColor:'transparent', animation:false,
-      grid:{left: narrow ? 42 : 56, right: narrow ? 42 : 56, top:18, bottom:24},
-      tooltip:{
-        trigger:'axis', axisPointer:{type:'shadow'}, confine:true,
-        backgroundColor:alpha(COLORS.surface,.97), borderColor:COLORS.line, borderWidth:1,
-        textStyle:{color:COLORS.ink, fontSize:12},
+      textStyle:{fontFamily:CHART_FONT},
+      grid:{left: narrow ? 44 : 58, right: narrow ? 44 : 58, top:18, bottom:26},
+      tooltip: chartTooltip({
+        trigger:'axis', axisPointer:{type:'shadow'},
         formatter: ps => {
           const i = ps[0].dataIndex;
-          return `<div style="font-weight:600;margin-bottom:4px">${fd(dates[i])}</div>` +
-            `<div>當日淨買賣：<span style="color:${colorOf(nets[i])}">${sgn(nets[i])} 張</span></div>` +
-            `<div>區間累計：<span style="color:${colorOf(cum[i])}">${sgn(cum[i])} 張</span></div>`;
+          return `<div style="font-weight:600;margin-bottom:4px;color:${COLORS.ink}">${fd(dates[i])}</div>` +
+            `<div style="font-variant-numeric:tabular-nums"><span style="color:${COLORS.ink2}">當日淨買賣：</span><span style="color:${colorOf(nets[i])}">${sgn(nets[i])} 張</span></div>` +
+            `<div style="font-variant-numeric:tabular-nums"><span style="color:${COLORS.ink2}">區間累計：</span><span style="color:${colorOf(cum[i])}">${sgn(cum[i])} 張</span></div>`;
         }
-      },
+      }),
       xAxis:{type:'category', data:dates, axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false},
-        axisLabel:{color:COLORS.ink3, fontSize:10, hideOverlap:true, formatter:v => v.slice(5,7)+'/'+v.slice(8,10)}},
+        axisLabel:{color:COLORS.ink3, fontSize:narrow?11:11.5, hideOverlap:true, formatter:v => v.slice(5,7)+'/'+v.slice(8,10)}},
       yAxis:[
         {type:'value', splitNumber:3, axisLine:{show:false}, axisTick:{show:false},
-          splitLine:{lineStyle:{color:COLORS.line2}}, axisLabel:{color:COLORS.ink3, fontSize:10}},
+          splitLine:{lineStyle:{color:COLORS.line2}}, axisLabel:{color:COLORS.ink3, fontSize:narrow?11:11.5}},
         {type:'value', splitNumber:3, axisLine:{show:false}, axisTick:{show:false},
-          splitLine:{show:false}, axisLabel:{color:COLORS.trust, fontSize:10}}
+          splitLine:{show:false}, axisLabel:{color:COLORS.trust, fontSize:narrow?11:11.5}}
       ],
       series:[
         {name:'當日淨買賣', type:'bar', yAxisIndex:0, barWidth:barWidth(nets.length),

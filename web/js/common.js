@@ -15,6 +15,7 @@
   // rgba() from one of the hex vars, so a tint stays tied to its source colour
   // instead of being restated as a literal that silently goes stale.
   const alpha = (hex, a) => {
+    if(!hex || hex[0] !== '#') return hex || `rgba(0,0,0,${a})`;
     const h = hex.replace('#','');
     const n = parseInt(h.length===3 ? h.split('').map(c=>c+c).join('') : h, 16);
     return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
@@ -27,10 +28,12 @@
     // The union of what the pages draw with; a variable a page does not
     // define reads as '' and is simply never used there.
     Object.assign(COLORS, {
+      bg:C('--bg'),
       index:C('--c-index'), turnover:C('--c-turnover'), cum:C('--c-cum'),
       margin:C('--c-margin'), up:C('--c-up'), down:C('--c-down'), mid:C('--c-mid'),
       ink:C('--ink'), ink2:C('--ink-2'), ink3:C('--ink-3'),
       line:C('--line'), line2:C('--line-2'), surface:C('--surface'), surface2:C('--surface-2'),
+      tooltipBg:C('--tooltip-bg') || C('--surface-2') || C('--surface'),
       ink4:C('--ink-4'), pointer:C('--axis-pointer'), bandOn:C('--c-band-on'),
       bandLabel:C('--band-label'), bandLabelOff:C('--band-label-off'),
       zoomTrack:C('--zoom-track'), zoomTrackOn:C('--zoom-track-on'), zoomFill:C('--zoom-fill'),
@@ -44,6 +47,32 @@
     Object.assign(BAND, {main:alpha(COLORS.up,.13), sub:alpha(COLORS.up,.09), on:COLORS.bandOn});
   }
   readColors();
+
+  const CHART_FONT = 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
+  const isLightTheme = () => document.documentElement.dataset.theme === 'light';
+  const chartTooltip = (extra) => {
+    const narrow = isNarrow();
+    const light = isLightTheme();
+    const bg = COLORS.tooltipBg || COLORS.surface2 || COLORS.surface;
+    const shadow = light ? '0 4px 14px rgba(22,22,19,.12)' : '0 8px 24px rgba(0,0,0,.45)';
+    return Object.assign({
+      backgroundColor: alpha(bg, 0.98),
+      borderColor: COLORS.line,
+      borderWidth: 1,
+      confine: true,
+      padding: narrow ? [8, 10] : [10, 12],
+      extraCssText: `backdrop-filter:blur(6px);border-radius:8px;box-shadow:${shadow};max-width:88vw;font-variant-numeric:tabular-nums`,
+      textStyle: { color: COLORS.ink, fontSize: narrow ? 11.5 : 12.5, fontFamily: CHART_FONT }
+    }, extra);
+  };
+  const axisPointerLabel = show => ({
+    show: show !== false,
+    backgroundColor: COLORS.tooltipBg || COLORS.surface2 || COLORS.line,
+    color: COLORS.ink,
+    borderColor: COLORS.line,
+    borderWidth: 1,
+    fontSize: isNarrow() ? 11 : 11.5
+  });
 
   const has = v => v!==null && v!==undefined && !Number.isNaN(v);
   const nf = (v,d=0)=> !has(v) ? '—'
@@ -221,7 +250,8 @@
   // slot, or fixed when there are too few days to fill the chart.
   const barWidth = n => n < 20 ? 12 : '70%';
 
-  window.TWF = { barWidth, C, alpha, COLORS, BAND, readColors, has, nf, sgn, yi, sgnYi, fd, updatedAt, pct, cls, esc,
+  window.TWF = { barWidth, C, alpha, COLORS, BAND, readColors, CHART_FONT, chartTooltip, axisPointerLabel,
+                 has, nf, sgn, yi, sgnYi, fd, updatedAt, pct, cls, esc,
                  isNarrow, isCoarse, reducedMotion, scrollOpts, segHandler, initTheme, showNoData, staleNote, touchPan,
                  whenCharts, chartsReady,
                  TIERS, tierOfRank, capRanks, capText };

@@ -9,7 +9,7 @@
 
   const TWF = window.TWF;
   const {
-    barWidth, alpha, COLORS, has, nf, sgn, yi, sgnYi, fd,
+    barWidth, alpha, COLORS, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, yi, sgnYi, fd,
     updatedAt, cls, esc, isNarrow, segHandler, initTheme, showNoData, staleNote, whenCharts
   } = TWF;
 
@@ -154,41 +154,38 @@
     chart.setOption({
       backgroundColor: "transparent",
       animation: false,
-      textStyle: {
-        fontFamily: 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'
-      },
+      textStyle: { fontFamily: CHART_FONT },
       title: [
-        { text: "櫃買指數", left: narrow ? 8 : left + 4, top: 6, textStyle: { color: COLORS.ink3, fontSize: titleSize, fontWeight: 500 } },
-        { text: "櫃買成交金額（億元）", left: narrow ? 8 : left + 4, top: grids[1].top - 20, textStyle: { color: COLORS.ink3, fontSize: titleSize, fontWeight: 500 } },
-        { text: "上櫃三大法人買賣超（億元）", left: narrow ? 8 : left + 4, top: grids[2].top - 20, textStyle: { color: COLORS.ink3, fontSize: titleSize, fontWeight: 500 } }
+        { text: "櫃買指數", left: narrow ? 8 : left + 4, top: 6, textStyle: { color: COLORS.ink2, fontSize: titleSize, fontWeight: 600 } },
+        { text: "櫃買成交金額（億元）", left: narrow ? 8 : left + 4, top: grids[1].top - 20, textStyle: { color: COLORS.ink2, fontSize: titleSize, fontWeight: 600 } },
+        { text: "上櫃三大法人買賣超（億元）", left: narrow ? 8 : left + 4, top: grids[2].top - 20, textStyle: { color: COLORS.ink2, fontSize: titleSize, fontWeight: 600 } }
       ],
       grid: grids,
       xAxis,
       yAxis,
       axisPointer: { link: [{ xAxisIndex: "all" }] },
-      tooltip: {
+      tooltip: chartTooltip({
         trigger: "axis",
-        axisPointer: { type: "cross", lineStyle: { color: COLORS.pointer, width: 1, type: "dashed" } },
-        backgroundColor: alpha(COLORS.surface, 0.97),
-        borderColor: COLORS.line,
-        borderWidth: 1,
-        confine: true,
-        textStyle: { color: COLORS.ink, fontSize: narrow ? 11.5 : 12.5 },
+        axisPointer: {
+          type: "cross",
+          lineStyle: { color: COLORS.pointer, width: 1, type: "dashed" },
+          label: axisPointerLabel(true)
+        },
         formatter(params) {
           if (!params || !params.length) return "";
           const i = params[0].dataIndex;
           const r = slice[i];
           if (!r) return "";
-          return `<div style="min-width:190px">` +
-            `<div style="font-weight:600;margin-bottom:4px">${esc(fd(r.date))}</div>` +
-            `<div>櫃買收盤：<b>${has(r.tpexClose) ? nf(r.tpexClose, 2) : "—"}</b></div>` +
-            `<div>成交金額：${has(r.tpexTurnoverYi) ? yi(r.tpexTurnoverYi, 1) : "—"}</div>` +
-            `<div>上櫃外資：${has(r.tpexForeignNetYi) ? sgnYi(r.tpexForeignNetYi, 1) : "—"}</div>` +
-            `<div>上櫃投信：${has(r.tpexTrustNetYi) ? sgnYi(r.tpexTrustNetYi, 1) : "—"}</div>` +
-            `<div>上櫃自營：${has(r.tpexDealerNetYi) ? sgnYi(r.tpexDealerNetYi, 1) : "—"}</div>` +
+          return `<div style="min-width:190px;font-variant-numeric:tabular-nums">` +
+            `<div style="font-weight:600;margin-bottom:4px;color:${COLORS.ink}">${esc(fd(r.date))}</div>` +
+            `<div><span style="color:${COLORS.ink2}">櫃買收盤：</span><b>${has(r.tpexClose) ? nf(r.tpexClose, 2) : "—"}</b></div>` +
+            `<div><span style="color:${COLORS.ink2}">成交金額：</span>${has(r.tpexTurnoverYi) ? yi(r.tpexTurnoverYi, 1) : "—"}</div>` +
+            `<div><span style="color:${COLORS.ink2}">上櫃外資：</span>${has(r.tpexForeignNetYi) ? sgnYi(r.tpexForeignNetYi, 1) : "—"}</div>` +
+            `<div><span style="color:${COLORS.ink2}">上櫃投信：</span>${has(r.tpexTrustNetYi) ? sgnYi(r.tpexTrustNetYi, 1) : "—"}</div>` +
+            `<div><span style="color:${COLORS.ink2}">上櫃自營：</span>${has(r.tpexDealerNetYi) ? sgnYi(r.tpexDealerNetYi, 1) : "—"}</div>` +
             `</div>`;
         }
-      },
+      }),
       series: [
         {
           name: "櫃買指數", type: "line", data: closes, xAxisIndex: 0, yAxisIndex: 0,

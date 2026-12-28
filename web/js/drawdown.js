@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { alpha, COLORS, nf, sgn, sgnYi, fd, updatedAt, isNarrow, segHandler } = window.TWF;
+  const { alpha, COLORS, CHART_FONT, chartTooltip, nf, sgn, sgnYi, fd, updatedAt, isNarrow, segHandler } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   // ── Data loading ──────────────────────────────────────────
@@ -131,7 +131,7 @@
         // Without this ECharts only fires events on symbols, and these lines
         // have none — clicks on the line itself would never arrive.
         triggerLineEvent: true, cursor: 'pointer',
-        lineStyle: {width: on || live ? 2 : 1, color, opacity: on || live ? 1 : .5},
+        lineStyle: {width: on || live ? 2.2 : 1.1, color, opacity: on || live ? 1 : .62},
         emphasis: {focus: 'series', lineStyle: {width: 2.5, opacity: 1}},
         // A drawdown episode is a fall; 跌幅 in the label keeps the reader
         // anchored to the same number the table reports.
@@ -140,45 +140,42 @@
     });
     overlay.setOption({
       backgroundColor: 'transparent', animation: false,
-      textStyle: {fontFamily: 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
-      grid: {left: narrow ? 44 : 62, right: narrow ? 12 : 26, top: 16, bottom: 34},
+      textStyle: {fontFamily: CHART_FONT},
+      grid: {left: narrow ? 44 : 62, right: narrow ? 12 : 26, top: 16, bottom: 38},
       xAxis: {
         type: 'value', name: ovAlign === 'peak' ? '距高點交易日' : '距谷底交易日',
-        nameLocation: 'middle', nameGap: 20,
-        nameTextStyle: {color: COLORS.ink3, fontSize: narrow ? 10 : 11},
+        nameLocation: 'middle', nameGap: 22,
+        nameTextStyle: {color: COLORS.ink2, fontSize: narrow ? 11 : 12, fontWeight: 500},
         axisLine: {lineStyle: {color: COLORS.line}}, axisTick: {show: false},
         splitLine: {show: false},
-        axisLabel: {color: COLORS.ink3, fontSize: narrow ? 9 : 11}
+        axisLabel: {color: COLORS.ink3, fontSize: narrow ? 10.5 : 12}
       },
       yAxis: {
         type: 'value', scale: true,
         axisLine: {show: false}, axisTick: {show: false},
         splitLine: {lineStyle: {color: COLORS.line2}},
-        axisLabel: {color: COLORS.ink3, fontSize: narrow ? 9 : 11}
+        axisLabel: {color: COLORS.ink3, fontSize: narrow ? 10.5 : 12}
       },
       // Anchor line at 100: above it the episode has recovered its start level.
       graphic: [],
-      tooltip: {
-        trigger: 'item', confine: true,
-        backgroundColor: alpha(COLORS.surface,.97), borderColor: COLORS.line, borderWidth: 1,
-        textStyle: {color: COLORS.ink, fontSize: narrow ? 11 : 12.5},
-        extraCssText: 'border-radius:8px',
+      tooltip: chartTooltip({
+        trigger: 'item',
         formatter: p => {
           const e = episodes[+p.seriesName.slice(1) - 1];
           if(!e) return '';
-          return `<div style="font-weight:600;margin-bottom:4px">${p.seriesName}</div>` +
-            `<div style="color:${COLORS.ink3}">${fd(e.peakDate)} → ${fd(e.troughDate)}` +
+          return `<div style="font-weight:600;margin-bottom:4px;color:${COLORS.ink}">${p.seriesName}</div>` +
+            `<div style="color:${COLORS.ink2}">${fd(e.peakDate)} → ${fd(e.troughDate)}` +
             `${e.status === 'ongoing' ? '（進行中）' : ''}</div>` +
-            `<div>第 ${p.data[0]} 個交易日 · 指數為起點的 ${nf(p.data[1],1)}%</div>` +
-            `<div style="color:${COLORS.ink3}">整段跌幅 ${e.drawdownPct.toFixed(2)}%</div>`;
+            `<div style="font-variant-numeric:tabular-nums">第 ${p.data[0]} 個交易日 · 指數為起點的 ${nf(p.data[1],1)}%</div>` +
+            `<div style="color:${COLORS.ink2};font-variant-numeric:tabular-nums">整段跌幅 ${e.drawdownPct.toFixed(2)}%</div>`;
         }
-      },
+      }),
       series: series.concat([{
         type: 'line', data: [], markLine: {
           silent: true, symbol: 'none', data: [{yAxis: 100}],
           lineStyle: {color: COLORS.ink4, width: 1, type: 'dashed'},
           label: {show: true, formatter: '起點', position: 'insideEndTop',
-                  color: COLORS.ink3, fontSize: 10}
+                  color: COLORS.ink2, fontSize: 11, fontWeight: 500}
         }
       }])
     }, {notMerge: true});

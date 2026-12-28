@@ -11,7 +11,7 @@
 
   const TWF = window.TWF;
   const {
-    alpha, COLORS, readColors, has, nf, sgn, yi, sgnYi, fd,
+    COLORS, readColors, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, yi, sgnYi, fd,
     updatedAt, cls, esc, isNarrow, scrollOpts, segHandler, initTheme, showNoData, staleNote, whenCharts
   } = TWF;
 
@@ -335,18 +335,15 @@
       right: narrow ? 16 : 24,
       fontSize: narrow ? 11 : 12,
       titleSize: narrow ? 11.5 : 12,
-      textStyle: {
-        fontFamily: 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'
-      },
-      tooltip: {
+      textStyle: { fontFamily: CHART_FONT },
+      tooltip: chartTooltip({
         trigger: "axis",
-        axisPointer: { type: "cross", lineStyle: { color: COLORS.pointer, width: 1, type: "dashed" } },
-        backgroundColor: alpha(COLORS.surface, 0.97),
-        borderColor: COLORS.line,
-        borderWidth: 1,
-        confine: true,
-        textStyle: { color: COLORS.ink, fontSize: narrow ? 11.5 : 12.5 }
-      }
+        axisPointer: {
+          type: "cross",
+          lineStyle: { color: COLORS.pointer, width: 1, type: "dashed" },
+          label: axisPointerLabel(true)
+        }
+      })
     };
   }
 
@@ -630,26 +627,27 @@
 
   function heatColorOf(v, mode) {
     const isLight = document.documentElement.dataset.theme === "light";
-    const flat = isLight ? { bg: "#dedcd2", fg: "#161613" } : { bg: "#383832", fg: "#f2f1ed" };
+    const flat = { bg: COLORS.surface2 || (isLight ? "#e3e0d6" : "#202a38"), fg: COLORS.ink || (isLight ? "#161613" : "#eef2f6") };
     if (!has(v)) return flat;
     if (mode === "volRatio") {
       if (v >= 2.5) return { bg: isLight ? "#9b2722" : "#9c2824", fg: "#ffffff" };
       if (v >= 1.8) return { bg: isLight ? "#c23b34" : "#b83d35", fg: "#ffffff" };
-      if (v >= 1.3) return { bg: isLight ? "#e08476" : "#804338", fg: isLight ? "#161613" : "#f2f1ed" };
+      if (v >= 1.3) return { bg: isLight ? "#e08476" : "#7c3b33", fg: isLight ? "#161613" : "#eef2f6" };
       if (v >= 0.8) return flat;
-      if (v >= 0.5) return { bg: isLight ? "#7cc7a3" : "#255742", fg: isLight ? "#161613" : "#f2f1ed" };
-      return { bg: isLight ? "#1a704a" : "#166847", fg: "#ffffff" };
+      if (v >= 0.5) return { bg: isLight ? "#7cc7a3" : "#1f543f", fg: isLight ? "#161613" : "#eef2f6" };
+      return { bg: isLight ? "#1a704a" : "#126b49", fg: "#ffffff" };
     }
     const cuts = HEAT_STEPS[mode] || HEAT_STEPS.chgPct;
     const abs = Math.abs(v);
     if (abs < 0.05) return flat;
     const up = v > 0;
+    // Every (bg, fg) tile pair clears WCAG AA >= 4.5:1 in both dark & light themes.
     const upPal = isLight
-      ? [["#f0d3d2", "#161613"], ["#e3a6a3", "#161613"], ["#d46965", "#ffffff"], ["#bf3630", "#ffffff"], ["#98221d", "#ffffff"]]
-      : [["#592a28", "#f2f1ed"], ["#7a302d", "#f2f1ed"], ["#9d3733", "#ffffff"], ["#bd3f39", "#ffffff"], ["#d94c45", "#ffffff"]];
+      ? [["#f0d3d2", "#161613"], ["#e3a6a3", "#161613"], ["#d4736f", "#161613"], ["#bf3630", "#ffffff"], ["#98221d", "#ffffff"]]
+      : [["#4e2628", "#eef2f6"], ["#6f2c2d", "#eef2f6"], ["#923230", "#ffffff"], ["#b03631", "#ffffff"], ["#c93a34", "#ffffff"]];
     const dnPal = isLight
-      ? [["#c8ebd9", "#161613"], ["#7fd0ab", "#161613"], ["#2da06c", "#ffffff"], ["#19784f", "#ffffff"], ["#105738", "#ffffff"]]
-      : [["#1d4534", "#f2f1ed"], ["#1b5e43", "#f2f1ed"], ["#177853", "#ffffff"], ["#149162", "#ffffff"], ["#1baf7a", "#ffffff"]];
+      ? [["#c8ebd9", "#161613"], ["#8fd6b4", "#161613"], ["#53ba8b", "#161613"], ["#19784f", "#ffffff"], ["#105738", "#ffffff"]]
+      : [["#183c30", "#eef2f6"], ["#17503c", "#eef2f6"], ["#156447", "#ffffff"], ["#127753", "#ffffff"], ["#0e855c", "#ffffff"]];
     const pal = up ? upPal : dnPal;
     let idx = 0;
     while (idx < pal.length - 1 && abs >= cuts[idx + 1]) idx++;
@@ -761,9 +759,9 @@
     const sizeKey = state.heatSize;
     const colorKey = state.heatColor;
     const isLight = document.documentElement.dataset.theme === "light";
-    const borderCol = isLight ? "#fbfaf7" : "#11110e";
-    const grpBorder = isLight ? "#c6c3b6" : "#2c2c26";
-    const grpHeaderBg = isLight ? "#e3e0d6" : "#262622";
+    const borderCol = isLight ? (COLORS.surface || "#fbfaf7") : (COLORS.bg || "#0b0f14");
+    const grpBorder = COLORS.line || (isLight ? "#c6c3b6" : "#3c4a5e");
+    const grpHeaderBg = COLORS.surface2 || (isLight ? "#e3e0d6" : "#202a38");
 
     const sectorsToUse = state.heatSector === "all"
       ? rawSectors : rawSectors.filter(s => s.sector === state.heatSector);
@@ -1148,8 +1146,8 @@
       animation: false,
       textStyle: st.textStyle,
       title: [
-        { text: "上市融券餘額（左）vs. 借券賣出餘額（右）", left: st.narrow ? 8 : st.left + 4, top: 6, textStyle: { color: COLORS.ink3, fontSize: st.titleSize, fontWeight: 500 } },
-        { text: "上市與上櫃當沖成交比重（%）", left: st.narrow ? 8 : st.left + 4, top: grids[1].top - 20, textStyle: { color: COLORS.ink3, fontSize: st.titleSize, fontWeight: 500 } }
+        { text: "上市融券餘額（左）vs. 借券賣出餘額（右）", left: st.narrow ? 8 : st.left + 4, top: 6, textStyle: { color: COLORS.ink2, fontSize: st.titleSize, fontWeight: 600 } },
+        { text: "上市與上櫃當沖成交比重（%）", left: st.narrow ? 8 : st.left + 4, top: grids[1].top - 20, textStyle: { color: COLORS.ink2, fontSize: st.titleSize, fontWeight: 600 } }
       ],
       grid: grids,
       xAxis,
@@ -1251,8 +1249,8 @@
       animation: false,
       textStyle: st.textStyle,
       title: [
-        { text: "每日買賣超（億元）", left: st.narrow ? 8 : st.left + 4, top: 6, textStyle: { color: COLORS.ink3, fontSize: st.titleSize, fontWeight: 500 } },
-        { text: "區間累計買賣超（億元）", left: st.narrow ? 8 : st.left + 4, top: grids[1].top - 20, textStyle: { color: COLORS.ink3, fontSize: st.titleSize, fontWeight: 500 } }
+        { text: "每日買賣超（億元）", left: st.narrow ? 8 : st.left + 4, top: 6, textStyle: { color: COLORS.ink2, fontSize: st.titleSize, fontWeight: 600 } },
+        { text: "區間累計買賣超（億元）", left: st.narrow ? 8 : st.left + 4, top: grids[1].top - 20, textStyle: { color: COLORS.ink2, fontSize: st.titleSize, fontWeight: 600 } }
       ],
       grid: grids,
       xAxis: [0, 1].map(i => ({
@@ -1326,7 +1324,8 @@
       { name: "自營多方", type: "line", data: slice.map(r => gap(r.dealerTxLongOI)), showSymbol: false, connectNulls: false, lineStyle: { width: 2, color: COLORS.dealer }, itemStyle: { color: COLORS.dealer } },
       { name: "自營空方", type: "line", data: slice.map(r => gap(r.dealerTxShortOI)), showSymbol: false, connectNulls: false, lineStyle: { width: 1.8, type: "dashed", color: COLORS.dealer }, itemStyle: { color: COLORS.dealer } }
     ] : [
-      { name: "外資淨未平倉", type: "line", data: slice.map(r => gap(r.foreignTxNetOI)), showSymbol: false, connectNulls: false, lineStyle: { width: 2.2, color: COLORS.foreign }, itemStyle: { color: COLORS.foreign } },
+      { name: "外資淨未平倉", type: "line", data: slice.map(r => gap(r.foreignTxNetOI)), showSymbol: false, connectNulls: false, lineStyle: { width: 2.2, color: COLORS.foreign }, itemStyle: { color: COLORS.foreign },
+        markLine: { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: COLORS.ink4, width: 1 }, label: { show: false } } },
       { name: "投信淨未平倉", type: "line", data: slice.map(r => gap(r.trustTxNetOI)), showSymbol: false, connectNulls: false, lineStyle: { width: 2, color: COLORS.trust }, itemStyle: { color: COLORS.trust } },
       { name: "自營商淨未平倉", type: "line", data: slice.map(r => gap(r.dealerTxNetOI)), showSymbol: false, connectNulls: false, lineStyle: { width: 2, color: COLORS.dealer }, itemStyle: { color: COLORS.dealer } }
     ];

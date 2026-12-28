@@ -57,7 +57,7 @@ const contrastRatio = (fg, bg) => {
 };
 
 const HOISTED_TOKENS = [
-  "--bg", "--surface", "--surface-2", "--line", "--line-2",
+  "--bg", "--surface", "--surface-2", "--tooltip-bg", "--row-stripe", "--line", "--line-2",
   "--ink", "--ink-2", "--ink-3", "--ink-4",
   "--c-up", "--c-down", "--err-bg", "--err-line", "--err-ink",
   "--card-shadow", "--focus-ring", "--row-hover", "--row-sel", "--axis-pointer",
@@ -73,6 +73,8 @@ const EXPECTED_LIGHT_TOKENS = {
   "--bg": "#eceae2",
   "--surface": "#fbfaf7",
   "--surface-2": "#e3e0d6",
+  "--tooltip-bg": "#ffffff",
+  "--row-stripe": "#f7f6f1",
   "--line": "#c6c3b6",
   "--line-2": "#dad7cb",
   "--ink": "#161613",
@@ -104,22 +106,32 @@ const EXPECTED_LIGHT_TOKENS = {
 };
 
 const EXPECTED_DARK_TOKENS = {
-  "--bg": "#11110e",
-  "--surface": "#1b1b19",
-  "--surface-2": "#262622",
-  "--line": "#3a3a34",
-  "--line-2": "#2c2c26",
-  "--ink": "#f2f1ed",
-  "--ink-2": "#cbc9be",
-  "--ink-3": "#99988c",
-  "--ink-4": "#6b6a60",
-  "--row-hover": "#242420",
-  "--row-sel": "#312422",
-  "--zoom-track": "#4c4c45",
-  "--zoom-track-on": "#78776c",
-  "--zoom-fill": "#2a2a24",
-  "--notice-ink": "#fbbf24",
-  "--punish-ink": "#f87171"
+  "--bg": "#0b0f14",
+  "--surface": "#151c25",
+  "--surface-2": "#202a38",
+  "--tooltip-bg": "#253040",
+  "--row-stripe": "#18202b",
+  "--line": "#3c4a5e",
+  "--line-2": "#273242",
+  "--ink": "#eef2f6",
+  "--ink-2": "#cdd6e3",
+  "--ink-3": "#9aa8be",
+  "--ink-4": "#78879e",
+  "--c-up": "#f87b7b",
+  "--c-down": "#2fd093",
+  "--focus-ring": "#6cb2ff",
+  "--axis-pointer": "#8a99b0",
+  "--row-hover": "#222c3a",
+  "--row-sel": "#331f26",
+  "--zoom-track": "#4b5a70",
+  "--zoom-track-on": "#90a0b8",
+  "--zoom-fill": "#222c3a",
+  "--c-ma5": "#eef2f6",
+  "--c-ma20": "#e8a838",
+  "--c-ma60": "#60a5fa",
+  "--c-ma240": "#e879b9",
+  "--notice-ink": "#fcd34d",
+  "--punish-ink": "#fca5a5"
 };
 
 function minimalTaiexJs() {
@@ -242,8 +254,11 @@ module.exports = {
       t.eq(`common.css dark token ${tok}`, m ? m[1].trim() : null, want);
     }
     const drawdownDarkRoot = extractRootBlock(pageStyles["drawdown.html"], ":root");
+    const indexDarkRoot = extractRootBlock(pageStyles["index.html"], ":root");
     const bandOffMatch = drawdownDarkRoot.match(/--band-label-off\s*:\s*([^;]+);/);
-    t.eq("drawdown.html dark token --band-label-off", bandOffMatch ? bandOffMatch[1].trim() : null, "#b38989");
+    const idxBandOffMatch = indexDarkRoot.match(/--band-label-off\s*:\s*([^;]+);/);
+    t.eq("drawdown.html dark token --band-label-off", bandOffMatch ? bandOffMatch[1].trim() : null, "#cfa3a8");
+    t.eq("index.html dark token --band-label-off synced with drawdown.html", idxBandOffMatch ? idxBandOffMatch[1].trim() : null, "#cfa3a8");
 
     for (const tok of HOISTED_TOKENS) {
       t.ok(`common.css :root defines hoisted token ${tok}`,
@@ -434,18 +449,49 @@ module.exports = {
         /\.us-card\.us-skel \.k,\.us-card\.us-skel \.v,\.us-card\.us-skel \.n/.test(pageStyles["index.html"]));
     }
 
-    // ── 3c. WCAG AA dark-theme contrast (text >= 4.5:1, non-text UI >= 3.0:1) ─
+    // ── 3c. WCAG AA/AAA dark-theme contrast & chart token checks ──────────
     {
       const darkMap = {
         ...parseHexTokens(darkRoot),
         ...parseHexTokens(extractRootBlock(pageStyles["stock.html"], ":root")),
         ...parseHexTokens(drawdownDarkRoot)
       };
+      const indexDarkMap = { ...darkMap, ...parseHexTokens(indexDarkRoot) };
+      const marketDarkMap = { ...darkMap, ...parseHexTokens(extractRootBlock(pageStyles["market.html"], ":root")) };
+      const tpexDarkMap = { ...darkMap, ...parseHexTokens(extractRootBlock(pageStyles["tpex.html"], ":root")) };
+
+      // High-legibility dark ink hierarchy (primary >= 10:1 without pure #fff glare, ink-2 >= 7:1)
+      t.ok(`dark --ink (${darkMap["--ink"]}) avoids harsh pure #ffffff glare`,
+        darkMap["--ink"] && darkMap["--ink"].toLowerCase() !== "#ffffff" && relLum(darkMap["--ink"]) < 0.96);
+      for (const bg of ["--bg", "--surface", "--surface-2", "--tooltip-bg", "--row-hover", "--row-sel"]) {
+        const ratio = contrastRatio(darkMap["--ink"], darkMap[bg]);
+        t.ok(`WCAG dark primary --ink (${darkMap["--ink"]}) on ${bg} (${darkMap[bg]}) >= 10.0:1`,
+          ratio >= 10.0, `${ratio.toFixed(2)}:1`);
+      }
+      for (const bg of ["--bg", "--surface", "--surface-2", "--tooltip-bg", "--row-hover"]) {
+        const ratio = contrastRatio(darkMap["--ink-2"], darkMap[bg]);
+        t.ok(`WCAG dark secondary --ink-2 (${darkMap["--ink-2"]}) on ${bg} (${darkMap[bg]}) >= 7.0:1`,
+          ratio >= 7.0, `${ratio.toFixed(2)}:1`);
+      }
+
+      // Preserve Taiwan market color semantics: RED = up/gain, GREEN = down/loss
+      const hexRgb = h => {
+        const s = h.replace("#", "");
+        return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+      };
+      const [upR, upG, upB] = hexRgb(darkMap["--c-up"]);
+      const [dnR, dnG, dnB] = hexRgb(darkMap["--c-down"]);
+      t.ok("Taiwan semantics preserved in dark mode (--c-up is red-dominant, --c-down is green-dominant)",
+        upR > upG && upR > upB && dnG > dnR && dnG > dnB);
+
       const darkTextPairs = [
-        ["--ink", "--surface"], ["--ink-2", "--surface"],
-        ["--ink-3", "--surface"], ["--ink-3", "--bg"], ["--ink-3", "--surface-2"], ["--ink-3", "--row-hover"],
-        ["--c-up", "--surface"], ["--c-down", "--surface"],
-        ["--c-ma20", "--surface"], ["--c-ma60", "--surface"], ["--c-ma240", "--surface"],
+        ["--ink-3", "--surface"], ["--ink-3", "--bg"], ["--ink-3", "--surface-2"],
+        ["--ink-3", "--tooltip-bg"], ["--ink-3", "--row-hover"], ["--ink-3", "--row-stripe"],
+        ["--c-up", "--surface"], ["--c-up", "--surface-2"], ["--c-up", "--row-hover"], ["--c-up", "--row-sel"], ["--c-up", "--tooltip-bg"],
+        ["--c-down", "--surface"], ["--c-down", "--surface-2"], ["--c-down", "--row-hover"], ["--c-down", "--row-sel"], ["--c-down", "--tooltip-bg"],
+        ["--c-ma5", "--surface"], ["--c-ma20", "--surface"], ["--c-ma60", "--surface"], ["--c-ma240", "--surface"],
+        ["--c-ma20", "--surface-2"], ["--c-ma60", "--surface-2"], ["--c-ma240", "--surface-2"],
+        ["--focus-ring", "--surface"], ["--focus-ring", "--surface-2"],
         ["--tag-ink", "--tag-bg"], ["--tag2-ink", "--tag2-bg"], ["--err-ink", "--err-bg"],
         ["--notice-ink", "--surface"], ["--punish-ink", "--surface"],
         ["--band-label-off", "--surface"], ["--band-label-off", "--bg"],
@@ -457,6 +503,23 @@ module.exports = {
         t.ok(`WCAG AA dark text ${fg} (${c1}) on ${bg} (${c2}) >= 4.5:1`,
           ratio >= 4.5, `${ratio.toFixed(2)}:1`);
       }
+
+      // Page-specific dark chart accent contrast on --surface
+      const pageAccents = [
+        ["index.html", indexDarkMap, ["--c-index", "--c-turnover", "--c-cum", "--c-margin", "--band-label", "--band-label-off"]],
+        ["market.html", marketDarkMap, ["--c-foreign", "--c-trust", "--c-dealer", "--c-cum", "--c-margin", "--c-turnover", "--c-prop", "--c-hedge", "--c-short", "--c-sbl"]],
+        ["stock.html", darkMap, ["--c-foreign", "--c-trust", "--c-dealer", "--c-margin", "--c-holders", "--c-big"]],
+        ["tpex.html", tpexDarkMap, ["--c-index", "--c-turnover", "--c-foreign", "--c-trust", "--c-dealer"]]
+      ];
+      for (const [page, map, toks] of pageAccents) {
+        for (const tok of toks) {
+          const c1 = map[tok], c2 = map["--surface"];
+          const ratio = c1 && c2 ? contrastRatio(c1, c2) : 0;
+          t.ok(`WCAG AA dark chart token ${page} ${tok} (${c1}) on --surface (${c2}) >= 4.5:1`,
+            ratio >= 4.5, `${ratio.toFixed(2)}:1`);
+        }
+      }
+
       const darkMix = parseColorMixTokens(darkRoot);
       const darkNotice = darkMix["--notice-bg"];
       const darkPunish = darkMix["--punish-bg"];
@@ -466,19 +529,37 @@ module.exports = {
         darkMap["--punish-ink"], darkPunish && darkPunish.hex, darkPunish && darkPunish.alpha, darkMap["--surface"], 4.5);
       checkComposited("WCAG AA dark text punishAreas (--punish-ink on 10% --punish-ink over --surface)",
         darkMap["--punish-ink"], darkMap["--punish-ink"], 0.10, darkMap["--surface"], 4.5);
-      checkComposited("WCAG AA dark text --band-label-off on 13% --c-up over --bg",
+      checkComposited("WCAG AA dark text drawdown --band-label-off on 13% --c-up over --bg",
         darkMap["--band-label-off"], darkMap["--c-up"], 0.13, darkMap["--bg"], 4.5);
+      checkComposited("WCAG AA dark text index --band-label-off on 13% --c-up over --bg",
+        indexDarkMap["--band-label-off"], darkMap["--c-up"], 0.13, darkMap["--bg"], 4.5);
 
       const darkUiPairs = [
-        ["--ink-4", "--surface"], ["--ink-4", "--bg"],
+        ["--ink-4", "--surface"], ["--ink-4", "--bg"], ["--ink-4", "--surface-2"],
         ["--zoom-track-on", "--surface"], ["--zoom-track-on", "--bg"], ["--zoom-track-on", "--zoom-fill"],
-        ["--axis-pointer", "--surface"], ["--axis-pointer", "--bg"]
+        ["--axis-pointer", "--surface"], ["--axis-pointer", "--bg"], ["--axis-pointer", "--surface-2"]
       ];
       for (const [fg, bg] of darkUiPairs) {
         const c1 = darkMap[fg], c2 = darkMap[bg];
         const ratio = c1 && c2 ? contrastRatio(c1, c2) : 0;
         t.ok(`WCAG AA dark UI ${fg} (${c1}) on ${bg} (${c2}) >= 3.0:1`,
           ratio >= 3.0, `${ratio.toFixed(2)}:1`);
+      }
+
+      // Market heatmap treemap tile pairs (dark & light) must all clear WCAG AA >= 4.5:1
+      const marketJs = read("js/market.js");
+      t.eq("web/js/market.js has zero stale #11110e dark background hardcodes",
+        marketJs.match(/#11110e\b/gi) || [], []);
+      const heatFn = marketJs.match(/function heatColorOf[\s\S]*?\n  \}/);
+      t.ok("web/js/market.js defines heatColorOf()", !!heatFn);
+      if (heatFn) {
+        const pairRe = /\[\s*"(#[0-9a-fA-F]{6})"\s*,\s*"(#[0-9a-fA-F]{6})"\s*\]/g;
+        const pairs = [...heatFn[0].matchAll(pairRe)];
+        t.ok("heatColorOf() defines 20 (bg, fg) ramp tiles across dark/light up/down", pairs.length === 20, `${pairs.length}`);
+        for (const [, bg, fg] of pairs) {
+          const ratio = contrastRatio(fg, bg);
+          t.ok(`WCAG AA heatmap tile ${fg} on ${bg} >= 4.5:1`, ratio >= 4.5, `${ratio.toFixed(2)}:1`);
+        }
       }
     }
 
@@ -495,7 +576,11 @@ module.exports = {
           coarse: TWF.isCoarse(),
           opts: TWF.scrollOpts({ block: "start" }),
           hasAlertColors: Object.prototype.hasOwnProperty.call(TWF.COLORS, "noticeInk") &&
-                          Object.prototype.hasOwnProperty.call(TWF.COLORS, "punishInk")
+                          Object.prototype.hasOwnProperty.call(TWF.COLORS, "punishInk"),
+          hasChartHelpers: Object.prototype.hasOwnProperty.call(TWF.COLORS, "bg") &&
+                           Object.prototype.hasOwnProperty.call(TWF.COLORS, "tooltipBg") &&
+                           typeof TWF.chartTooltip === "function" &&
+                           typeof TWF.axisPointerLabel === "function"
         };
       } finally { dom.window.close(); }
     };
@@ -518,6 +603,31 @@ module.exports = {
       [mmAbsent.reduced, mmAbsent.coarse, mmAbsent.opts],
       [false, false, { block: "start", behavior: "smooth" }]);
     t.ok("TWF.COLORS defines noticeInk and punishInk at runtime", mmFalse.hasAlertColors);
+    t.ok("TWF exposes bg/tooltipBg colors and chartTooltip/axisPointerLabel helpers", mmFalse.hasChartHelpers);
+
+    // 4b. Theme toggle updates TWF.COLORS & chartTooltip() cleanly between dark and light
+    {
+      const html = `<!DOCTYPE html><html><head><style>${commonCss}</style></head><body><button id="btn-theme"></button><script>${read("js/common.js")}</script></body></html>`;
+      const dom = new JSDOM(html, { runScripts: "dangerously" });
+      try {
+        const { TWF } = dom.window;
+        let redraws = 0;
+        TWF.initTheme(dom.window.document.getElementById("btn-theme"), () => { redraws++; });
+        const darkSnap = { bg: TWF.COLORS.bg, surface: TWF.COLORS.surface, tooltipBg: TWF.COLORS.tooltipBg, ink: TWF.COLORS.ink, up: TWF.COLORS.up, down: TWF.COLORS.down };
+        const darkTip = TWF.chartTooltip();
+        dom.window.document.getElementById("btn-theme").click();
+        const lightSnap = { bg: TWF.COLORS.bg, surface: TWF.COLORS.surface, tooltipBg: TWF.COLORS.tooltipBg, ink: TWF.COLORS.ink, up: TWF.COLORS.up, down: TWF.COLORS.down };
+        const lightTip = TWF.chartTooltip();
+        dom.window.document.getElementById("btn-theme").click();
+        const darkAgain = { bg: TWF.COLORS.bg, tooltipBg: TWF.COLORS.tooltipBg, ink: TWF.COLORS.ink };
+        t.eq("initTheme toggles TWF.COLORS from dark to light and calls redraw",
+          [redraws, darkSnap.bg, darkSnap.tooltipBg, lightSnap.bg, lightSnap.tooltipBg, darkAgain.bg, darkAgain.tooltipBg],
+          [2, "#0b0f14", "#253040", "#eceae2", "#ffffff", "#0b0f14", "#253040"]);
+        t.ok("chartTooltip() tracks dark/light tooltip surface and ink across theme switches",
+          darkTip.backgroundColor !== lightTip.backgroundColor &&
+          darkTip.textStyle.color === "#eef2f6" && lightTip.textStyle.color === "#161613");
+      } finally { dom.window.close(); }
+    }
 
     // ── 5. Landmarks & skip link across all 5 pages + behavioral test ───
     for (const page of PAGES) {

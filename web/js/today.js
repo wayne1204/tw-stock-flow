@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, alpha, isNarrow } = window.TWF;
+  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, CHART_FONT, chartTooltip, isNarrow } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   const rows = window.TAIEX_DATA;
@@ -255,13 +255,13 @@
     const data = b.bins.map(x => {
       const lbl = String(x.label || '');
       const color = lbl.startsWith('-') || lbl.startsWith('<') ? C.down
-        : lbl === '0%' ? C.ink4 : C.up;
+        : lbl === '0%' ? C.ink3 : C.up;
       return { value: x.count, itemStyle: { color } };
     });
     breadthChart.setOption({
       backgroundColor: 'transparent',
       animation: false,
-      textStyle: { fontFamily: 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif' },
+      textStyle: { fontFamily: CHART_FONT },
       grid: { left: compact ? 44 : 52, right: 16, top: 24, bottom: compact ? 46 : 32 },
       xAxis: {
         type: 'category', data: labels,
@@ -274,13 +274,10 @@
         splitLine: { lineStyle: { color: C.line2 } },
         axisLabel: { color: C.ink3, fontSize: narrow ? 11 : 12 }
       },
-      tooltip: {
+      tooltip: chartTooltip({
         trigger: 'item',
-        backgroundColor: alpha(C.surface, 0.97),
-        borderColor: C.line, borderWidth: 1, confine: true,
-        textStyle: { color: C.ink, fontSize: narrow ? 11.5 : 12.5 },
         formatter: p => `${esc(p.name)}：<b>${nf(p.value, 0)}</b> 檔`
-      },
+      }),
       series: [{
         type: 'bar', data, barMaxWidth: 44,
         label: { show: true, position: 'top', color: C.ink2, fontSize: narrow ? 11 : 12, formatter: '{c}' }

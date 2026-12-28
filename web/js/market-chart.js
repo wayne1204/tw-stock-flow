@@ -20,7 +20,7 @@
  */
 (function(){
   "use strict";
-  const { barWidth, alpha, COLORS, BAND, nf, sgn, yi, sgnYi, fd, isNarrow, isCoarse, segHandler, touchPan } = window.TWF;
+  const { barWidth, alpha, COLORS, BAND, CHART_FONT, chartTooltip, axisPointerLabel, nf, sgn, yi, sgnYi, fd, isNarrow, isCoarse, segHandler, touchPan } = window.TWF;
 
   // Individual positions get a margin call below this; the market-wide ratio
   // nearing it is when forced selling shows up.
@@ -313,9 +313,9 @@
       axisLine:{lineStyle:{color:COLORS.line}},
       axisTick:{show:false},
       splitLine:{show:false},
-      axisPointer:{show:true, label:{show:i===LAST, backgroundColor:COLORS.line, color:COLORS.ink}},
+      axisPointer:{show:true, label:axisPointerLabel(i===LAST)},
       axisLabel: i===LAST
-        ? {color:COLORS.ink3, fontSize:L.narrow?10.5:11, hideOverlap:true,
+        ? {color:COLORS.ink3, fontSize:L.narrow?11:12, hideOverlap:true,
            // On a phone there is no room for YYYY/MM on every tick
            formatter:v=> L.narrow ? v.slice(2,4)+'/'+v.slice(5,7)
                                   : v.slice(0,4)+'/'+v.slice(5,7)}
@@ -341,7 +341,7 @@
       splitNumber: i===0 ? 5 : 3,
       axisLine:{show:false}, axisTick:{show:false},
       splitLine:{lineStyle:{color:COLORS.line2}},
-      axisLabel:{color:COLORS.ink3, fontSize:L.narrow?10.5:11,
+      axisLabel:{color:COLORS.ink3, fontSize:L.narrow?11:12,
         // 46px of gutter cannot hold "45,000"; abbreviate hard on narrow screens
         formatter:v=>{
           const a = Math.abs(v);
@@ -368,7 +368,7 @@
             {xAxis:e.peakDate,
              itemStyle:{color: on ? BAND.on : (main ? BAND.main : BAND.sub)},
              label: main ? {show:true, formatter:'#'+(i+1), position:'insideTop',
-                            color: on ? COLORS.bandLabel : COLORS.bandLabelOff, fontSize:10} : {show:false}},
+                            color: on ? COLORS.bandLabel : COLORS.bandLabelOff, fontSize:11, fontWeight:600} : {show:false}},
             {xAxis:e.troughDate}
           ];
         })
@@ -381,7 +381,7 @@
       if(!r) return '';
       const li = (label,val,color)=>
         `<div style="display:flex;justify-content:space-between;gap:18px;line-height:1.65">
-           <span style="color:${COLORS.ink3}">${color?`<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:6px"></i>`:''}${label}</span>
+           <span style="color:${COLORS.ink2}">${color?`<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};margin-right:6px"></i>`:''}${label}</span>
            <span style="font-variant-numeric:tabular-nums;color:${COLORS.ink}">${val}</span>
          </div>`;
       const signed = (v, txt) => v===null||v===undefined ? '—'
@@ -400,7 +400,7 @@
       if(k>=0){
         const e=eps[k];
         const phase = i<=e.troughIdx ? '下跌中' : '收復中';
-        band = `<div style="margin-top:7px;padding-top:6px;border-top:1px solid ${COLORS.line};color:${COLORS.cum};font-size:11.5px">
+        band = `<div style="margin-top:7px;padding-top:6px;border-top:1px solid ${COLORS.line};color:${COLORS.cum};font-size:12px">
                   修正 #${k+1} · ${phase} · 波段跌幅 ${e.drawdownPct.toFixed(2)}%</div>`;
       }
       const futLine = (dkKey, dk) => {
@@ -410,7 +410,7 @@
         return li(dk.label,
           !has(v) ? '—'
             : signed(v, nf(v,0)+' 口') +
-              (diff===null ? '' : ` <span style="color:${COLORS.ink3}">(${sgn(diff,0)})</span>`));
+              (diff===null ? '' : ` <span style="color:${COLORS.ink2}">(${sgn(diff,0)})</span>`));
       };
       const activeFut = FUT_DESKS[futDesk] || FUT_DESKS.foreign;
       const fut = opts.futures ? futLine(futDesk, activeFut) : '';
@@ -456,14 +456,14 @@
     const maSeries = () => MA_N.map(n => ({
       name:'MA'+n, type:'line', data:maData[n], xAxisIndex:0, yAxisIndex:0,
       silent:true, showSymbol:false, symbol:'none', connectNulls:false,
-      lineStyle:{width:1, color:COLORS['ma'+n]}, itemStyle:{color:COLORS['ma'+n]} }));
+      lineStyle:{width:1.5, color:COLORS['ma'+n]}, itemStyle:{color:COLORS['ma'+n]} }));
     // MA legend over the index panel, reading the picked (or newest) session.
     // Clicking an entry hides or shows that line. Phones get names only.
     const maLegend = () => ({
       data:MA_N.map(n=>'MA'+n), selected:maOn,
-      top:L.grids[0].top-(L.narrow?22:21), right:L.right,
-      itemWidth:L.narrow?10:12, itemHeight:3, itemGap:L.narrow?6:14, icon:'rect',
-      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10.5:11.5}, inactiveColor:COLORS.ink4,
+      top:L.grids[0].top-22, right:L.right,
+      itemWidth:L.narrow?10:14, itemHeight:3, itemGap:L.narrow?6:14, icon:'rect',
+      textStyle:{color:COLORS.ink2, fontSize:L.narrow?11:12}, inactiveColor:COLORS.ink4,
       formatter:name => {
         if(L.narrow) return name;
         const v = maData[+name.slice(2)][marked ?? N-1];
@@ -495,10 +495,10 @@
       const opt = {
         backgroundColor:'transparent',
         animation:false,
-        textStyle:{fontFamily:'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif'},
+        textStyle:{fontFamily:CHART_FONT},
         title: L.grids.map((g,i)=>({
-          text: panelTitle(i, g.name), left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:21),
-          textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5, fontWeight:500}
+          text: panelTitle(i, g.name), left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:22),
+          textStyle:{color:COLORS.ink2, fontSize:L.narrow?11.5:12, fontWeight:600}
         })),
         grid: L.grids.map(g=>({left:L.left, right:L.right, top:g.top, height:g.height, outerBoundsMode:'none'})),
         ...(showMa() ? {legend: maLegend()} : {}),
@@ -507,16 +507,12 @@
         axisPointer:{
           link:[{xAxisIndex:'all'}],
           lineStyle:{color:COLORS.pointer, width:1, type:'dashed'},
-          label:{backgroundColor:COLORS.line}
+          label:axisPointerLabel(true)
         },
-        tooltip:{
+        tooltip: chartTooltip({
           trigger:'axis', axisPointer:{type:'cross'},
-          backgroundColor:alpha(COLORS.surface,.97), borderColor:COLORS.line, borderWidth:1,
-          padding:L.narrow?[8,9]:[10,12], confine:true,
-          extraCssText:'backdrop-filter:blur(4px);border-radius:8px;max-width:88vw',
-          textStyle:{color:COLORS.ink, fontSize:L.narrow?11:12.5},
           formatter: tooltipFormatter
-        },
+        }),
         dataZoom:[
           // On touch, ECharts' inside-zoom captures one-finger drags, which
           // would hijack vertical page scrolling. Leave pinch-zoom on and its
@@ -524,11 +520,11 @@
           {type:'inside', xAxisIndex:NAMES.map((_,i)=>i), ...zoomOpt(), zoomOnMouseWheel:true,
            moveOnMouseMove: !L.narrow, preventDefaultMouseMove: !L.narrow},
           {type:'slider', xAxisIndex:NAMES.map((_,i)=>i), height:L.narrow?26:20, bottom:10, ...zoomOpt(),
-           backgroundColor:COLORS.surface, borderColor:COLORS.line, fillerColor:alpha(COLORS.turnover,.14),
-           handleStyle:{color:COLORS.ink4}, moveHandleStyle:{color:COLORS.ink4},
+           backgroundColor:COLORS.surface, borderColor:COLORS.line, fillerColor:alpha(COLORS.turnover,.16),
+           handleStyle:{color:COLORS.zoomTrackOn, borderColor:COLORS.ink3}, moveHandleStyle:{color:COLORS.zoomTrackOn},
            dataBackground:{lineStyle:{color:COLORS.zoomTrack}, areaStyle:{color:COLORS.line2}},
            selectedDataBackground:{lineStyle:{color:COLORS.zoomTrackOn}, areaStyle:{color:COLORS.zoomFill}},
-           textStyle:{color:COLORS.ink3, fontSize:10},
+           textStyle:{color:COLORS.ink2, fontSize:11},
            // Full date, so dragging a handle can land on an exact start day
            labelFormatter: v => dates[Math.round(v)] ? fd(dates[Math.round(v)]) : ''}
         ],

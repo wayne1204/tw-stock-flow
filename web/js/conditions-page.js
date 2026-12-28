@@ -31,7 +31,7 @@
     return;
   }
 
-  const { COLORS, has, nf, sgn, pct, cls, esc, fd, updatedAt, initTheme, staleNote, scrollOpts } = window.TWF;
+  const { COLORS, CHART_FONT, chartTooltip, has, nf, sgn, pct, cls, esc, fd, updatedAt, initTheme, staleNote, scrollOpts } = window.TWF;
   // The table in use: one look-back window's cells and baselines. Ranges
   // without inline cells (the built page) come from their own file.
   const RANGES = D.ranges && D.ranges.length ? D.ranges
@@ -533,15 +533,15 @@
     });
     chartOf().setOption({
       animation:false,
+      textStyle:{fontFamily:CHART_FONT},
       // Named once each: a box and its dots share a name, so one legend click hides both
       legend:{top:0, right:8, data:['符合條件', baseName(st)],
-        textStyle:{color:COLORS.ink3, fontSize:11.5}, itemWidth:12, itemHeight:9},
+        textStyle:{color:COLORS.ink2, fontSize:12}, inactiveColor:COLORS.ink4, itemWidth:12, itemHeight:9},
       grid:{left:52, right:16, top:28, bottom:28},
-      tooltip:{trigger:'item', confine:true, backgroundColor:COLORS.surface, borderColor:COLORS.line,
-        textStyle:{color:COLORS.ink, fontSize:12}, extraCssText:'box-shadow:none;border-radius:8px;'},
-      xAxis:{type:'category', data:cats, axisTick:{show:false}, axisLine:{lineStyle:{color:COLORS.ink4}},
-        axisLabel:{color:COLORS.ink3, fontSize:11.5}},
-      yAxis:{type:'value', axisLabel:{color:COLORS.ink3, fontSize:11, formatter:v => sgn(v, 0) + '%'},
+      tooltip: chartTooltip({trigger:'item'}),
+      xAxis:{type:'category', data:cats, axisTick:{show:false}, axisLine:{lineStyle:{color:COLORS.line}},
+        axisLabel:{color:COLORS.ink2, fontSize:12}},
+      yAxis:{type:'value', axisLabel:{color:COLORS.ink3, fontSize:12, formatter:v => sgn(v, 0) + '%'},
         splitLine:{lineStyle:{color:COLORS.line2}}},
       series:[
         {name:'符合條件', type:'boxplot', data:HS.map((_, k) => box(cell.h[k].n >= MIN_N ? cell.h[k].q : null)),

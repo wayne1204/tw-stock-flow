@@ -8,7 +8,7 @@
  */
 (function(){
   "use strict";
-  const { barWidth, alpha, COLORS, has, nf, sgn, cls, esc, isNarrow, segHandler, touchPan, whenCharts } = window.TWF;
+  const { barWidth, alpha, COLORS, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, cls, esc, isNarrow, segHandler, touchPan, whenCharts } = window.TWF;
 
   const section = document.getElementById('us-market');
   const cardsEl = document.getElementById('t-us');
@@ -268,26 +268,24 @@
     const option = {
       animation: false,
       backgroundColor: 'transparent',
+      textStyle: { fontFamily: CHART_FONT },
       legend: {
         top: 2,
         left,
-        itemWidth: 12,
-        itemHeight: 2,
-        textStyle: { color: COLORS.ink3, fontSize: 11 },
+        itemWidth: 14,
+        itemHeight: 3,
+        textStyle: { color: COLORS.ink2, fontSize: narrow ? 11 : 12 },
+        inactiveColor: COLORS.ink4,
         data: ['MA5', 'MA20', 'MA60']
       },
-      tooltip: {
+      tooltip: chartTooltip({
         trigger: 'axis',
         axisPointer: {
           type: 'cross',
           lineStyle: { color: COLORS.pointer, width: 1 },
           crossStyle: { color: COLORS.pointer, width: 1 },
-          label: { backgroundColor: COLORS.surface2, color: COLORS.ink, borderColor: COLORS.line, borderWidth: 1 }
+          label: axisPointerLabel(true)
         },
-        backgroundColor: COLORS.surface,
-        borderColor: COLORS.line,
-        borderWidth: 1,
-        textStyle: { color: COLORS.ink, fontSize: 12 },
         formatter(params){
           if(!params || !params.length) return '';
           const idx = params[0].dataIndex;
@@ -298,9 +296,9 @@
           const dpct = prevC ? (diff / prevC) * 100 : null;
           const chgColor = !has(diff) || diff === 0 ? COLORS.ink2 : (diff > 0 ? COLORS.up : COLORS.down);
           const rows = [
-            `<div style="font-weight:600;margin-bottom:4px">${esc(fmtTooltipTime(b.t, tf))}</div>`,
-            `<div>開 <b>${nf(b.o, 2)}</b> · 高 <b>${nf(b.h, 2)}</b></div>`,
-            `<div>低 <b>${nf(b.l, 2)}</b> · 收 <b style="color:${chgColor}">${nf(b.c, 2)}</b>` +
+            `<div style="font-weight:600;margin-bottom:4px;color:${COLORS.ink}">${esc(fmtTooltipTime(b.t, tf))}</div>`,
+            `<div style="font-variant-numeric:tabular-nums">開 <b>${nf(b.o, 2)}</b> · 高 <b>${nf(b.h, 2)}</b></div>`,
+            `<div style="font-variant-numeric:tabular-nums">低 <b>${nf(b.l, 2)}</b> · 收 <b style="color:${chgColor}">${nf(b.c, 2)}</b>` +
               (has(diff) ? ` <span style="color:${chgColor}">(${sgn(diff, 2)} / ${sgn(dpct, 2)}%)</span>` : '') +
             `</div>`
           ];
@@ -310,16 +308,16 @@
             ['MA60', ma60[idx], COLORS.ma60]
           ].filter(([, v]) => v !== '-');
           if(mas.length){
-            rows.push('<div style="margin-top:3px;color:' + COLORS.ink3 + '">' +
+            rows.push('<div style="margin-top:3px;font-variant-numeric:tabular-nums;color:' + COLORS.ink2 + '">' +
               mas.map(([k, v, col]) => `<span style="color:${col}">${k}</span> ${nf(v, 2)}`).join(' · ') +
               '</div>');
           }
           if(has(b.v)){
-            rows.push(`<div style="color:${COLORS.ink3}">量 ${fmtVol(b.v)}</div>`);
+            rows.push(`<div style="color:${COLORS.ink2};font-variant-numeric:tabular-nums">量 ${fmtVol(b.v)}</div>`);
           }
           return rows.join('');
         }
-      },
+      }),
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
         { left, right, top: 28, height: '58%', outerBoundsMode: 'none' },
@@ -343,7 +341,7 @@
           boundaryGap: true,
           axisLine: { lineStyle: { color: COLORS.line } },
           axisTick: { show: false },
-          axisLabel: { color: COLORS.ink3, fontSize: 10.5, margin: 6 },
+          axisLabel: { color: COLORS.ink3, fontSize: narrow ? 11 : 12, margin: 6 },
           splitLine: { show: false }
         }
       ],
@@ -355,7 +353,7 @@
           splitNumber: 4,
           axisLine: { show: false },
           axisTick: { show: false },
-          axisLabel: { color: COLORS.ink3, fontSize: 10.5, formatter: v => nf(v, v >= 1000 ? 0 : 1) },
+          axisLabel: { color: COLORS.ink3, fontSize: narrow ? 11 : 12, formatter: v => nf(v, v >= 1000 ? 0 : 1) },
           splitLine: { lineStyle: { color: COLORS.line2 } }
         },
         {
@@ -389,12 +387,12 @@
           borderColor: COLORS.line,
           backgroundColor: COLORS.zoomFill,
           fillerColor: alpha(COLORS.zoomTrackOn, 0.35),
-          handleStyle: { color: COLORS.zoomTrackOn, borderColor: COLORS.line },
+          handleStyle: { color: COLORS.zoomTrackOn, borderColor: COLORS.ink3 },
           dataBackground: {
             lineStyle: { color: COLORS.zoomTrack },
             areaStyle: { color: COLORS.zoomFill }
           },
-          textStyle: { color: COLORS.ink3, fontSize: 10 }
+          textStyle: { color: COLORS.ink2, fontSize: 11 }
         }
       ],
       series: [
@@ -412,9 +410,9 @@
             borderColor0: COLORS.down
           }
         },
-        { name: 'MA5',  type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: ma5,  showSymbol: false, lineStyle: { width: 1.2, color: COLORS.ma5 },  itemStyle: { color: COLORS.ma5 } },
-        { name: 'MA20', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: ma20, showSymbol: false, lineStyle: { width: 1.2, color: COLORS.ma20 }, itemStyle: { color: COLORS.ma20 } },
-        { name: 'MA60', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: ma60, showSymbol: false, lineStyle: { width: 1.2, color: COLORS.ma60 }, itemStyle: { color: COLORS.ma60 } },
+        { name: 'MA5',  type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: ma5,  showSymbol: false, lineStyle: { width: 1.5, color: COLORS.ma5 },  itemStyle: { color: COLORS.ma5 } },
+        { name: 'MA20', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: ma20, showSymbol: false, lineStyle: { width: 1.5, color: COLORS.ma20 }, itemStyle: { color: COLORS.ma20 } },
+        { name: 'MA60', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: ma60, showSymbol: false, lineStyle: { width: 1.5, color: COLORS.ma60 }, itemStyle: { color: COLORS.ma60 } },
         {
           name: '成交量',
           type: 'bar',
