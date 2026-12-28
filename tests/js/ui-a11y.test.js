@@ -7,7 +7,7 @@
 const { read, inlinePage } = require("./page.js");
 const { buildHtml: buildMarketHtml } = require("./render.test.js");
 
-const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "tpex.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const extractStyle = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join("\n");

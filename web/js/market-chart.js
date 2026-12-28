@@ -393,26 +393,16 @@
       }
       const futLine = (dkKey, dk) => {
         const v = r[dk.key];
-        if(dkKey !== 'foreign' && !has(v)) return '';
         const prevV = i > 0 ? rows[i-1][dk.key] : null;
         const diff = has(v) && has(prevV) ? v - prevV : null;
-        const ls = has(r[dk.long]) && has(r[dk.short])
-          ? ` <span style="color:${COLORS.ink3}">(多 ${nf(r[dk.long],0)} / 空 ${nf(r[dk.short],0)})</span>` : '';
-        return li(dk.label + (futDesk === dkKey && has(r.trustTxNetOI) ? ' ●' : ''),
+        return li(dk.label,
           !has(v) ? '—'
             : signed(v, nf(v,0)+' 口') +
-              (diff===null ? '' : ` <span style="color:${COLORS.ink3}">(${sgn(diff,0)})</span>`) + ls);
+              (diff===null ? '' : ` <span style="color:${COLORS.ink3}">(${sgn(diff,0)})</span>`));
       };
-      const fut = opts.futures
-        ? Object.entries(FUT_DESKS).map(([k, dk]) => futLine(k, dk)).join('')
-        : '';
-      const tipDeskOrder = ['foreign', 'trust', 'dealer', 'dealerProp', 'dealerHedge', 'total'];
-      const extraBits = [
-        has(r.shortBalanceLots) ? li('融券餘額', nf(r.shortBalanceLots,0)+' 張') : '',
-        has(r.sblShortBalanceLots) ? li('借券賣出餘額', nf(r.sblShortBalanceLots,0)+' 張') : '',
-        has(r.dayTradePct) ? li('當沖比', nf(r.dayTradePct,2)+'%') : '',
-        has(r.tpexClose) ? li('櫃買指數', nf(r.tpexClose,2)) : ''
-      ].join('');
+      const activeFut = FUT_DESKS[futDesk] || FUT_DESKS.foreign;
+      const fut = opts.futures ? futLine(futDesk, activeFut) : '';
+      const tipDeskOrder = ['foreign', 'trust', 'dealer', 'total'];
       return `<div style="min-width:230px;font-size:12.5px">
         <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${period === 'W'
           ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
@@ -423,7 +413,6 @@
         ${tipDeskOrder.map(dkKey=>{
             const dk = DESKS[dkKey];
             const v = dk.val(r);
-            if((dkKey === 'dealerProp' || dkKey === 'dealerHedge') && !has(v) && desk !== dkKey) return '';
             const c = v===null||v===undefined ? null : (v>=0?COLORS.up:COLORS.down);
             return li(dk.label + (desk===dkKey ? ' ●' : ''),
               v===null||v===undefined ? '—' : `<span style="color:${c}">${sgnYi(v,1)}</span>`, c);
@@ -432,7 +421,7 @@
         ${li('融資餘額'+etfTag(), yi(mrows[i].marginBalanceYi), COLORS.margin)}
         ${li('融資增減', mChg===null ? '—' : `<span style="color:${mChgColor}">${sgnYi(mChg,1)}</span>`, mChgColor)}
         ${li('融資維持率'+etfTag(), mrows[i].marginRatio===null||mrows[i].marginRatio===undefined ? '—' : nf(mrows[i].marginRatio,2)+'%', COLORS.margin)}
-        ${fut}${extraBits}
+        ${fut}
         ${band}</div>`;
     }
 

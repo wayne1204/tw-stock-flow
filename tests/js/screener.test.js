@@ -391,6 +391,16 @@ module.exports = {
         ["all", ["1101", "6488"]]);
       click2(doc.querySelector("[data-clear-codes]"));
 
+      // #sector= deep-link hash filters by sector and resets minValue to 0
+      window.location.hash = "#sector=" + encodeURIComponent("航運業");
+      window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+      await sleep(30);
+      t.eq("[R4/#sector=] hashchange selects sector, sets minValue=0, and filters rows",
+        [secSel.value, doc.querySelector('#seg-value [data-v="0"]').getAttribute("aria-pressed"), codes2()],
+        ["航運業", "true", ["1102"]]);
+      secSel.value = "all";
+      secSel.dispatchEvent(new window.Event("change", { bubbles: true }));
+
       // Extra filter chips: 當沖 > 40%
       click2(doc.querySelector("#t th[data-key=\"chgPct\"] button"));
       click2(doc.querySelector('#xfilters [data-xf="dt-40"]'));

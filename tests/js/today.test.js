@@ -21,14 +21,14 @@ function liveData() {
 const asJs = (meta, data) =>
   `window.TAIEX_META=${JSON.stringify(meta)};\nwindow.TAIEX_DATA=${JSON.stringify(data)};\n`;
 
-async function boot(dataJs, marginCallJs = "", screenerJs = "", beforeParse = null, waitMs = 1200) {
+async function boot(dataJs, marginCallJs = "", screenerJs = "", beforeParse = null, waitMs = 1200, pulseJs = "") {
   const { JSDOM, VirtualConsole } = require("jsdom");
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push("jsdomError: " + (e.stack || e.message)));
   vc.on("error", (...a) => errors.push("console.error: " + a.join(" ")));
   vc.on("warn", (...a) => errors.push("console.warn: " + a.join(" ")));
-  const dom = new JSDOM(buildHtml(dataJs, "index.html", marginCallJs, screenerJs), {
+  const dom = new JSDOM(buildHtml(dataJs, "index.html", marginCallJs, screenerJs, pulseJs), {
     runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     url: "http://localhost/index.html",
     beforeParse: beforeParse || undefined
@@ -38,7 +38,7 @@ async function boot(dataJs, marginCallJs = "", screenerJs = "", beforeParse = nu
 }
 
 const tileText = (doc, label) => {
-  const k = [...doc.querySelectorAll(".kpi")].find(x => x.querySelector(".k").textContent === label);
+  const k = [...doc.querySelectorAll(".kpi")].find(x => x.querySelector(".k") && x.querySelector(".k").textContent === label);
   return k ? { v: k.querySelector(".v").textContent.trim(), n: k.querySelector(".n").textContent.trim(),
                cls: k.querySelector(".v").className } : null;
 };
@@ -84,18 +84,18 @@ module.exports = {
         t.eq("修正波段 is only reachable from 距收盤歷史高點",
           [...doc.querySelectorAll('a[href="drawdown.html"]')].map(a => a.closest(".kpi")?.querySelector(".k")?.textContent),
           ["距收盤歷史高點"]);
+        t.eq("櫃買指數 is only reachable from 櫃買指數 · TPEx",
+          [...doc.querySelectorAll('a[href="tpex.html"]')].map(a => a.closest(".kpi")?.querySelector(".k")?.textContent),
+          D.some(r => r.tpexClose !== null && r.tpexClose !== undefined) ? ["櫃買指數 · TPEx"] : []);
 
+        const hasTpex = D.some(r => r.tpexClose !== null && r.tpexClose !== undefined);
         const groups = ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length);
-        t.eq("tile groups: index 6, 法人 4, 融資 3, 期貨 2", groups, [6, 4, 3, 2]);
+        t.eq("tile groups: index 3 or 4 (without 開盤/最高/最低), 法人 4, 融資 3, 期貨 2", groups, [hasTpex ? 4 : 3, 4, 3, 2]);
         t.ok("every tile has a value", [...doc.querySelectorAll(".kpi .v")].every(v => v.textContent.trim()));
+        t.ok("quote bar omits 開盤, 最高, 最低 tiles",
+          !tileText(doc, "開盤") && !tileText(doc, "最高") && !tileText(doc, "最低"));
 
         t.eq("加權指數 tile shows the latest close", tileText(doc, "加權指數").v, fmt(last.close, 2));
-        const prevClose = D[D.length - 2].close;
-        for (const [label, k] of [["開盤", "open"], ["最高", "high"], ["最低", "low"]]) {
-          const x = tileText(doc, label);
-          t.ok(`${label} shows the day's ${k}, coloured against the previous close`, x.v === fmt(last[k], 2) &&
-            x.cls.includes(last[k] > prevClose ? "pos" : last[k] < prevClose ? "neg" : ""), `${x.v} ${x.cls}`);
-        }
         const fx = tileText(doc, "外資");
         t.eq("外資 tile shows the latest net", fx.v, (last.foreignNetYi > 0 ? "+" : "") + fmt(last.foreignNetYi, 1) + " 億");
         t.ok("外資 tile is coloured by sign", fx.cls.includes(last.foreignNetYi >= 0 ? "pos" : "neg"), fx.cls);
@@ -613,15 +613,40 @@ module.exports = {
           ["9103", "全額股", 15, -2.0, -100, 0, 0, 0, 1]
         ]
       };
+      const pulseMock = {
+        date: last.date,
+        breadth: {
+          total: 1929, up: 526, down: 1253, flat: 150, limitUp: 36, limitDown: 27, medianPct: -0.69,
+          bins: [
+            { label: "<-9%", count: 30 }, { label: "-9~-6%", count: 52 }, { label: "-6~-3%", count: 176 },
+            { label: "-3~0%", count: 995 }, { label: "0%", count: 150 }, { label: "0~3%", count: 411 },
+            { label: "3~6%", count: 57 }, { label: "6~9%", count: 20 }, { label: ">9%", count: 38 }
+          ],
+          twse: { total: 1075, up: 260, down: 738, flat: 77, limitUp: 16, limitDown: 7, medianPct: -0.76 },
+          tpex: { total: 854, up: 266, down: 515, flat: 73, limitUp: 20, limitDown: 20, medianPct: -0.55 }
+        }
+      };
       const { dom, doc, window, errors } = await boot(asJs(META, enriched), "",
-        `window.SCREENER=${JSON.stringify(scPulse)};`);
+        `window.SCREENER=${JSON.stringify(scPulse)};`, null, 1200,
+        `window.MARKET_PULSE=${JSON.stringify(pulseMock)};`);
       try {
-        t.eq("R2-R4: KPI group counts stay [6, 4, 3, 2]",
+        t.eq("R2-R4: KPI group counts are [4, 4, 3, 2] with TPEx moved into quote bar",
           ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length),
-          [6, 4, 3, 2]);
+          [4, 4, 3, 2]);
+        const tpTile = tileText(doc, "櫃買指數 · TPEx");
+        t.ok("R4: TPEx tile sits in top quote bar with close, turnover and tpex.html link",
+          tpTile && tpTile.v.includes("264.20") && tpTile.n.includes("成交 981 億") &&
+          !!doc.querySelector('#t-index a[href="tpex.html"]'),
+          tpTile && `${tpTile.v} | ${tpTile.n}`);
+        const groupOrder = [...doc.querySelectorAll(".groups > section")].map(s => s.id || s.className);
+        t.ok("layout: sidebar places 上市櫃漲跌廣度 first (above 三大法人) and 借券賣出與當沖 after 期貨多空",
+          groupOrder[0] === "g-breadth" &&
+          groupOrder.indexOf("g-credit") > groupOrder.findIndex(x => x.includes("g-fut")) &&
+          groupOrder.indexOf("g-disposal") > groupOrder.indexOf("g-credit"),
+          groupOrder.join(", "));
         const dealerSub = tileText(doc, "自營商").n;
-        t.ok("R3: 自營商 tile subtext includes 自行 and 避險",
-          dealerSub.includes("自行 +12.5 億") && dealerSub.includes("避險 -6.2 億"), dealerSub);
+        t.ok("自營商 tile on index.html stays concise without 自行/避險 split",
+          !dealerSub.includes("自行") && !dealerSub.includes("避險"), dealerSub);
         const marginSub = tileText(doc, "融資餘額（排除 ETF）").n;
         t.ok("R2: 融資餘額 tile subtext includes 融券張數 and change",
           marginSub.includes("融券") && marginSub.includes("+1,500"), marginSub);
@@ -635,13 +660,17 @@ module.exports = {
         const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
         t.eq("R2-R4: MarketChart keeps 8 grids and 12 series",
           [chart.getOption().grid.length, chart.getOption().series.length], [8, 12]);
-        doc.querySelector("#seg-desk button[data-v='dealerProp']").click();
-        t.eq("R3: #seg-desk dealerProp switches daily flow series",
-          chart.getOption().series[2].name, "自營自行買賣超");
-        doc.querySelector("#seg-desk button[data-v='dealerHedge']").click();
-        t.eq("R3: #seg-desk dealerHedge switches daily flow series",
-          chart.getOption().series[2].name, "自營避險買賣超");
-        doc.querySelector("#seg-desk button[data-v='foreign']").click();
+        t.ok("#seg-desk on index.html omits 自行/避險 buttons (kept in market.html#flows)",
+          !doc.querySelector("#seg-desk button[data-v='dealerProp']") &&
+          !doc.querySelector("#seg-desk button[data-v='dealerHedge']"));
+        const tipHtml = chart.getOption().tooltip[0].formatter([{ dataIndex: enriched.length - 1 }]);
+        t.ok("chart tooltip on index.html stays concise without extra credit/TPEx/other-desk rows",
+          tipHtml.includes("外資台指期淨未平倉") &&
+          !tipHtml.includes("投信台指期淨未平倉") &&
+          !tipHtml.includes("自營商台指期淨未平倉") &&
+          !tipHtml.includes("自營自行") && !tipHtml.includes("自營避險") &&
+          !tipHtml.includes("融券餘額") && !tipHtml.includes("借券賣出餘額") &&
+          !tipHtml.includes("當沖比") && !tipHtml.includes("櫃買指數"));
 
         const futSeg = doc.getElementById("seg-fut-desk");
         t.ok("R3: #seg-fut-desk reveals when trust/dealer OI exists", !futSeg.hidden);
@@ -658,25 +687,33 @@ module.exports = {
           futOpt.series[7].data[enriched.length - 1] === -4200);
         futSeg.querySelector("button[data-v='foreign']").click();
 
-        const pulse = doc.getElementById("t-pulse");
-        const links = [...pulse.querySelectorAll("a.pulse-item")].map(a => a.getAttribute("href"));
-        t.ok("R4/R1: #t-pulse renders 4 summary links when R1-R4 fields exist",
-          !pulse.hidden && links.length === 4 &&
-          links.includes("market.html#tpex") && links.includes("market.html#breadth") &&
-          links.includes("market.html#credit") && links.includes("market.html#disposal"),
-          links.join(", "));
-        t.ok("R4/R1: #t-pulse shows TPEx close, breadth counts, SBL/day-trade, and disposal counts",
-          pulse.textContent.includes("264.20") &&
-          pulse.textContent.includes("漲 920 / 跌 710") &&
-          pulse.textContent.includes("當沖 33.4%") &&
-          pulse.textContent.includes("明日預警 1") &&
-          pulse.textContent.includes("即將出關 2") &&
-          pulse.textContent.includes("全額交割 1"),
-          pulse.textContent);
+        const gBreadth = doc.getElementById("g-breadth");
+        const gCredit = doc.getElementById("g-credit");
+        const gDisposal = doc.getElementById("g-disposal");
+        t.ok("R4/R2/R1: sidebar groups render breadth, SBL/day-trade, and disposal counts",
+          !gBreadth.hidden && !gCredit.hidden && !gDisposal.hidden &&
+          gBreadth.textContent.includes("漲 920 / 跌 710") &&
+          gCredit.textContent.includes("當沖 33.4%") &&
+          gDisposal.textContent.includes("明日預警 1") &&
+          gDisposal.textContent.includes("即將出關 2") &&
+          gDisposal.textContent.includes("全額交割 1"),
+          [gBreadth.textContent, gCredit.textContent, gDisposal.textContent].join(" | "));
+        t.eq("breadth sidebar link points to #breadth-wrap when distribution section is present",
+          doc.getElementById("breadth-more").getAttribute("href"), "#breadth-wrap");
+
+        const bw = doc.getElementById("breadth-wrap");
+        const bChart = window.echarts.getInstanceByDom(doc.getElementById("breadth-chart"));
+        t.ok("R4: #breadth-wrap renders 4 KPIs, 9-bin bar chart, and TWSE/TPEx split cards on index.html",
+          !bw.hidden &&
+          doc.querySelectorAll("#breadth-kpis .kpi").length === 4 &&
+          doc.querySelectorAll("#breadth-split .split-card").length === 2 &&
+          doc.getElementById("breadth-split").textContent.includes("上市普通股（TWSE）") &&
+          doc.getElementById("breadth-split").textContent.includes("上櫃普通股（TPEx）") &&
+          !!bChart && bChart.getOption().series[0].data.length === 9);
         t.eq("R2-R4: zero errors", errors, []);
       } finally { dom.window.close(); }
 
-      // Optimized home page: SCREENER_FOCUS.disposalSummary drives disposal pulse card & hides when viewing earlier dates
+      // Optimized home page: SCREENER_FOCUS.disposalSummary drives disposal sidebar card & hides when viewing earlier dates
       const focusJs = `window.SCREENER_FOCUS=${JSON.stringify({
         date: last.date, up: 2, down: 1, flat: 0,
         lists: { fBuy: [], fSell: [], tBuy: [], tSell: [] },
@@ -684,19 +721,21 @@ module.exports = {
       })};`;
       const optDom = await boot(asJs(META, enriched), "", focusJs);
       try {
-        const pulse = optDom.doc.getElementById("t-pulse");
-        const dispCard = () => pulse.querySelector('a[href="market.html#disposal"]');
-        t.ok("SCREENER_FOCUS: renders disposal pulse card without full SCREENER",
-          !pulse.hidden && dispCard() &&
-          dispCard().textContent.includes("明日預警 3") &&
-          dispCard().textContent.includes("即將出關 2") &&
-          dispCard().textContent.includes("全額交割 1"));
+        const gDisp = optDom.doc.getElementById("g-disposal");
+        t.ok("SCREENER_FOCUS: renders disposal sidebar group without full SCREENER",
+          !gDisp.hidden &&
+          gDisp.textContent.includes("明日預警 3") &&
+          gDisp.textContent.includes("即將出關 2") &&
+          gDisp.textContent.includes("全額交割 1"));
+        t.ok("without MARKET_PULSE, #breadth-wrap and #breadth-more link stay hidden",
+          optDom.doc.getElementById("breadth-wrap").hidden &&
+          optDom.doc.getElementById("breadth-more").hidden);
         optDom.doc.getElementById("d-prev").click();
-        t.ok("SCREENER_FOCUS: hides disposal pulse card when ds.date > latestDate (historical view)",
-          !dispCard());
+        t.ok("SCREENER_FOCUS: hides disposal sidebar group when ds.date > latestDate (historical view)",
+          gDisp.hidden);
         optDom.doc.getElementById("d-latest").click();
-        t.ok("SCREENER_FOCUS: restores disposal pulse card when returning to latest session",
-          !!dispCard());
+        t.ok("SCREENER_FOCUS: restores disposal sidebar group when returning to latest session",
+          !gDisp.hidden);
         t.eq("SCREENER_FOCUS: zero errors", optDom.errors, []);
       } finally { optDom.dom.window.close(); }
 
@@ -710,11 +749,15 @@ module.exports = {
       }));
       const leg = await boot(asJs(META, legacy));
       try {
-        t.ok("legacy fallback: #t-pulse and #seg-fut-desk stay hidden",
-          leg.doc.getElementById("t-pulse").hidden && leg.doc.getElementById("seg-fut-desk").hidden);
-        t.eq("legacy fallback: KPI counts stay [6, 4, 3, 2]",
+        t.ok("legacy fallback: #g-breadth, #g-credit, #g-disposal, #breadth-wrap and #seg-fut-desk stay hidden",
+          leg.doc.getElementById("g-breadth").hidden &&
+          leg.doc.getElementById("g-credit").hidden &&
+          leg.doc.getElementById("g-disposal").hidden &&
+          leg.doc.getElementById("breadth-wrap").hidden &&
+          leg.doc.getElementById("seg-fut-desk").hidden);
+        t.eq("legacy fallback: KPI counts are [3, 4, 3, 2]",
           ["t-index", "t-flow", "t-margin", "t-fut"].map(id => leg.doc.querySelectorAll(`#${id} .kpi`).length),
-          [6, 4, 3, 2]);
+          [3, 4, 3, 2]);
         const legChart = leg.window.echarts.getInstanceByDom(leg.doc.getElementById("chart"));
         const legOpt = legChart.getOption();
         t.eq("legacy fallback: chart keeps 8 grids, 12 series, and 外資台指期 title",

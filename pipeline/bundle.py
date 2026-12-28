@@ -73,6 +73,7 @@ def echarts_source(url):
 # bundle name; the daily dashboard gets its own.
 PAGES = [("index.html", "taiex-today-standalone.html"),
          ("market.html", "taiex-market-standalone.html"),
+         ("tpex.html", "taiex-tpex-standalone.html"),
          ("drawdown.html", "taiex-atlas-standalone.html")]
 
 

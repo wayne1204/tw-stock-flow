@@ -25,7 +25,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  * to svg, and a canvas/layout stub prepended so it runs before any page
  * script — including the one that calls echarts.init().
  */
-function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html", marginCallJs = "", screenerJs = "") {
+function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html", marginCallJs = "", screenerJs = "", pulseJs = "") {
   let html = read(page);
 
   // ECharts measures text via canvas even under the SVG renderer, and jsdom
@@ -61,7 +61,7 @@ function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html",
     // jsdom has no scrolling; the overlay click handler scrolls its row into view.
     Element.prototype.scrollIntoView = function(){};
 
-    var SIZES = { chart: {w:1400, h:900}, overlay: {w:1400, h:340}, 'us-chart': {w:1400, h:380} };
+    var SIZES = { chart: {w:1400, h:900}, overlay: {w:1400, h:340}, 'us-chart': {w:1400, h:380}, 'breadth-chart': {w:1200, h:300} };
     var sizeOf = function(el){
       return (SIZES[el.id] && visible(el)) ? SIZES[el.id] : {w:0, h:0};
     };
@@ -80,8 +80,13 @@ function buildHtml(dataJs = read("data/taiex-daily.js"), page = "drawdown.html",
   </script>`;
   html = html.replace("<title>", CANVAS_STUB + "<title>");
 
-  // index.html's optional per-stock tally and screener highlights: the caller's copy, else none.
-  return inlinePage(html, { "data/taiex-daily.js": dataJs, "data/margin-call.js": marginCallJs, "data/screener.js": screenerJs });
+  // index.html's optional per-stock tally, screener highlights and market pulse: the caller's copy, else none.
+  return inlinePage(html, {
+    "data/taiex-daily.js": dataJs,
+    "data/margin-call.js": marginCallJs,
+    "data/screener.js": screenerJs,
+    "data/market-pulse.js": pulseJs
+  });
 }
 
 /** Read echarts' dataZoom range in whichever shape it happens to report. */

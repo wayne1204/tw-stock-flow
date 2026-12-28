@@ -13,7 +13,7 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..", "..");
 const read = p => fs.readFileSync(path.join(ROOT, p), "utf8");
 const count = (s, needle) => s.split(needle).length - 1;
-const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "tpex.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 const TABS = ["index.html", "market.html", "stock.html", "screener.html", "backtest.html"];
 
 module.exports = {
@@ -100,10 +100,10 @@ module.exports = {
       run.includes("files+=(data/margin-call.js)"));
     t.ok("run.sh deploys the market-pulse summary once it is built",
       run.includes("files+=(data/market-pulse.js)"));
-    t.ok("run.sh deploys js/watchlist.js and js/market.js",
-      listed.includes("js/watchlist.js") && listed.includes("js/market.js"));
+    t.ok("run.sh deploys js/watchlist.js, js/market.js and js/tpex.js",
+      listed.includes("js/watchlist.js") && listed.includes("js/market.js") && listed.includes("js/tpex.js"));
     t.ok("run.sh stamps every staged page",
-      run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/market.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"'));
+      run.includes('s|<!--DEPLOYED-->|$stamp|" "$STAGE/index.html" "$STAGE/market.html" "$STAGE/tpex.html" "$STAGE/drawdown.html" "$STAGE/stock.html" "$STAGE/screener.html" "$STAGE/backtest.html"'));
     t.ok("run.sh puts the package.json version in the stamp",
       run.includes("package.json") && run.includes("${version:+v$version · }"));
     for (const page of PAGES) {

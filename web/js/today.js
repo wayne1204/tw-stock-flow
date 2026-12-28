@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler } = window.TWF;
+  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, alpha, isNarrow } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   const rows = window.TAIEX_DATA;
@@ -53,8 +53,9 @@
     const v = f(rows[hit.i-1]);
     return has(v) ? v : null;
   };
-  const tile = (k, v, n, c='') =>
-    `<div class="kpi"><div class="k">${k}</div>` +
+  const tile = (k, v, n, c='', extraCls='') =>
+    `<div class="kpi${extraCls ? ' ' + extraCls : ''}">` +
+    (k ? `<div class="k">${k}</div>` : '') +
     `<div class="v num ${c}">${v}</div><div class="n num">${n||''}</div></div>`;
 
   const desks = [
@@ -93,14 +94,23 @@
     for(let i=0;i<=at;i++){ const r = rows[i];
       if(has(r.close) && r.close > peak){ peak = r.close; peakAt = r.date; } }
     const dd = c && peak > 0 ? (c.v - peak) / peak * 100 : null;
+    const tp = lastOf('tpexClose'), ptp = prev(tp, r=>r.tpexClose);
+    const tpChg = tp && ptp !== null ? tp.v - ptp : null;
+    const tpChgPct = tpChg !== null && ptp ? tpChg / ptp * 100 : null;
+    const tpTurn = lastOf('tpexTurnoverYi');
+    const tpTile = tp ? (() => {
+      const tpTurnLag = tpTurn && tpTurn.r.date !== tp.r.date ? ` (${fd(tpTurn.r.date).slice(5)})` : '';
+      const tpVal = nf(tp.v, 2) + (tpChg !== null
+        ? `<span class="sub-chg ${cls(tpChg)}">${sgn(tpChg, 2)} (${sgn(tpChgPct, 2)}%)</span>` : '');
+      const tpSub = (tpTurn ? `成交 ${yi(tpTurn.v, 0)}${tpTurnLag} · ` : '') +
+        `<a href="tpex.html">詳細 →</a>` + lag(tp);
+      return tile('櫃買指數 · TPEx', tpVal, tpSub, '', 'kpi-tpex');
+    })() : null;
+
     document.getElementById('t-index').innerHTML = [
       tile('加權指數', c ? nf(c.v,2) : '—',
         chg===null ? '' : `<span class="${cls(chg)}">${sgn(chg,2)}（${sgn(chgPct,2)}%）</span>`),
-      // Red above the previous close, green below it, as quote screens do
-      ...[['開盤','open'],['最高','high'],['最低','low']].map(([label, k])=>{
-        const v = c ? c.r[k] : null;
-        return tile(label, has(v) ? nf(v,2) : '—', '', has(v) && pc!==null ? cls(v-pc) : '');
-      }),
+      ...(tpTile ? [tpTile] : []),
       tile('成交金額', t ? yi(t.v,0) : '—',
         (avg5 ? `前 5 日均 ${nf(avg5,0)} 億 · <span class="${cls(t.v-avg5)}">${sgn((t.v/avg5-1)*100,1)}%</span>` : '') + lag(t)),
       tile('距收盤歷史高點', dd===null ? '—' : (dd===0 ? '創新高' : sgn(dd,2)+'%'),
@@ -111,12 +121,7 @@
     document.getElementById('t-flow').innerHTML = desks.map(([label, f])=>{
       const h = lastOf(f);
       const s5 = h ? sumBack(f, h.i, 5) : null;
-      let sub = (s5===null ? '' : `近 5 日 <span class="${cls(s5)}">${sgnYi(s5,0)}</span>`);
-      if(label === '自營商' && h && (has(h.r.dealerPropNetYi) || has(h.r.dealerHedgeNetYi))){
-        const dp = h.r.dealerPropNetYi, dh = h.r.dealerHedgeNetYi;
-        sub += (sub ? ' · ' : '') +
-          `自行 <span class="${cls(dp)}">${sgnYi(dp,1)}</span> / 避險 <span class="${cls(dh)}">${sgnYi(dh,1)}</span>`;
-      }
+      const sub = (s5===null ? '' : `近 5 日 <span class="${cls(s5)}">${sgnYi(s5,0)}</span>`);
       return tile(label, h ? sgnYi(h.v,1) : '—', sub + lag(h), h ? cls(h.v) : '');
     }).join('');
 
@@ -170,44 +175,48 @@
         (back ? `自 ${fd(back.date)}` : '') + futPeers, cls(f20))
     ].join('');
 
-    // ── 市場脈動摘要（TPEx / 廣度 / 借券當沖 / 處置預警）
-    const pulseEl = document.getElementById('t-pulse');
-    if(pulseEl){
-      const pulseCards = [];
-      const tp = lastOf('tpexClose'), ptp = prev(tp, r=>r.tpexClose);
-      const tpChg = tp && ptp !== null ? tp.v - ptp : null;
-      const tpChgPct = tpChg !== null && ptp ? tpChg / ptp * 100 : null;
-      const tpTurn = lastOf('tpexTurnoverYi');
-      if(tp){
-        const tpTurnLag = tpTurn && tpTurn.r.date !== tp.r.date ? ` (${fd(tpTurn.r.date).slice(5)})` : '';
-        pulseCards.push(
-          `<a class="pulse-item" href="market.html#tpex">` +
-          `<div class="k"><span>櫃買指數 · TPEx</span><span>詳細 →</span></div>` +
-          `<div class="v ${cls(tpChg)}">${nf(tp.v,2)}${tpChg !== null ? ` <span style="font-size:13px">${sgn(tpChg,2)} (${sgn(tpChgPct,2)}%)</span>` : ''}</div>` +
-          `<div class="n">${tpTurn ? `成交 ${yi(tpTurn.v,0)}${tpTurnLag}` : ''}${lag(tp)}</div></a>`);
-      }
-      const br = lastOf(r => has(r.advancing) ? r : null);
+    // ── 上市櫃漲跌廣度（右側欄頂部）
+    const gBreadth = document.getElementById('g-breadth');
+    const tBreadth = document.getElementById('t-breadth');
+    const br = lastOf(r => has(r.advancing) ? r : null);
+    if(gBreadth && tBreadth){
       if(br){
         const r = br.r;
-        pulseCards.push(
-          `<a class="pulse-item" href="market.html#breadth">` +
-          `<div class="k"><span>上市櫃漲跌廣度</span><span>分布 →</span></div>` +
-          `<div class="v"><span class="pos">漲 ${nf(r.advancing,0)}</span> / <span class="neg">跌 ${nf(r.declining,0)}</span></div>` +
-          `<div class="n">平 ${nf(r.flat,0)} · 漲停 ${nf(r.limitUp,0)} / 跌停 ${nf(r.limitDown,0)} · 中位數 <span class="${cls(r.medianChgPct)}">${sgn(r.medianChgPct,2)}%</span>${lag(br)}</div></a>`);
+        tBreadth.innerHTML = tile('',
+          `<span class="pos">漲 ${nf(r.advancing,0)}</span> / <span class="neg">跌 ${nf(r.declining,0)}</span>`,
+          `平 ${nf(r.flat,0)} · 漲停 ${nf(r.limitUp,0)} / 跌停 ${nf(r.limitDown,0)} · 中位數 <span class="${cls(r.medianChgPct)}">${sgn(r.medianChgPct,2)}%</span>${lag(br)}`);
+        gBreadth.hidden = false;
+      }else{
+        gBreadth.hidden = true;
+        tBreadth.innerHTML = '';
       }
-      const dt = lastOf('dayTradePct'), tpDt = lastOf('tpexDayTradePct');
-      const sbl = lastOf('sblShortBalanceLots'), sblSell = lastOf('sblShortSellLots');
+    }
+
+    // ── 借券賣出與當沖（右側欄底部）
+    const gCredit = document.getElementById('g-credit');
+    const tCredit = document.getElementById('t-credit');
+    const dt = lastOf('dayTradePct'), tpDt = lastOf('tpexDayTradePct');
+    const sbl = lastOf('sblShortBalanceLots'), sblSell = lastOf('sblShortSellLots');
+    if(gCredit && tCredit){
       if(dt || sbl){
         const crRef = (dt || sbl).r.date;
         const tpDtLag = tpDt && tpDt.r.date !== crRef ? ` · ${fd(tpDt.r.date).slice(5)}` : '';
         const sblLag = sbl && sbl.r.date !== crRef ? ` (${fd(sbl.r.date).slice(5)})` : '';
         const sblSellLag = sblSell && sblSell.r.date !== (sbl ? sbl.r.date : crRef) ? ` (${fd(sblSell.r.date).slice(5)})` : '';
-        pulseCards.push(
-          `<a class="pulse-item" href="market.html#credit">` +
-          `<div class="k"><span>借券賣出與當沖</span><span>信用明細 →</span></div>` +
-          `<div class="v">${dt ? `當沖 ${nf(dt.v,1)}%` : nf(sbl.v,0)+' 張'}${tpDt ? ` <span style="font-size:13px;color:var(--ink-3)">(櫃買 ${nf(tpDt.v,1)}%${tpDtLag})</span>` : ''}</div>` +
-          `<div class="n">${sbl ? `借券餘額 ${nf(sbl.v,0)} 張${sblLag}` : ''}${sblSell ? ` · 當日賣出 ${nf(sblSell.v,0)} 張${sblSellLag}` : ''}${lag(dt || sbl)}</div></a>`);
+        tCredit.innerHTML = tile('',
+          `${dt ? `當沖 ${nf(dt.v,1)}%` : nf(sbl.v,0)+' 張'}${tpDt ? paren(`櫃買 ${nf(tpDt.v,1)}%${tpDtLag}`) : ''}`,
+          `${sbl ? `借券餘額 ${nf(sbl.v,0)} 張${sblLag}` : ''}${sblSell ? ` · 當日賣出 ${nf(sblSell.v,0)} 張${sblSellLag}` : ''}${lag(dt || sbl)}`);
+        gCredit.hidden = false;
+      }else{
+        gCredit.hidden = true;
+        tCredit.innerHTML = '';
       }
+    }
+
+    // ── 注意處置預警（右側欄底部）
+    const gDisp = document.getElementById('g-disposal');
+    const tDisp = document.getElementById('t-disposal');
+    if(gDisp && tDisp){
       let ds = window.SCREENER_FOCUS && window.SCREENER_FOCUS.disposalSummary;
       if(!ds){
         const sc = window.SCREENER;
@@ -227,18 +236,112 @@
           }
         }
       }
-      if(ds && (!ds.date || !latestDate || ds.date <= latestDate)){
-        pulseCards.push(
-          `<a class="pulse-item" href="market.html#disposal">` +
-          `<div class="k"><span>注意處置預警</span><span>名單 →</span></div>` +
-          `<div class="v" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">` +
-          `<span class="${ds.warnN ? 'status-bdg warn-dispose' : ''}">明日預警 ${nf(ds.warnN,0)}</span>` +
-          `<span class="${ds.exitN ? 'status-bdg exit-soon' : ''}">即將出關 ${nf(ds.exitN,0)}</span></div>` +
-          `<div class="n">全額交割 ${nf(ds.fdN,0)} 檔${ds.date ? ` · 資料日 ${fd(ds.date).slice(5)}` : ''}</div></a>`);
+      if(!ds && window.MARKET_PULSE && window.MARKET_PULSE.disposal){
+        const dp = window.MARKET_PULSE.disposal;
+        const warnN = Array.isArray(dp.warnTomorrow) ? dp.warnTomorrow.length : 0;
+        const exitN = Array.isArray(dp.activePunish)
+          ? dp.activePunish.filter(x => has(x.daysLeft) && x.daysLeft >= 0 && x.daysLeft <= 3 && !x.hasNextPunish).length : 0;
+        const fdN = Array.isArray(dp.fullDelivery) ? dp.fullDelivery.length : 0;
+        ds = { date: window.MARKET_PULSE.date || null, warnN, exitN, fdN };
       }
-      pulseEl.hidden = pulseCards.length === 0;
-      pulseEl.innerHTML = pulseCards.join('');
+      if(ds && (!ds.date || !latestDate || ds.date <= latestDate)){
+        tDisp.innerHTML = tile('',
+          `<span class="v-badges"><span class="${ds.warnN ? 'status-bdg warn-dispose' : ''}">明日預警 ${nf(ds.warnN,0)}</span>` +
+          `<span class="${ds.exitN ? 'status-bdg exit-soon' : ''}">即將出關 ${nf(ds.exitN,0)}</span></span>`,
+          `全額交割 ${nf(ds.fdN,0)} 檔${ds.date ? ` · 資料日 ${fd(ds.date).slice(5)}` : ''}`);
+        gDisp.hidden = false;
+      }else{
+        gDisp.hidden = true;
+        tDisp.innerHTML = '';
+      }
     }
+  }
+
+  // ── Full-market return distribution (optional, from data/market-pulse.js) ──
+  let breadthChart = null;
+  function drawBreadthChart(){
+    const pulse = window.MARKET_PULSE;
+    const b = pulse && pulse.breadth;
+    const el = document.getElementById('breadth-chart');
+    if(!b || !Array.isArray(b.bins) || !el || !window.echarts) return;
+    if(!breadthChart) breadthChart = window.echarts.init(el, null, { renderer: 'canvas' });
+    const C = window.TWF.COLORS;
+    const narrow = isNarrow();
+    const labels = b.bins.map(x => String(x.label || ''));
+    const data = b.bins.map(x => {
+      const lbl = String(x.label || '');
+      const color = lbl.startsWith('-') || lbl.startsWith('<') ? C.down
+        : lbl === '0%' ? C.ink4 : C.up;
+      return { value: x.count, itemStyle: { color } };
+    });
+    breadthChart.setOption({
+      backgroundColor: 'transparent',
+      animation: false,
+      textStyle: { fontFamily: 'Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif' },
+      grid: { left: narrow ? 44 : 56, right: 16, top: 24, bottom: narrow ? 46 : 32 },
+      xAxis: {
+        type: 'category', data: labels,
+        axisLine: { lineStyle: { color: C.line } }, axisTick: { show: false },
+        axisLabel: { color: C.ink2, fontSize: narrow ? 11 : 12, interval: 0, rotate: narrow ? 30 : 0 }
+      },
+      yAxis: {
+        type: 'value', splitNumber: 4,
+        axisLine: { show: false }, axisTick: { show: false },
+        splitLine: { lineStyle: { color: C.line2 } },
+        axisLabel: { color: C.ink3, fontSize: narrow ? 11 : 12 }
+      },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: alpha(C.surface, 0.97),
+        borderColor: C.line, borderWidth: 1, confine: true,
+        textStyle: { color: C.ink, fontSize: narrow ? 11.5 : 12.5 },
+        formatter: p => `${esc(p.name)}：<b>${nf(p.value, 0)}</b> 檔`
+      },
+      series: [{
+        type: 'bar', data, barMaxWidth: 44,
+        label: { show: true, position: 'top', color: C.ink2, fontSize: narrow ? 11 : 12, formatter: '{c}' }
+      }]
+    }, { notMerge: true });
+    breadthChart.resize();
+  }
+
+  function renderBreadthSection(){
+    const wrap = document.getElementById('breadth-wrap');
+    const pulse = window.MARKET_PULSE;
+    const b = pulse && pulse.breadth;
+    const more = document.getElementById('breadth-more');
+    if(!wrap || !b){
+      if(wrap) wrap.hidden = true;
+      if(more){ more.hidden = true; }
+      return;
+    }
+    wrap.hidden = false;
+    if(more){ more.hidden = false; more.setAttribute('href', '#breadth-wrap'); more.textContent = '分布 ↓'; }
+    const noteEl = document.getElementById('breadth-note');
+    if(noteEl) noteEl.textContent = pulse.date ? `資料日 ${fd(pulse.date)} · 普通股（不含 ETF）` : '';
+    document.getElementById('breadth-kpis').innerHTML = [
+      tile('統計家數', has(b.total) ? nf(b.total, 0) + ' 檔' : '—',
+        `平盤 ${has(b.flat) ? nf(b.flat, 0) : '—'} 檔`),
+      tile('上漲家數', has(b.up) ? nf(b.up, 0) + ' 檔' : '—',
+        has(b.limitUp) ? `漲停 ${nf(b.limitUp, 0)} 檔` : '', 'pos'),
+      tile('下跌家數', has(b.down) ? nf(b.down, 0) + ' 檔' : '—',
+        has(b.limitDown) ? `跌停 ${nf(b.limitDown, 0)} 檔` : '', 'neg'),
+      tile('漲跌幅中位數', has(b.medianPct) ? sgn(b.medianPct, 2) + '%' : '—',
+        '全市場等權分布', has(b.medianPct) ? cls(b.medianPct) : '')
+    ].join('');
+    const splitCard = (title, s) => {
+      if(!s) return '';
+      return `<div class="split-card"><h3>${esc(title)}</h3><div class="split-stats">` +
+        `<span><b>總家數</b>${has(s.total) ? nf(s.total, 0) : '—'}</span>` +
+        `<span class="pos"><b>漲</b>${has(s.up) ? nf(s.up, 0) : '—'}（漲停 ${has(s.limitUp) ? nf(s.limitUp, 0) : '—'}）</span>` +
+        `<span class="neg"><b>跌</b>${has(s.down) ? nf(s.down, 0) : '—'}（跌停 ${has(s.limitDown) ? nf(s.limitDown, 0) : '—'}）</span>` +
+        `<span><b>平</b>${has(s.flat) ? nf(s.flat, 0) : '—'}</span>` +
+        `<span><b>中位數</b><span class="${cls(s.medianPct)}">${has(s.medianPct) ? sgn(s.medianPct, 2) + '%' : '—'}</span></span>` +
+        `</div></div>`;
+    };
+    document.getElementById('breadth-split').innerHTML =
+      splitCard('上市普通股（TWSE）', b.twse) + splitCard('上櫃普通股（TPEx）', b.tpex);
+    drawBreadthChart();
   }
 
   const [dPick, dPrev, dNext, dLatest] = ['d-pick', 'd-prev', 'd-next', 'd-latest'].map(id => document.getElementById(id));
@@ -284,6 +387,7 @@
   // and a hidden one measures 0x0.
   document.getElementById('app').hidden = false;
   renderTiles();
+  renderBreadthSection();
   renderFocus();
 
   // Picking a session (date box, its buttons, or a click on the chart) reads
@@ -334,12 +438,15 @@
     mc.chart.on('dataZoom', () => setRangeBtn(null));
     setMonths();
     mc.render();
-    requestAnimationFrame(()=>mc.chart.resize());
+    drawBreadthChart();
+    requestAnimationFrame(()=>{ mc.chart.resize(); if(breadthChart) breadthChart.resize(); });
   });
+  window.addEventListener('resize', () => { if(breadthChart) breadthChart.resize(); });
 
   window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{
     renderTiles();
     if(mc) mc.render();
+    drawBreadthChart();
     if(window.USMarket) window.USMarket.redraw();
   });
 })();

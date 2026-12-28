@@ -21,7 +21,7 @@ const { conditions } = require("../../pipeline/conditions.js");
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ROOT = path.join(__dirname, "..", "..");
-const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "tpex.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 
 function sessions(n) {
   const out = [];
@@ -164,7 +164,7 @@ function snapshot({ window, doc }) {
   body.querySelectorAll("script,canvas").forEach(e => e.remove());
   const markup = body.innerHTML.replace(/ _echarts_instance_="[^"]*"/g, "");
   const charts = !window.echarts ? [] : ["chart", "c-cond", "overlay", "br-track-chart",
-    "tpex-chart", "breadth-chart", "sectors-chart", "credit-chart", "dealer-chart", "taifex-chart"].map(id => {
+    "tpex-chart", "breadth-chart", "sectors-chart", "heatmap-chart", "credit-chart", "dealer-chart", "taifex-chart"].map(id => {
     const el = doc.getElementById(id), c = el && window.echarts.getInstanceByDom(el);
     return c ? JSON.stringify(c.getOption()) : null;
   });
@@ -243,9 +243,13 @@ module.exports = {
       const TRIPS = [
         ["index.html", "", [["opens"], ["weekly", click('#seg-period [data-v="W"]')], ["3 years", click('#seg-range [data-v="36"]')],
           ["light theme", click("#btn-theme")]]],
-        ["market.html", "", [["opens"], ["sectors", click("#tab-sectors")], ["movers", click("#tab-movers")],
+        ["market.html", "", [["opens"],
+          ["sector detail", click("#sectors-table tbody tr[data-sector] .sector-btn")],
+          ["heatmap", click("#tab-heatmap")],
+          ["movers", click("#tab-movers")],
           ["credit", click("#tab-credit")], ["flows", click("#tab-flows")], ["disposal", click("#tab-disposal")],
           ["light theme", click("#btn-theme")]]],
+        ["tpex.html", "", [["opens"], ["1Y", click('#seg-tpex-range [data-v="12"]')], ["light theme", click("#btn-theme")]]],
         ["drawdown.html", "", [["opens"], ["excluding ETFs", click('#seg-etf [data-v="excl"]')]]],
         ["stock.html", "", [["opens"], ["weekly", click('#seg-kperiod [data-v="W"]')], ["day before", click("#d-prev")],
           ["amounts", click('#seg-unit [data-v="amt"]')], ["a broker", click("#brokers [data-broker]")], ["light theme", click("#btn-theme")]]],
@@ -377,7 +381,7 @@ module.exports = {
         t.ok("and draws it when ECharts arrives", !!c && c.getOption().series[0].data.length === 30 && status.hidden && !p.errors.length, p.errors[0] || "drawn");
         p.window.close();
       }
-      for (const [page, sel] of [["index.html", "#t-index .kpi"], ["stock.html", "#kpis .kpi"], ["backtest.html", "#cond-tiles .tile"]]) {
+      for (const [page, sel] of [["index.html", "#t-index .kpi"], ["tpex.html", "#tpex-kpis .kpi"], ["stock.html", "#kpis .kpi"], ["backtest.html", "#cond-tiles .tile"]]) {
         const p = start(fast, page, { noCharts: true });
         await quiet(p);
         p.doc.getElementById("btn-theme").click();

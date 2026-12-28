@@ -550,14 +550,35 @@
     setTimeout(() => URL.revokeObjectURL(url), 0);
   });
 
+  function applySector(raw){
+    let name;
+    try { name = decodeURIComponent(raw).trim(); } catch { name = raw.trim(); }
+    if(!name || !sectorSel) return false;
+    const exists = [...sectorSel.options].some(o => o.value === name);
+    if(!exists) return false;
+    state.sector = name;
+    sectorSel.value = name;
+    state.preset = null;
+    state.codes = null;
+    state.key = 'chgPct'; state.dir = -1;
+    state.minValue = 0; state.shown = PAGE;
+    document.querySelectorAll('#seg-value button').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === '0')));
+    document.querySelectorAll('#presets [data-preset]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    render();
+    return true;
+  }
+
   function applyHash(raw){
     if(raw.startsWith('codes=')) return applyCodes(raw.slice(6));
+    if(raw.startsWith('sector=')) return applySector(raw.slice(7));
     if(PRESET[raw]){ applyPreset(raw, false); return true; }
     return false;
   }
   window.addEventListener('hashchange', () => {
     const h = location.hash.slice(1);
     if(h.startsWith('codes=')) applyCodes(h.slice(6));
+    else if(h.startsWith('sector=')) applySector(h.slice(7));
     else if(PRESET[h] && h !== state.preset) applyPreset(h, false);
   });
 

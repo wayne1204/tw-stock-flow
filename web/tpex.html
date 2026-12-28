@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>櫃買指數（TPEx） · TW Stock Flow</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a1a19'/%3E%3Cpath d='M5 9H27' stroke='%238a897e' stroke-width='1.5' stroke-dasharray='2 2'/%3E%3Cpath d='M5 9L11 14L14 12L18 24' fill='none' stroke='%231baf7a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M18 24L23 16L27 9' fill='none' stroke='%23e66767' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+  // Before first paint, so a saved light theme never flashes dark. Shared by
+  // every page (same origin, same key).
+  (function(){ var t; try { t = localStorage.getItem('atlas-theme'); } catch(e) {}
+    document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'; })();
+</script>
+<link rel="stylesheet" href="css/common.css">
+<style>
+  :root{
+    --c-index:#c3c2b7;
+    --c-turnover:#3987e5;
+    --c-foreign:#3987e5;
+    --c-trust:#c98500;
+    --c-dealer:#8a897e;
+  }
+  :root[data-theme="light"]{
+    --c-index:#34332d;
+    --c-turnover:#2468c4;
+    --c-foreign:#2468c4;
+    --c-trust:#915800;
+    --c-dealer:#65645b;
+  }
+
+  [hidden]{display:none !important}
+
+  .back-link{display:inline-block;color:var(--ink-3);text-decoration:none;font-size:12px;margin-bottom:3px}
+  .back-link:hover{color:var(--ink)}
+
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  .panel-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  .chart-tall{width:100%;height:520px}
+  .chart-empty{padding:26px 14px;text-align:center;color:var(--ink-3);font-size:13px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;padding:6px 14px 10px;color:var(--ink-3);font-size:12px}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+
+  @media (max-width: 720px){
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .chart-tall{height:440px}
+    .legend{gap:6px 12px;padding:6px 8px 10px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="skip-link" href="#main">跳至主要內容</a>
+
+  <div class="appbar">
+    <span class="brand"><svg width="18" height="18" viewBox="0 0 32 32" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8L11 14L14 12L18 25" stroke="var(--c-down)"/><path d="M18 25L23 16L28 7" stroke="var(--c-up)"/></svg><span>TW Stock Flow</span></span>
+    <nav class="tabs" aria-label="頁面"><a href="index.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M1.5 6h13M6 6v8.5"/></svg>大盤今日</a><a href="market.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5h2.5l2-5 3 9 2-4h3.5"/></svg>市場脈動</a><a href="stock.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 1.5v13M11 3.5v9"/><rect x="3" y="4.5" width="4" height="6" rx=".6" fill="currentColor"/><rect x="9" y="6" width="4" height="4" rx=".6"/></svg>個股籌碼</a><a href="screener.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h4.5"/></svg>籌碼排行</a><a href="backtest.html"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1.5 14.5h13"/><path d="M4 12V9M8 12V3.5M12 12V6.5"/></svg><span class="tab-long">全</span>市場回測</a></nav>
+    <button class="btn" id="btn-theme" aria-label="切換深淺色">淺色</button>
+  </div>
+
+  <main id="main">
+  <header>
+    <div>
+      <a class="back-link" href="index.html">← 返回大盤今日</a>
+      <h1>櫃買指數（TPEx）</h1>
+      <div class="sub num" id="meta">載入中…</div>
+    </div>
+  </header>
+
+  <div id="app" hidden>
+    <div class="kpis num" id="tpex-kpis"></div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>櫃買指數（TPEx）走勢與三大法人</h2>
+        <div class="panel-tools">
+          <div class="seg" id="seg-tpex-range" role="group" aria-label="櫃買指數區間">
+            <button type="button" data-v="3">3M</button>
+            <button type="button" data-v="6" aria-pressed="true">6M</button>
+            <button type="button" data-v="12">1Y</button>
+            <button type="button" data-v="36">3Y</button>
+            <button type="button" data-v="0">全部</button>
+          </div>
+        </div>
+      </div>
+      <div class="chart-tall" id="tpex-chart"></div>
+      <div class="chart-empty" id="tpex-chart-empty" hidden></div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--c-index)"></i>櫃買指數</span>
+        <span><i class="dot" style="background:var(--c-turnover)"></i>成交金額</span>
+        <span><i class="dot" style="background:var(--c-foreign)"></i>外資</span>
+        <span><i class="dot" style="background:var(--c-trust)"></i>投信</span>
+        <span><i class="dot" style="background:var(--c-dealer)"></i>自營商</span>
+      </div>
+    </div>
+
+    <footer>
+      <details class="notes">
+        <summary>說明與資料來源</summary>
+        <p><strong>櫃買指數（TPEx）</strong>：櫃買指數日 K、收盤、成交金額、上櫃融資餘額與當沖佔比來自證券櫃檯買賣中心（TPEx）；
+        上櫃三大法人買賣超金額來自櫃買中心每日法人買賣超統計。全市場漲跌幅分布見 <a href="index.html#breadth-wrap">大盤今日</a>。</p>
+        <p>本頁僅呈現客觀市場統計與籌碼變化，不構成任何投資建議，本專案亦不產生買賣訊號或目標價。</p>
+        <p>金額單位皆為新台幣億元。缺漏交易日在圖上以斷點呈現，不以 0 補值。</p>
+      </details>
+      <p class="deployed"><!--DEPLOYED--></p>
+    </footer>
+  </div>
+
+  <div id="error" class="err" hidden></div>
+  </main>
+</div>
+
+<script src="js/pack.js"></script>
+<script src="data/taiex-daily.js"></script>
+<script src="js/common.js"></script>
+<script src="js/tpex.js"></script>
+<!-- Pinned by hash: a changed file at this URL is refused, not run. Update the
+     hash together with the version (openssl dgst -sha384 -binary | openssl base64 -A). -->
+<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js" integrity="sha384-C2iskrW/uPW46KzOjrvJIQo4YkV8lkD+QS0CrDN18IIPIpT/g2USu8bTP3nvmIAD" crossorigin="anonymous" fetchpriority="low"></script>
+<script>TWF.chartsReady()</script>
+</body>
+</html>

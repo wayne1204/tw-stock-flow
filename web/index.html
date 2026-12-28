@@ -42,32 +42,57 @@
   .legend{display:flex;flex-wrap:wrap;gap:16px;padding:6px 14px 8px;color:var(--ink-3);font-size:12px}
   .legend span{display:inline-flex;align-items:center;gap:6px}
 
-  /* ── Quote bar: the index, its day, and what it traded ── */
-  .quote .kpis{grid-template-columns:minmax(250px,2fr) repeat(3,minmax(0,1fr)) minmax(0,1.5fr) minmax(0,1.5fr)}
+  /* ── Quote bar: TAIEX, TPEx, turnover and distance from ATH ── */
+  .quote .kpis{grid-template-columns:minmax(250px,1.8fr) repeat(2,minmax(0,1.1fr))}
+  .quote .kpis:has(> .kpi:nth-child(4)){grid-template-columns:minmax(240px,1.65fr) minmax(220px,1.55fr) minmax(0,1.05fr) minmax(0,1.15fr)}
   .quote .kpi:first-child{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}
   .quote .kpi:first-child .k{flex:1 0 100%}
   .quote .kpi:first-child .v{font-size:28px;line-height:1.15}
   .quote .kpi:first-child .n{font-size:15px;font-weight:600;color:var(--ink)}
+  .quote .kpi .sub-chg{font-size:.62em;font-weight:600;margin-left:6px;letter-spacing:0}
   .kpi .v .paren{font-size:.72em;font-weight:500;color:var(--ink-3);letter-spacing:0}
   .kpi .lag{color:var(--tag-ink)}
   .kpi a{color:var(--ink-2)}
   .kpi a:hover{color:var(--ink)}
 
   /* ── Tile groups ────────────────────────────
-     The day's figures, grouped by what moves them: the spot desks, margin and
-     futures positioning. Beside the chart where there is room (below). */
+     The day's figures, grouped by what moves them: breadth, spot desks, margin,
+     futures positioning, credit/day-trade and disposal alerts. Beside the chart
+     where there is room (below). */
   .groups{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;margin-bottom:12px}
   .group{min-width:0;overflow:hidden;background:var(--surface);border:1px solid var(--line);
     border-radius:var(--r);box-shadow:var(--card-shadow)}
-  .group.g-flow{grid-column:span 12}
+  .group.g-breadth,.group.g-flow{grid-column:span 12}
   .group.g-margin{grid-column:span 7}
   .group.g-fut{grid-column:span 5}
-  .group h2{font-size:13px;padding:7px 14px;border-bottom:1px solid var(--line-2)}
+  .group.g-credit,.group.g-disposal{grid-column:span 6}
+  .group h2{font-size:13px;padding:7px 14px;border-bottom:1px solid var(--line-2);
+    display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .group h2 a{font-size:12px;font-weight:400;color:var(--ink-3);text-decoration:none;white-space:nowrap}
+  .group h2 a:hover{color:var(--ink);text-decoration:underline}
   .group .kpis{margin:0;border:0;border-radius:0;box-shadow:none;
     grid-template-columns:repeat(4,minmax(0,1fr))}
+  .g-single .kpis{grid-template-columns:1fr}
+  .g-single .kpi .v{font-size:17px}
+  .g-single .kpi .v-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
   .g-margin .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
   .g-fut .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .group .kpi .v{font-size:18px}
+
+  /* ── Full-market return distribution (optional, from data/market-pulse.js) ── */
+  .breadth-section{margin-bottom:12px}
+  .breadth-section .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .breadth-section .panel-head .hint{color:var(--ink-3);font-size:12px}
+  .breadth-section .panel-link{color:var(--ink-2);font-size:12.5px;text-decoration:none;white-space:nowrap}
+  .breadth-section .panel-link:hover{color:var(--ink);text-decoration:underline}
+  #breadth-chart{width:100%;height:300px}
+  .split-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .split-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+    padding:10px 14px;box-shadow:var(--card-shadow)}
+  .split-card h3{font-size:13px;font-weight:600;margin:0 0 6px;color:var(--ink-2)}
+  .split-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink-2)}
+  .split-stats span{white-space:nowrap}
+  .split-stats b{color:var(--ink-3);font-weight:400;margin-right:4px}
 
   /* ── US index futures & semiconductors (live, Plan B tile group) ── */
   .us-market{margin-bottom:12px}
@@ -153,14 +178,13 @@
   .focus-row .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .focus-row .chg{font-size:12px;flex:0 0 auto}
   .focus-row .amt{font-weight:600;flex:0 0 auto;min-width:4.4em;text-align:right}
-  @media (max-width: 1100px){ .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))} .us-cards{grid-template-columns:repeat(2,minmax(0,1fr))} }
-  @media (max-width: 1000px){ .group.g-margin,.group.g-fut{grid-column:span 12} }
   @media (max-width: 1100px){
-    .quote .kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
-    .quote .kpi{grid-column:span 2}
-    .quote .kpi:first-child{grid-column:1 / -1}
-    .quote .kpi:nth-child(n+5){grid-column:span 3}
+    .focus-grid,.us-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .quote .kpis,.quote .kpis:has(> .kpi:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
+    .quote .kpis > .kpi:first-child:nth-last-child(3){grid-column:1 / -1}
   }
+  @media (max-width: 1000px){ .group.g-margin,.group.g-fut,.group.g-credit,.group.g-disposal{grid-column:span 12} }
+  @media (max-width: 900px){ .split-grid{grid-template-columns:1fr} }
   /* Room for a side column: the chart left, the day's figures beside it as a
      list that stays in view while the chart scrolls. */
   @media (min-width: 1180px){
@@ -170,22 +194,27 @@
     .desk .group{width:100%}
     .desk .group .kpis{display:block}
     .desk .kpi{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;padding:8px 14px}
-    .desk .group h2{font-size:15px}
-    .desk .kpi .v{grid-area:1 / 2;font-size:19px;margin:0;line-height:1.3}
-    .desk .kpi .k{font-size:14px;line-height:1.75}
-    .desk .kpi .n{grid-column:1 / -1;font-size:14px}
+    .desk .group.g-single .kpi{display:block}
+    .desk .group h2{font-size:14px}
+    .desk .kpi .v{grid-area:1 / 2;font-size:18px;margin:0;line-height:1.3}
+    .desk .group.g-single .kpi .v{font-size:17px}
+    .desk .kpi .k{font-size:13.5px;line-height:1.75}
+    .desk .kpi .n{grid-column:1 / -1;font-size:13px}
   }
-  @media (min-width: 1180px) and (min-height: 790px){
+  @media (min-width: 1180px) and (min-height: 920px){
     .desk > .groups{position:sticky;top:calc(var(--appbar-h) + 12px)}
   }
 
   @media (max-width: 720px){
-    .group,.group.g-flow,.group.g-margin,.group.g-fut{grid-column:span 12}
+    .group,.group.g-breadth,.group.g-flow,.group.g-margin,.group.g-fut,.group.g-credit,.group.g-disposal{grid-column:span 12}
     .group .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .group.g-single .kpis{grid-template-columns:1fr}
     /* A group with an odd number of tiles leads with a full-width one, so no
        row is left half empty and the headline figure reads first. */
     .group .kpis > .kpi:first-child:nth-last-child(odd){grid-column:1 / -1}
-    .quote .kpi:nth-child(n+2):nth-child(-n+4) .v{font-size:15px}
+    .quote .kpi:first-child,.quote .kpi.kpi-tpex{grid-column:1 / -1}
+    .breadth-section .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #breadth-chart{height:260px}
     .panel-head h2{width:100%}
     .panel-tools{gap:8px;width:100%;flex-wrap:wrap}
     .panel-tools #seg-range{width:100%;display:flex}
@@ -275,10 +304,12 @@
       <div class="kpis" id="t-index"></div>
     </section>
 
-    <section class="pulse-strip num" id="t-pulse" hidden aria-label="市場脈動摘要"></section>
-
     <div class="desk">
     <div class="groups">
+      <section class="group g-single g-breadth" id="g-breadth" hidden aria-labelledby="h-breadth">
+        <h2 id="h-breadth"><span>上市櫃漲跌廣度</span><a id="breadth-more" href="#breadth-wrap">分布 ↓</a></h2>
+        <div class="kpis" id="t-breadth"></div>
+      </section>
       <section class="group g-flow" aria-labelledby="h-flow">
         <h2 id="h-flow">三大法人買賣超（現貨）</h2>
         <div class="kpis" id="t-flow"></div>
@@ -290,6 +321,14 @@
       <section class="group g-fut" aria-labelledby="h-fut">
         <h2 id="h-fut">期貨多空</h2>
         <div class="kpis" id="t-fut"></div>
+      </section>
+      <section class="group g-single g-credit" id="g-credit" hidden aria-labelledby="h-credit">
+        <h2 id="h-credit"><span>借券賣出與當沖</span><a href="market.html#credit">信用明細 →</a></h2>
+        <div class="kpis" id="t-credit"></div>
+      </section>
+      <section class="group g-single g-disposal" id="g-disposal" hidden aria-labelledby="h-disposal">
+        <h2 id="h-disposal"><span>注意處置預警</span><a href="market.html#disposal">名單 →</a></h2>
+        <div class="kpis" id="t-disposal"></div>
       </section>
     </div>
 
@@ -320,8 +359,6 @@
           <button data-v="foreign" aria-pressed="true">外資</button>
           <button data-v="trust">投信</button>
           <button data-v="dealer">自營<span class="tab-long">商</span></button>
-          <button data-v="dealerProp" title="自營商（自行買賣）">自行</button>
-          <button data-v="dealerHedge" title="自營商（避險）">避險</button>
           <button data-v="total">合計</button>
         </div>
         <div class="seg seg-sm chart-float" id="seg-etf" role="group" aria-label="融資是否含 ETF">
@@ -344,6 +381,21 @@
       </div>
     </div>
     </div>
+
+    <section class="breadth-section" id="breadth-wrap" hidden aria-labelledby="h-breadth-dist">
+      <div class="kpis num" id="breadth-kpis"></div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="h-breadth-dist">全市場個股漲跌幅分布</h2>
+          <div class="panel-tools">
+            <span class="hint num" id="breadth-note"></span>
+            <a class="panel-link" href="market.html">市場脈動 →</a>
+          </div>
+        </div>
+        <div id="breadth-chart"></div>
+      </div>
+      <div class="split-grid num" id="breadth-split"></div>
+    </section>
 
     <section class="focus" id="focus" hidden aria-labelledby="h-focus">
       <div class="focus-head">
@@ -385,6 +437,7 @@
 <!-- Optional: written by fetch_stocks.py / screener.py; hidden without them. -->
 <script src="data/margin-call.js"></script>
 <script src="data/screener.js"></script>
+<script src="data/market-pulse.js"></script>
 <script src="js/common.js"></script>
 <script src="js/focus.js"></script>
 <script src="js/market-chart.js"></script>

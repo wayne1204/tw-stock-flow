@@ -20,6 +20,7 @@ const DIST = path.join(ROOT, "dist");
 // local <script src> it loads, so a change to any of them invalidates the build.
 const BUNDLES = [["taiex-today-standalone.html", "index.html"],
                  ["taiex-market-standalone.html", "market.html"],
+                 ["taiex-tpex-standalone.html", "tpex.html"],
                  ["taiex-atlas-standalone.html", "drawdown.html"]];
 const OPTIONAL = new Set(["data/margin-call.js", "data/screener.js", "data/market-pulse.js"]);
 const sourcesOf = page => {

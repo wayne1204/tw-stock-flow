@@ -1,19 +1,20 @@
 /**
- * Browser-integration test for market.html (市場脈動):
- *   - all 6 sub-tabs (#tpex, #sectors, #movers, #credit, #flows, #disposal) + #breadth
- *   - MARKET_PULSE rendering (breadth, sectors, movers, disposal badges/countdowns)
+ * Browser-integration test for market.html (市場脈動) and tpex.html (櫃買指數):
+ *   - all 6 market.html sub-tabs (#sectors, #heatmap, #movers, #credit, #flows, #disposal)
+ *   - MARKET_PULSE rendering (sectors, heatmap, movers, disposal badges/countdowns)
  *   - #credit-table and #qfii-table PAGE=100 pagination and keyword search
  *   - #credit-chart dual y-axes and #taifex-chart ls mode
  *   - TWFWatchlist integration + XSS escaping + clear button
  *   - graceful fallback when window.MARKET_PULSE is absent or no data exists
+ *   - standalone hidden tpex.html page (back-link, no active nav tab, 6 KPIs, 3-panel chart)
  */
 "use strict";
 
 const { read, inlinePage } = require("./page.js");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function buildHtml(taiexJs, pulseJs = "", apiStub = "") {
-  let html = read("market.html");
+function buildHtml(taiexJs, pulseJs = "", apiStub = "", screenerJs = "", page = "market.html") {
+  let html = read(page);
   const STUB = `<script>
     HTMLCanvasElement.prototype.getContext = function(){
       const noop = function(){ return this; };
@@ -21,7 +22,7 @@ function buildHtml(taiexJs, pulseJs = "", apiStub = "") {
         canvas:{width:300,height:150} }, { get:(o,k)=> k in o ? o[k] : noop });
     };
     var vis = function(el){ for (var n=el;n&&n.nodeType===1;n=n.parentElement) if(n.hidden) return false; return true; };
-    var CHARTS = new Set(["tpex-chart", "breadth-chart", "sectors-chart", "credit-chart", "dealer-chart", "taifex-chart"]);
+    var CHARTS = new Set(["tpex-chart", "sectors-chart", "heatmap-chart", "credit-chart", "dealer-chart", "taifex-chart"]);
     var size = function(el){ return (CHARTS.has(el.id) && vis(el)) ? {w:1200,h:460} : {w:1200,h:40}; };
     ['clientWidth','offsetWidth'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return size(this).w;}}));
     ['clientHeight','offsetHeight'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return size(this).h;}}));
@@ -32,7 +33,8 @@ function buildHtml(taiexJs, pulseJs = "", apiStub = "") {
   html = html.replace("<title>", STUB + apiStub + "<title>");
   return inlinePage(html, {
     "data/taiex-daily.js": taiexJs,
-    "data/market-pulse.js": pulseJs
+    "data/market-pulse.js": pulseJs,
+    "data/screener.js": screenerJs
   });
 }
 
@@ -182,24 +184,25 @@ module.exports = {
       };
     </script>`;
 
-    // ── 1. #breadth hash deep-link ────────────────────────────────────────
+    // ── 1. Unknown/legacy hash falls back cleanly to #sectors ─────────────
     {
       const vc = new VirtualConsole();
       const errors = [];
       vc.on("jsdomError", e => errors.push(e.message));
       const dom = new JSDOM(buildHtml(taiexJs, pulseJs), {
         runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
-        url: "http://localhost/market.html#breadth"
+        url: "http://localhost/market.html#tpex"
       });
       try {
         await sleep(600);
         const doc = dom.window.document;
-        t.eq("[#breadth] activates #tpex tab and scrolls #breadth-wrap into view",
-          [doc.getElementById("tab-tpex").getAttribute("aria-selected"),
-           doc.getElementById("panel-tpex").hidden,
-           (dom.window.__scrolled || []).some(x => x.id === "breadth-wrap")],
-          ["true", false, true]);
-        t.eq("[#breadth] zero errors", errors, []);
+        t.eq("[legacy #tpex] falls back cleanly to #sectors tab with no #tpex or duplicate breadth panel",
+          [doc.getElementById("tab-sectors").getAttribute("aria-selected"),
+           doc.getElementById("panel-sectors").hidden,
+           !doc.getElementById("tab-tpex"),
+           !doc.getElementById("breadth-wrap")],
+          ["true", false, true, true]);
+        t.eq("[legacy #tpex] zero errors", errors, []);
       } finally { dom.window.close(); }
     }
 
@@ -209,7 +212,16 @@ module.exports = {
       const errors = [];
       vc.on("jsdomError", e => errors.push(e.message));
       vc.on("error", (...a) => errors.push(a.join(" ")));
-      const dom = new JSDOM(buildHtml(taiexJs, pulseJs, apiStub), {
+      const screenerMock = {
+        date: "2026-10-30",
+        cols: ["code", "name", "otc", "sector", "close", "chgPct", "ret5", "ret20", "volume", "avgVol20", "cap", "f1", "t1", "dayTradePct"],
+        rows: [
+          ["2000", "飆漲股", 0, "半導體業", 102, 9.89, 14.2, 22.5, 44300, 15000, 1200, 3200, 500, 42.1],
+          ["3000", "外資股0", 1, "半導體業", 80, -1.2, -3.5, 5.0, 5000, 6000, 350, -400, 120, 18.5],
+          ["3001", "外資股1", 0, "航運業", 80.4, -0.8, 1.2, -4.1, 6000, 5500, 500, -150, 80, 22.0]
+        ]
+      };
+      const dom = new JSDOM(buildHtml(taiexJs, pulseJs, apiStub, `window.SCREENER=${JSON.stringify(screenerMock)};`), {
         runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
         url: "http://localhost/market.html"
       });
@@ -220,28 +232,77 @@ module.exports = {
         t.ok("app revealed, error and pulse-notice hidden",
           !doc.getElementById("app").hidden && doc.getElementById("error").hidden && doc.getElementById("pulse-notice").hidden);
 
-        // #tpex tab: TPEx KPIs, chart, breadth KPIs/split/chart
-        t.eq("#tpex renders 6 TPEx KPIs and 4 breadth KPIs",
-          [doc.querySelectorAll("#tpex-kpis .kpi").length, doc.querySelectorAll("#breadth-kpis .kpi").length],
-          [6, 4]);
-        t.ok("#breadth-split renders TWSE and TPEx split cards",
-          doc.querySelectorAll("#breadth-split .split-card").length === 2 &&
-          doc.getElementById("breadth-split").textContent.includes("上市普通股") &&
-          doc.getElementById("breadth-split").textContent.includes("上櫃普通股"));
-        const tpexC = chartOf("tpex-chart"), breadthC = chartOf("breadth-chart");
-        t.ok("#tpex-chart and #breadth-chart initialized with series",
-          !!tpexC && tpexC.getOption().grid.length === 3 &&
-          !!breadthC && breadthC.getOption().series[0].data.length === 9);
-
-        // #sectors tab
-        doc.getElementById("tab-sectors").click();
-        await sleep(50);
+        // Default tab is #sectors (TPEx lives on standalone tpex.html)
+        t.eq("market.html defaults to #sectors with 6 sub-tabs and omits #tab-tpex",
+          [doc.querySelectorAll("#subtabs .subtab").length,
+           doc.getElementById("tab-sectors").getAttribute("aria-selected"),
+           !doc.getElementById("tab-tpex"),
+           !doc.getElementById("breadth-wrap")],
+          [6, "true", true, true]);
         t.eq("#sectors renders 2 official sectors and horizontal bar chart",
           [doc.querySelectorAll("#sectors-table tbody tr").length, !!chartOf("sectors-chart")],
           [2, true]);
         doc.querySelector('#seg-sector-metric [data-v="foreignNetYi"]').click();
         t.ok("#sectors switching metric re-renders chart",
           chartOf("sectors-chart").getOption().series[0].data.some(d => Math.abs(d.value - 120.4) < 0.01));
+
+        // Clicking a sector row expands constituent stocks inline directly underneath that row
+        const semiRow = doc.querySelector('#sectors-table tbody tr[data-sector="半導體業"]');
+        t.ok("#sector-detail starts absent until a sector is clicked", !doc.getElementById("sector-detail"));
+        semiRow.querySelector(".sector-btn").click();
+        const expandedSemi = doc.querySelector('#sectors-table tbody tr[data-sector="半導體業"]');
+        const inlineRow = expandedSemi && expandedSemi.nextElementSibling;
+        t.ok("#sector-detail expands inline directly below the clicked sector row with constituent stocks",
+          !!inlineRow && inlineRow.classList.contains("sector-expand-row") &&
+          !!inlineRow.querySelector("#sector-detail") &&
+          doc.getElementById("sector-detail-title").textContent.includes("半導體業") &&
+          doc.querySelectorAll("#sector-stocks-table tbody tr").length === 2 &&
+          doc.getElementById("sector-stocks-table").textContent.includes("飆漲股") &&
+          doc.getElementById("sector-stocks-table").textContent.includes("外資股0") &&
+          doc.getElementById("sector-screener-link").getAttribute("href") === "screener.html#sector=" + encodeURIComponent("半導體業"));
+        const secQ = doc.getElementById("sector-stocks-q");
+        secQ.value = "3000";
+        secQ.dispatchEvent(new window.Event("input", { bubbles: true }));
+        t.eq("#sector-stocks-q filters inline constituent stocks without collapsing",
+          doc.querySelectorAll("#sector-stocks-table tbody tr").length, 1);
+        doc.getElementById("sector-detail-close").click();
+        t.ok("#sector-detail-close collapses the inline constituent stocks row",
+          !doc.getElementById("sector-detail") && !doc.querySelector("#sectors-table tr.sector-expand-row"));
+
+        // #heatmap tab: TradingView-style 3-level treemap (root -> category header -> stocks) with roam/zoom
+        doc.getElementById("tab-heatmap").click();
+        await sleep(50);
+        const hmC = chartOf("heatmap-chart");
+        const hmSeries = hmC && hmC.getOption().series[0];
+        t.ok("#heatmap renders 4 KPIs, legend, roam=true, and 3-level treemap with category upperLabel",
+          !doc.getElementById("panel-heatmap").hidden &&
+          doc.querySelectorAll("#heatmap-kpis .kpi").length === 4 &&
+          doc.querySelectorAll("#heat-legend .heat-scale span").length === 7 &&
+          !!hmSeries && hmSeries.type === "treemap" &&
+          hmSeries.roam === true &&
+          hmSeries.levels.length === 3 &&
+          hmSeries.levels[1].upperLabel.show === true &&
+          hmSeries.data.length === 2);
+        doc.getElementById("btn-heat-zoom-in").click();
+        doc.getElementById("btn-heat-zoom-out").click();
+        doc.querySelector('#seg-heat-color [data-v="volRatio"]').click();
+        t.ok("#heatmap switching color metric to volRatio updates legend & chart",
+          doc.getElementById("heat-legend").textContent.includes("量比"));
+        doc.querySelector('#seg-heat-color [data-v="chgPct"]').click();
+        doc.querySelector('#seg-heat-mkt [data-v="tpex"]').click();
+        t.eq("#heatmap tpex filter keeps only OTC stock sector",
+          chartOf("heatmap-chart").getOption().series[0].data.length, 1);
+        doc.querySelector('#seg-heat-mkt [data-v="all"]').click();
+        const hs = doc.getElementById("heat-sector");
+        hs.value = "航運業";
+        hs.dispatchEvent(new window.Event("change", { bubbles: true }));
+        t.eq("#heatmap sector selector zooms to chosen sector and reveals back button",
+          [chartOf("heatmap-chart").getOption().series[0].data.map(d => d.name), doc.getElementById("btn-heat-back").hidden],
+          [["航運業"], false]);
+        doc.getElementById("btn-heat-back").click();
+        t.eq("#heatmap back button returns to all sectors",
+          [hs.value, doc.getElementById("btn-heat-back").hidden, chartOf("heatmap-chart").getOption().series[0].data.length],
+          ["all", true, 2]);
 
         // #movers tab
         doc.getElementById("tab-movers").click();
@@ -272,14 +333,16 @@ module.exports = {
         t.eq("#movers gainers resets to chgPct descending",
           [moverSort(), moverCodes()], [["chgPct", "descending"], ["2000", "2001"]]);
 
-        // #credit tab: dual y-axis chart + PAGE=100 pagination + keyword search + XSS check
+        // #credit tab: 4 unique KPIs + 2-panel dual y-axis chart + PAGE=100 pagination + keyword search + XSS check
         doc.getElementById("tab-credit").click();
         await sleep(80);
+        t.eq("#credit renders 4 streamlined KPIs (no duplicate margin lots card)",
+          doc.querySelectorAll("#credit-kpis .kpi").length, 4);
         const creditC = chartOf("credit-chart");
         const creditOpt = creditC.getOption();
-        t.ok("#credit-chart panel 1 has dual left/right y-axes (4 yAxes total)",
-          creditOpt.yAxis.length === 4 &&
-          creditOpt.yAxis[1].position === "left" && creditOpt.yAxis[2].position === "right");
+        t.ok("#credit-chart has 2 panels with dual left/right y-axes on panel 0 (3 yAxes total)",
+          creditOpt.grid.length === 2 && creditOpt.yAxis.length === 3 &&
+          creditOpt.yAxis[0].position === "left" && creditOpt.yAxis[1].position === "right");
         t.ok("#credit-table escapes XSS in stock name",
           !doc.querySelector("#credit-table img") && !window.PULSE_XSS);
         t.eq("#credit-table paginates at PAGE=100 and reveals #credit-more",
@@ -296,10 +359,14 @@ module.exports = {
         creditQ.value = "";
         creditQ.dispatchEvent(new window.Event("input", { bubbles: true }));
 
-        // #flows tab: dealer split chart + taifex net/ls mode + #qfii-table PAGE=100 pagination & search
+        // #flows tab: streamlined dealer split + taifex net/ls comparison charts (no duplicate KPI strip) + #qfii-table
         doc.getElementById("tab-flows").click();
         await sleep(80);
         const dealerC = chartOf("dealer-chart"), taifexC = chartOf("taifex-chart");
+        t.ok("#flows omits duplicate KPI strip and renders inline chart hints",
+          !doc.getElementById("flows-kpis") &&
+          doc.getElementById("dealer-hint").textContent.includes("自行") &&
+          doc.getElementById("taifex-hint").textContent.includes("外資"));
         t.ok("#dealer-chart initialized and #taifex-chart defaults to net (3 series, hint hidden)",
           !!dealerC && dealerC.getOption().grid.length === 2 &&
           !!taifexC && taifexC.getOption().series.length === 3 &&
@@ -340,7 +407,7 @@ module.exports = {
           !/即將出關|明日出關/.test(row2009.textContent),
           `${exitKpi && exitKpi.textContent} | ${row2009 && row2009.textContent}`);
 
-        // TWFWatchlist integration + XSS escaping + #tpex-wl-hint + inline 清除自選篩選
+        // TWFWatchlist integration + XSS escaping + inline 清除自選篩選
         const wlBar = doc.getElementById("wl-bar");
         t.ok("[watchlist] #wl-bar visible and escapes XSS in group name",
           !wlBar.hidden && !wlBar.querySelector("img") && !window.WL_IMG);
@@ -352,11 +419,6 @@ module.exports = {
            doc.querySelectorAll("#disposal-active-table tbody tr").length,
            doc.querySelectorAll("#disposal-altered-table tbody tr .empty-cell").length],
           [1, 1, 1]);
-
-        doc.getElementById("tab-tpex").click();
-        await sleep(40);
-        t.ok("[watchlist] #tpex-wl-hint shown when watchlist filter is active",
-          !doc.getElementById("tpex-wl-hint").hidden && doc.getElementById("tpex-wl-hint").textContent.includes("2 檔"));
 
         const emptyGroup = [...wlBar.querySelectorAll(".wl-chip")].find(b => b.dataset.wlFilter === "空組");
         emptyGroup.click();
@@ -372,14 +434,14 @@ module.exports = {
            emptyGroup.getAttribute("aria-pressed")],
           [4, "false"]);
 
-        // Keyboard navigation across subtabs (Home -> tpex, End -> disposal)
-        doc.getElementById("tab-tpex").focus();
+        // Keyboard navigation across subtabs (Home -> sectors, End -> disposal)
+        doc.getElementById("tab-sectors").focus();
         doc.getElementById("subtabs").dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true }));
         t.eq("[keyboard] End key jumps to #disposal subtab",
           doc.getElementById("tab-disposal").getAttribute("aria-selected"), "true");
         doc.getElementById("subtabs").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
-        t.eq("[keyboard] Home key returns to #tpex subtab",
-          doc.getElementById("tab-tpex").getAttribute("aria-selected"), "true");
+        t.eq("[keyboard] Home key returns to #sectors subtab",
+          doc.getElementById("tab-sectors").getAttribute("aria-selected"), "true");
 
         // Theme toggle re-renders without errors
         doc.getElementById("btn-theme").click();
@@ -400,13 +462,12 @@ module.exports = {
       try {
         await sleep(600);
         const doc = dom.window.document;
-        t.ok("[no MARKET_PULSE] shows #pulse-notice and keeps #breadth-wrap hidden",
-          !doc.getElementById("app").hidden && !doc.getElementById("pulse-notice").hidden &&
-          doc.getElementById("breadth-wrap").hidden);
-        t.ok("[no MARKET_PULSE] #tpex-chart still renders from TAIEX_DATA",
-          !!dom.window.echarts.getInstanceByDom(doc.getElementById("tpex-chart")));
+        t.ok("[no MARKET_PULSE] shows #pulse-notice",
+          !doc.getElementById("app").hidden && !doc.getElementById("pulse-notice").hidden);
         doc.getElementById("tab-credit").click();
         await sleep(40);
+        t.ok("[no MARKET_PULSE] #credit-chart still renders from TAIEX_DATA",
+          !!dom.window.echarts.getInstanceByDom(doc.getElementById("credit-chart")));
         t.ok("[no MARKET_PULSE] #credit-stock-hint links to screener.html",
           doc.getElementById("credit-stock-hint").innerHTML.includes("screener.html"));
         t.eq("[no MARKET_PULSE] zero errors", errors, []);
@@ -485,6 +546,48 @@ module.exports = {
         await sleep(100);
         const doc = dom.window.document;
         t.ok("[no data] shows error banner and keeps #app hidden",
+          !doc.getElementById("error").hidden && doc.getElementById("app").hidden);
+      } finally { dom.window.close(); }
+    }
+
+    // ── 6. Standalone hidden tpex.html (mirrors drawdown.html pattern) ───
+    {
+      const vc = new VirtualConsole();
+      const errors = [];
+      vc.on("jsdomError", e => errors.push(e.message));
+      vc.on("error", (...a) => errors.push(a.join(" ")));
+      const dom = new JSDOM(buildHtml(taiexJs, "", "", "", "tpex.html"), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+        url: "http://localhost/tpex.html"
+      });
+      const { window } = dom, doc = window.document;
+      try {
+        await sleep(600);
+        t.ok("[tpex.html] app revealed, error hidden, back-link to index.html, no active top nav tab",
+          !doc.getElementById("app").hidden &&
+          doc.getElementById("error").hidden &&
+          doc.querySelector("header .back-link")?.getAttribute("href") === "index.html" &&
+          !doc.querySelector('.tabs a[aria-current="page"]'));
+        t.eq("[tpex.html] renders 6 TPEx KPIs", doc.querySelectorAll("#tpex-kpis .kpi").length, 6);
+        const tpexC = window.echarts && window.echarts.getInstanceByDom(doc.getElementById("tpex-chart"));
+        t.ok("[tpex.html] #tpex-chart initialized with 3 stacked grids",
+          !!tpexC && tpexC.getOption().grid.length === 3);
+        doc.querySelector('#seg-tpex-range [data-v="0"]').click();
+        doc.getElementById("btn-theme").click();
+        t.eq("[tpex.html] theme toggle switches to light without errors",
+          [doc.documentElement.dataset.theme, errors], ["light", []]);
+      } finally { dom.window.close(); }
+    }
+
+    // ── 7. tpex.html with empty data -> error banner ─────────────────────
+    {
+      const dom = new JSDOM(buildHtml("window.TAIEX_DATA=[];", "", "", "", "tpex.html"), {
+        runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/tpex.html"
+      });
+      try {
+        await sleep(100);
+        const doc = dom.window.document;
+        t.ok("[tpex.html no data] shows error banner and keeps #app hidden",
           !doc.getElementById("error").hidden && doc.getElementById("app").hidden);
       } finally { dom.window.close(); }
     }

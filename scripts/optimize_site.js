@@ -29,7 +29,7 @@ const Pack = require("../web/js/pack.js");
 const Core = require("../web/js/conditions-core.js");
 const Focus = require("../web/js/focus.js");
 
-const PAGES = ["index.html", "market.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
+const PAGES = ["index.html", "market.html", "tpex.html", "drawdown.html", "stock.html", "screener.html", "backtest.html"];
 // One rule per file, never /h/*: Pages answers for a file it does not have with
 // index.html and status 200. In the seconds a deploy takes to spread, a wildcard
 // has browsers keep that page as the script for a year. Pages reads 100 rules at
