@@ -2,6 +2,13 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.10.0 — 2026-12-28
+
+- Rebrand site to 台股籌碼透鏡 with a unified optical-lens icon across all 7 pages and an institutional quant opening pop-up modal on 大盤今日
+- Migrate weekly shareholder distribution from `norway.twsthr.info` to official TDCC Open Data `1-5` CSV with immutable weekly snapshots and history-preserving incremental merge, removing all legacy TWSTHR scraping code
+- Add 市場脈動 (`market.html`), standalone 櫃買指數 (`tpex.html`), sector heatmap, disposal forecast, full credit / SBL / day-trade metrics, institutional split & futures OI, cross-page watchlist, and 15:30 `--market-only` cron refresh
+- Rework dashboard layout for faster loads, decouple CI deploys from data runs, add Hypothesis / Z3 property & invariant tests, and harden split / margin / price-limit handling plus TAIFEX OpenAPI fallback
+
 ## v1.9.3 — 2026-12-23
 
 - Add live US index futures & semiconductor cards (`ES=F`, `NQ=F`, `SOXX`, `TSM`) to 大盤今日 via `/api/us-market` Pages Function proxy, with clickable 1D / 1H ECharts candlestick drawers and CLS-free skeleton loading
