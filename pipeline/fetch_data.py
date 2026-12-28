@@ -107,6 +107,8 @@ def parse_num(raw):
     neg = s.startswith("(") and s.endswith(")")
     if neg:
         s = s[1:-1]
+    # TPEx quote change strings put a space after the sign (e.g. "- 0.25", "+ 0.10")
+    s = re.sub(r"^([+-])\s+", r"\1", s)
     # float() also takes "nan", "inf" and "1_000", none of which is a figure
     if not PLAIN_NUMBER.fullmatch(s):
         return None
@@ -1252,11 +1254,12 @@ def main():
 
     # --- Stage 1: monthly queries (OHLC + turnover + TPEx index) ------------
     print("\n[1/3] TAIEX daily OHLC + market turnover (monthly queries)")
-    index_data, turnover_data, tpex_index_data = {}, {}, {}
+    index_data, turnover_data, tpex_index_data, tpex_ohlc_data = {}, {}, {}, {}
     for i, ym in enumerate(months, 1):
         index_data.update(fetch_index_month(ym, args.rebuild))
         turnover_data.update(fetch_turnover_month(ym, args.rebuild))
         tpex_index_data.update(tables.fetch_tpex_index_month(ym, args.rebuild))
+        tpex_ohlc_data.update(tables.fetch_tpex_index_ohlc_month(ym, args.rebuild))
         print(f"  {ym}  {len(index_data)} trading days so far   ({i}/{len(months)})",
               flush=True)
 
@@ -1265,7 +1268,7 @@ def main():
             "ERROR: no TAIEX OHLC data retrieved. Check connectivity, or whether "
             "the endpoint changed shape. Aborting rather than emitting partial data.")
 
-    tpex_ohlc_data = tables.fetch_tpex_index_ohlc(args.rebuild, today=today)
+    tpex_ohlc_data.update(tables.fetch_tpex_index_ohlc(args.rebuild, today=today))
 
     # The OHLC series defines the trading calendar; everything else left-joins onto it
     trading_days = sorted(index_data.keys())

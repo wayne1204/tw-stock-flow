@@ -1913,6 +1913,56 @@ class TestExchangeTablesV2(Base):
         self.assertEqual(slim_q["refs"], {"2330": 995.0})
         self.assertEqual(slim_q["xCodes"], ["1101"])
 
+    def test_2017_legacy_parsers_and_tpex_ohlc(self):
+        # 1. TPEx 2017 quote 漲跌 has space after sign ("- 0.25", "+ 0.25")
+        tp_q = {"stat": "ok", "tables": [{
+            "fields": ["代號", "名稱", "收盤 ", "漲跌", "開盤 ", "最高 ", "最低", "成交股數  "],
+            "data": [
+                ["1258", "其祥-KY", "38.70", "- 0.25", "38.90", "39.00", "38.65", "42,000"],
+                ["8069", "元太", "23.20", "+ 0.25", "23.00", "23.40", "22.95", "4,039,000"],
+            ],
+        }]}
+        out_q = tables.slim_tpex_quotes(tp_q)
+        self.assertEqual(out_q["refs"]["1258"], 38.95)
+        self.assertEqual(out_q["refs"]["8069"], 22.95)
+
+        # 2. TWSE T86 2017 16-column legacy layout (no 外資自營商 columns)
+        t86_2017 = {
+            "stat": "OK",
+            "fields": [
+                "證券代號", "證券名稱", "外資買進股數", "外資賣出股數", "外資買賣超股數",
+                "投信買進股數", "投信賣出股數", "投信買賣超股數", "自營商買賣超股數",
+                "自營商買進股數(自行買賣)", "自營商賣出股數(自行買賣)", "自營商買賣超股數(自行買賣)",
+                "自營商買進股數(避險)", "自營商賣出股數(避險)", "自營商買賣超股數(避險)", "三大法人買賣超股數",
+            ],
+            "data": [["2330", "台積電", "100,000", "48,000", "52,000", "0", "90,000", "-90,000",
+                      "-1,193,000", "0", "917,000", "-917,000", "0", "276,000", "-276,000", "-1,231,000"]],
+        }
+        out_t86 = tables.slim_t86(t86_2017)
+        self.assertEqual(out_t86["_v"], 2)
+        self.assertEqual(out_t86["rows"]["2330"], [52000.0, -90000.0, -1193000.0])
+        self.assertEqual(out_t86["dealerSplit"]["2330"], [-917000.0, -276000.0])
+
+        # 3. TPEx indexInfo/inx monthly OHLC parser
+        tp_inx = {"stat": "ok", "tables": [{
+            "fields": ["日期", "開市", "最高", "最低", "收市", "漲/跌"],
+            "data": [["2017/01/03", "125.24", "125.57", "125.21", "125.26", "0.08"]],
+        }]}
+        out_inx = tables.slim_tpex_index_ohlc(tp_inx)
+        self.assertEqual(out_inx["rows"]["2017-01-03"], [125.24, 125.57, 125.21, 125.26])
+        with self.assertRaises(ValueError):
+            tables.slim_tpex_index_ohlc({"tables": [{"fields": ["未知"], "data": [["a"]]}]})
+
+        # 4. fetch_stocks.py --end requires --fetch-only (guards against truncating stocks/*.js)
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "DATA_DIR", tmp), \
+             patch.object(fs, "LOCK", os.path.join(tmp, ".lock")), \
+             patch.object(sys, "argv", ["fetch_stocks.py", "--start", "2017-01", "--end", "2017-01"]):
+            with self.assertRaises(SystemExit) as cm:
+                fs.main()
+            self.assertIn("--fetch-only", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

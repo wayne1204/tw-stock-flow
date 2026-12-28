@@ -9,9 +9,11 @@
 #                                         --site takes only what a deploy needs: all but raw/, whose
 #                                         ~70k files are then not even listed (raw/mops/ is kept, for
 #                                         fetch_announcements.py --build-only). Not enough for a fetch
-#   scripts/r2_sync.sh push [--margin] [--remote-size]
+#   scripts/r2_sync.sh push [--margin] [--raw-only] [--remote-size]
 #                                         web/data/ -> R2 (after it; unchanged files are skipped)
 #                                         --margin skips broker/holder raw caches untouched by margin runs
+#                                         --raw-only copies only web/data/raw/ -> R2 raw/ (never touches
+#                                         live site files like taiex-daily.* or stocks/*.js)
 #                                         --remote-size queries R2 size instead of local du -sb
 #   scripts/r2_sync.sh check              Compare the two by size and checksum; changes nothing
 #
@@ -44,14 +46,16 @@ esac
 
 REMOTE_SIZE=0
 SITE=0
+MARGIN=0
+RAW_ONLY=0
 EXTRA_FILTERS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --margin)
-      # Margin-only runs never touch broker or shareholder raw caches.
-      EXTRA_FILTERS+=(--exclude 'raw/DJ_ZCO_DAY/**' --exclude 'raw/DJ_ZCO_DAYS/**' --exclude 'raw/DJ_ZCO/**' --exclude 'raw/TDCC/**')
-      shift
-      ;;
+      MARGIN=1; shift ;;
+    --raw-only)
+      [[ "$ACTION" == push ]] || { echo "r2_sync.sh: --raw-only only goes with push" >&2; exit 2; }
+      RAW_ONLY=1; shift ;;
     --remote-size) REMOTE_SIZE=1; shift ;;
     --site)
       [[ "$ACTION" == pull ]] || { echo "r2_sync.sh: --site only goes with pull" >&2; exit 2; }
@@ -59,6 +63,15 @@ while [[ $# -gt 0 ]]; do
     *) echo "r2_sync.sh: unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if (( MARGIN )); then
+  # Margin/backfill runs never touch broker or shareholder raw caches.
+  if (( RAW_ONLY )); then
+    EXTRA_FILTERS+=(--exclude 'DJ_ZCO_DAY/**' --exclude 'DJ_ZCO_DAYS/**' --exclude 'DJ_ZCO/**' --exclude 'TDCC/**')
+  else
+    EXTRA_FILTERS+=(--exclude 'raw/DJ_ZCO_DAY/**' --exclude 'raw/DJ_ZCO_DAYS/**' --exclude 'raw/DJ_ZCO/**' --exclude 'raw/TDCC/**')
+  fi
+fi
 
 env_or_dotenv() {  # print $1 from the environment, else from ./.env
   local name="$1" val="${!1:-}"
@@ -132,7 +145,11 @@ case "$ACTION" in
       exit 1
     fi
     echo "$label holds $((used / 1000000)) MB of $((R2_MAX_BYTES / 1000000)) MB allowed"
-    "$RCLONE" copy "$LOCAL" "$REMOTE" --checksum "${FILTERS[@]}" "${EXTRA_FILTERS[@]}" "${TUNING[@]}"
+    if (( RAW_ONLY )); then
+      "$RCLONE" copy "$LOCAL/raw" "$REMOTE/raw" --checksum "${FILTERS[@]}" "${EXTRA_FILTERS[@]}" "${TUNING[@]}"
+    else
+      "$RCLONE" copy "$LOCAL" "$REMOTE" --checksum "${FILTERS[@]}" "${EXTRA_FILTERS[@]}" "${TUNING[@]}"
+    fi
     ;;
   check)
     "$RCLONE" check "$LOCAL" "$REMOTE" "${FILTERS[@]}" --fast-list --checkers 64

@@ -89,6 +89,13 @@ class TestParseNum(NetworkGuardedTestCase):
     def test_parses_negative_number(self):
         self.assertEqual(fetch_data.parse_num("-274.83"), -274.83)
 
+    def test_parses_spaced_sign_from_tpex(self):
+        # TPEx afterTrading/otc formats 漲跌 with a space after the sign: "- 0.25", "+ 0.10"
+        self.assertEqual(fetch_data.parse_num("- 0.25"), -0.25)
+        self.assertEqual(fetch_data.parse_num("+ 0.10"), 0.10)
+        self.assertIsNone(fetch_data.parse_num("- "))
+        self.assertIsNone(fetch_data.parse_num("+ "))
+
     def test_parses_thousands_separators(self):
         self.assertEqual(fetch_data.parse_num("1,234.5"), 1234.5)
         self.assertEqual(fetch_data.parse_num("507,011,173"), 507011173.0)

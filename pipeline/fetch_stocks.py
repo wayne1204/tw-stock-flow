@@ -531,6 +531,10 @@ def parse_args(argv=None):
                     help="build only the stocks in stocks.txt")
     ap.add_argument("--start", type=_month, default=DEFAULT_START,
                     help=f"first month of history YYYY-MM (default {DEFAULT_START})")
+    ap.add_argument("--end", type=_month, default=None,
+                    help="last month of history YYYY-MM (requires --fetch-only)")
+    ap.add_argument("--fetch-only", action="store_true",
+                    help="populate/upgrade raw daily caches only without writing web/data/stocks/*.js")
     ap.add_argument("--rebuild", action="store_true",
                     help="issue no requests; rebuild outputs from the cache only")
     ap.add_argument("--upgrade-cache", action="store_true",
@@ -579,11 +583,15 @@ def main():
         if not re.fullmatch(r"[0-9A-Z]{4,6}", c):
             raise SystemExit(f"ERROR: {c!r} is not a stock code")
 
+    if args.end and not args.fetch_only:
+        raise SystemExit("ERROR: --end requires --fetch-only (to avoid truncating web/data/stocks/*.js)")
+
     today = date.today()
-    end = f"{today.year:04d}-{today.month:02d}"
+    end = args.end or f"{today.year:04d}-{today.month:02d}"
     months = fd.month_range(args.start, end)
     t0 = time.time()
-    print(f"[{'REBUILD' if args.rebuild else 'FETCH'}] {months[0]} -> {months[-1]}")
+    mode = "REBUILD" if args.rebuild else ("FETCH-ONLY" if args.fetch_only else "FETCH")
+    print(f"[{mode}] {months[0]} -> {months[-1]}")
 
     # The TAIEX months (shared with fetch_data.py's cache) define the calendar.
     calendar = set()
@@ -600,6 +608,79 @@ def main():
         calendar[-backfill_n] if backfill_n and len(calendar) > backfill_n
         else (calendar[0] if backfill_n else "9999-99-99")
     )
+
+    if args.fetch_only:
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        stop = threading.Event()
+
+        def run_twse():
+            sess = None if args.rebuild else tables._new_session()
+            try:
+                for i, d in enumerate(calendar, 1):
+                    if stop.is_set():
+                        break
+                    ymd = d.replace("-", "")
+                    in_bf = d >= backfill_cutoff
+                    ro_new = args.rebuild or (not in_bf)
+                    mv = 2 if ((not args.rebuild) and (args.upgrade_cache or in_bf)) else None
+                    tables.fetch_quotes_day(ymd, args.rebuild, session=sess, min_version=mv)
+                    tables.fetch_t86_detail_day(ymd, args.rebuild, session=sess, min_version=mv)
+                    tables.fetch_margin_all_detail_day(ymd, args.rebuild, session=sess, min_version=mv)
+                    tables.fetch_twse_sbl_day(ymd, rebuild_only=ro_new, session=sess)
+                    tables.fetch_twse_daytrade_day(ymd, rebuild_only=ro_new, session=sess)
+                    tables.fetch_twse_qfii_day(ymd, rebuild_only=ro_new, session=sess)
+                    if i % 25 == 0 or i == len(calendar):
+                        print(f"  [TWSE] {d}  {i}/{len(calendar)}  {(time.time() - t0) / 60:.1f} min",
+                              flush=True)
+            finally:
+                if sess is not None:
+                    sess.close()
+
+        def run_tpex():
+            sess = None if args.rebuild else tables._new_session()
+            try:
+                for i, d in enumerate(calendar, 1):
+                    if stop.is_set():
+                        break
+                    ymd = d.replace("-", "")
+                    in_bf = d >= backfill_cutoff
+                    ro_new = args.rebuild or (not in_bf)
+                    mv = 2 if ((not args.rebuild) and (args.upgrade_cache or in_bf)) else None
+                    tables.fetch_tpex_detail_day(ymd, args.rebuild, session=sess, min_version=mv)
+                    tables.fetch_tpex_sbl_day(ymd, rebuild_only=ro_new, session=sess)
+                    tables.fetch_tpex_daytrade_day(ymd, rebuild_only=ro_new, session=sess)
+                    tables.fetch_tpex_qfii_day(ymd, rebuild_only=ro_new, session=sess)
+                    if i % 25 == 0 or i == len(calendar):
+                        print(f"  [TPEx] {d}  {i}/{len(calendar)}  {(time.time() - t0) / 60:.1f} min",
+                              flush=True)
+            finally:
+                if sess is not None:
+                    sess.close()
+
+        if args.rebuild:
+            run_twse()
+            run_tpex()
+        else:
+            ex = ThreadPoolExecutor(max_workers=2)
+            try:
+                f_tw = ex.submit(run_twse)
+                f_tp = ex.submit(run_tpex)
+                f_tw.result()
+                f_tp.result()
+            except KeyboardInterrupt:
+                stop.set()
+                raise
+            finally:
+                ex.shutdown(wait=True)
+
+        st = fd._stats
+        print(f"  [FETCH-ONLY] {months[0]} -> {months[-1]} done · "
+              f"{st['requests']} requests / {st['cache_hits']} cache hits / "
+              f"{st['refreshed']} refreshed / {st['retries']} retries · "
+              f"{(time.time() - t0) / 60:.1f} min")
+        return
 
     # Both exchanges share the trading calendar, and a code is listed on only
     # one of them at a time, so their tables merge into one dict per day.
@@ -619,7 +700,7 @@ def main():
         upgrade_v2 = (not args.rebuild) and (args.upgrade_cache or in_backfill)
         mv = 2 if upgrade_v2 else None
 
-        quotes, nm = tables.fetch_quotes_day(ymd, args.rebuild)
+        quotes, nm = tables.fetch_quotes_day(ymd, args.rebuild, min_version=mv)
         if use_tpex_detail:
             tp_det = tables.fetch_tpex_detail_day(ymd, args.rebuild, min_version=mv)
             tq, tnm, tinst, tmg = tp_det["quotes"], tp_det["names"], tp_det["inst"], tp_det["margin"]

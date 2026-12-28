@@ -142,10 +142,11 @@ def fetch_t86_day(ymd, rebuild_only=False, min_version=None):
     return (p or {}).get("rows") or {}
 
 
-def fetch_t86_detail_day(ymd, rebuild_only=False, min_version=None):
+def fetch_t86_detail_day(ymd, rebuild_only=False, session=None, min_version=None):
     p = fd.fetch("T86", "fund/T86",
                  {"date": ymd, "selectType": "ALLBUT0999", "response": "json"},
-                 ymd, rebuild_only, slim=slim_t86, min_version=min_version)
+                 ymd, rebuild_only, slim=slim_t86, session=session,
+                 min_version=min_version)
     p = p or {}
     return p.get("rows") or {}, p.get("dealerSplit") or {}
 
@@ -1249,14 +1250,15 @@ def fetch_margin_warmup(days, rebuild_only=False):
     return merged
 
 
-def fetch_tpex_detail_day(ymd, rebuild_only=False, min_version=None):
+def fetch_tpex_detail_day(ymd, rebuild_only=False, session=None, min_version=None):
     """Fetch TPEx quotes, inst (incl. dealerSplit), and margin (incl. credit + marketMarginYi)."""
     d = _tpex_date(ymd)
     cache_only = rebuild_only or _tpex_offline("quotes")
     outs = [{}, {}, {}]
     get = lambda name, path, params, slim, o, mv=None: fd.fetch(  # noqa: E731
         name, path, {**params, "date": d, "response": "json"}, ymd, cache_only,
-        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS, outcome=o, min_version=mv)
+        slim=slim, base=TPEX_BASE, headers=TPEX_HEADERS, session=session,
+        outcome=o, min_version=mv)
     q = get("TPEX_QUOTES", "afterTrading/otc", {"type": "EW"}, slim_tpex_quotes, outs[0], min_version)
     i = get("TPEX_INST", "insti/dailyTrade", {"type": "Daily", "sect": "AL"},
             slim_tpex_inst, outs[1], min_version)
@@ -1676,6 +1678,48 @@ def fetch_tpex_index_month(ym, rebuild_only=False):
         _record_tpex(out.get("status", "fail" if p is None else "ok"), family="tpex_index_m")
     rows = (p or {}).get("rows") or {}
     return {d: {"tpexClose": v[0], "tpexTurnoverYi": v[1]} for d, v in rows.items()}
+
+
+def slim_tpex_index_ohlc(payload):
+    """indexInfo/inx (monthly) -> {"rows": {iso_date: [open, high, low, close]}, "_v": 2}."""
+    fields, data = _tpex_table(payload)
+    date_i = _col(fields, lambda f: f == "日期")
+    open_i = _col(fields, lambda f: f.startswith("開市") or f.startswith("開盤"))
+    high_i = _col(fields, lambda f: f.startswith("最高"))
+    low_i = _col(fields, lambda f: f.startswith("最低"))
+    close_i = _col(fields, lambda f: f.startswith("收市") or f.startswith("收盤"))
+    rows = {}
+    if None in (date_i, open_i, high_i, low_i, close_i):
+        if data:
+            raise ValueError(f"unrecognized TPEx index OHLC headers: {fields[:8]}")
+        return _slim_result(rows)
+    for r in data:
+        if max(date_i, open_i, high_i, low_i, close_i) >= len(r):
+            continue
+        d = fd.parse_twse_date(r[date_i])
+        if not d:
+            continue
+        o, h, lo, c = (fd.parse_num(r[i]) for i in (open_i, high_i, low_i, close_i))
+        if c is not None or o is not None:
+            rows[d] = [o, h, lo, c]
+    return _slim_result(rows, _v=2)
+
+
+def fetch_tpex_index_ohlc_month(ym, rebuild_only=False):
+    """{iso_date: {"tpexOpen": o, "tpexHigh": h, "tpexLow": l, "tpexClose": c}} for one YYYYMM."""
+    cache_only = rebuild_only or _tpex_offline("tpex_index_ohlc_m")
+    out = {}
+    p = fd.fetch("TPEX_INDEX_OHLC_M", "indexInfo/inx",
+                 {"date": _tpex_date(ym + "01"), "response": "json"},
+                 ym, cache_only, slim=slim_tpex_index_ohlc,
+                 base=TPEX_BASE, headers=TPEX_HEADERS, outcome=out)
+    if not cache_only:
+        _record_tpex(out.get("status", "fail" if p is None else "ok"), family="tpex_index_ohlc_m")
+    rows = (p or {}).get("rows") or {}
+    return {
+        d: {"tpexOpen": v[0], "tpexHigh": v[1], "tpexLow": v[2], "tpexClose": v[3]}
+        for d, v in rows.items()
+    }
 
 
 def fetch_tpex_index_ohlc(rebuild_only=False, today=None):
