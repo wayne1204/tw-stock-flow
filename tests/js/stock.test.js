@@ -1430,6 +1430,8 @@ async function searchComboboxFlow(t) {
     t.eq("[combobox] typing 中華 opens 3 matches in order with role=combobox & option ids",
       [q.getAttribute("role"), q.getAttribute("aria-expanded"), opts.map(b => [b.id, b.dataset.code])],
       ["combobox", "true", [["q-opt-0", "2204"], ["q-opt-1", "2412"], ["q-opt-2", "7765"]]]);
+    t.ok('[combobox] every .search-opt carries tabindex="-1" so Tab skips options in aria-activedescendant listbox',
+      opts.length === 3 && opts.every(b => b.getAttribute("tabindex") === "-1"));
 
     q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -1437,8 +1439,9 @@ async function searchComboboxFlow(t) {
     t.eq("[combobox] 3x ArrowDown highlights 7765 (q-opt-2), sets aria-activedescendant, and scrolls into view",
       [q.getAttribute("aria-activedescendant"),
        qPop.querySelector('.search-opt[aria-selected="true"]').dataset.code,
+       qPop.querySelector('.search-opt[aria-selected="true"]').getAttribute("tabindex"),
        scrolled[scrolled.length - 1]],
-      ["q-opt-2", "7765", { id: "q-opt-2", code: "7765", opts: { block: "nearest" } }]);
+      ["q-opt-2", "7765", "-1", { id: "q-opt-2", code: "7765", opts: { block: "nearest" } }]);
 
     q.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await sleep(60);

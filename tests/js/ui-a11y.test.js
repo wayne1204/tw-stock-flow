@@ -534,6 +534,48 @@ module.exports = {
       checkComposited("WCAG AA dark text index --band-label-off on 13% --c-up over --bg",
         indexDarkMap["--band-label-off"], darkMap["--c-up"], 0.13, darkMap["--bg"], 4.5);
 
+      // stock.html combobox .search-opt hover & aria-selected composited dark-mode contrast
+      const stockRules = [];
+      for (const m of pageStyles["stock.html"].replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+        const sels = m[1].split(",").map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+        stockRules.push({ sels, body: m[2] });
+      }
+      const stockProp = (sel, prop) => {
+        let val = null;
+        const re = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "i");
+        for (const r of stockRules) {
+          if (r.sels.includes(sel)) {
+            const m = r.body.match(re);
+            if (m) val = m[1].trim();
+          }
+        }
+        return val;
+      };
+      const resolveVar = (expr, map) => {
+        const m = expr && expr.match(/^var\((--[\w-]+)\)$/);
+        return m ? map[m[1]] : null;
+      };
+      const resolveMix = (expr, map) => {
+        const m = expr && expr.match(/^color-mix\(\s*in\s+srgb\s*,\s*var\((--[\w-]+)\)\s+([0-9]*\.?[0-9]+)%\s*,\s*var\((--[\w-]+)\)\s*\)$/i);
+        if (!m || !map[m[1]] || !map[m[3]]) return null;
+        return compositeOver(map[m[1]], parseFloat(m[2]) / 100, map[m[3]]);
+      };
+      const searchStates = [
+        [".search-opt:hover", ["", " .code", " .bdg"]],
+        ['.search-opt[aria-selected="true"]', ["", " .code", " .bdg"]]
+      ];
+      for (const [stateSel, childSuffixes] of searchStates) {
+        const bgHex = resolveMix(stockProp(stateSel, "background"), darkMap);
+        t.ok(`stock.html ${stateSel} declares valid color-mix() background`, !!bgHex, stockProp(stateSel, "background"));
+        for (const suf of childSuffixes) {
+          const fgExpr = stockProp(stateSel + suf, "color") || (suf ? stockProp(".search-opt" + suf, "color") : null);
+          const fgHex = resolveVar(fgExpr, darkMap);
+          const ratio = fgHex && bgHex ? contrastRatio(fgHex, bgHex) : 0;
+          t.ok(`WCAG AA dark contrast ${stateSel}${suf} (${fgExpr} ${fgHex} on ${bgHex}) >= 4.5:1`,
+            ratio >= 4.5, `${ratio.toFixed(2)}:1`);
+        }
+      }
+
       const darkUiPairs = [
         ["--ink-4", "--surface"], ["--ink-4", "--bg"], ["--ink-4", "--surface-2"],
         ["--zoom-track-on", "--surface"], ["--zoom-track-on", "--bg"], ["--zoom-track-on", "--zoom-fill"],

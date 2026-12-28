@@ -141,7 +141,7 @@
   function renderPop(){
     if(!popItems.length){ closePop(); return; }
     qPop.innerHTML = popItems.map((s, i) =>
-      `<button type="button" class="search-opt" id="q-opt-${i}" role="option" data-code="${esc(s.code)}" aria-selected="${i === popIdx}">` +
+      `<button type="button" class="search-opt" id="q-opt-${i}" role="option" tabindex="-1" data-code="${esc(s.code)}" aria-selected="${i === popIdx}">` +
       `<span class="code">${esc(s.code)}</span><span class="nm">${esc(s.name)}</span>` +
       (s.exchange === 'TPEx' ? '<span class="bdg">上櫃</span>' : '') +
       (s.tracked ? '<span class="bdg">分點</span>' : '') + `</button>`).join('');
