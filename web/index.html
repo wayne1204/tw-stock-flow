@@ -143,13 +143,16 @@
     .qspec-n{display:none}
   }
   @media (max-width: 720px), (pointer: coarse){
-    .cover-cta{min-height:44px}
-    .cover-close{width:44px;height:44px}
+    .cover-cta{min-height:38px}
+    .cover-close{width:36px;height:36px}
   }
 
   /* ── Charts ─────────────────────────────── */
   #chart{width:100%;height:900px}
   .panel-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+  .zoom-date-wrap{display:contents}
+  .zoom-date-toggle{display:none}
+  .ctrl-chev{display:inline-block;transition:transform .15s ease}
   .date-pick{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3);font-size:12px}
   .date-pick input{background:var(--bg);color:var(--ink);border:1px solid var(--line);
     border-radius:var(--r-s);padding:4px 8px;font:inherit;font-size:13px}
@@ -337,16 +340,25 @@
        row is left half empty and the headline figure reads first. */
     .group .kpis > .kpi:first-child:nth-last-child(odd){grid-column:1 / -1}
     .quote .kpi:first-child,.quote .kpi.kpi-tpex{grid-column:1 / -1}
+    .quote .kpi:first-child .v{font-size:24px}
     .breadth-section .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
     #breadth-chart{height:260px}
     .panel-head h2{width:100%}
-    .panel-tools{gap:8px;width:100%;flex-wrap:wrap}
-    .panel-tools #seg-range{width:100%;display:flex}
-    .panel-tools #seg-range button{flex:1 1 0;text-align:center}
-    .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
-    .date-pick input{min-width:0;width:100%;padding:6px 6px;font-size:16px;min-height:44px}
+    .panel-tools{gap:8px;width:100%;flex-wrap:wrap;align-items:center}
+    .panel-tools #seg-range{flex:1 1 0;min-width:0;display:flex;width:auto}
+    .panel-tools #seg-range button{flex:1 1 0;text-align:center;padding:4px 3px;min-height:36px}
+    .zoom-date-toggle{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;min-height:36px;padding:4px 9px;
+      background:var(--bg);border:1px solid var(--line);border-radius:var(--r-s);color:var(--ink-2);
+      font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+    .zoom-date-toggle:hover{color:var(--ink);border-color:var(--ink-4)}
+    .zoom-date-toggle[aria-expanded="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--ink-3)}
+    .zoom-date-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
+    .zoom-date-wrap{display:none;order:4;width:100%}
+    .zoom-date-wrap.open{display:flex}
+    .date-pick{flex:1 1 0;min-width:0;gap:5px;white-space:nowrap}
+    .date-pick input{min-width:0;width:100%;padding:4px 6px;font-size:16px;height:34px;min-height:34px}
     .panel-tools .seg{flex:0 0 auto}
-    .panel-tools .seg button{padding:6px 9px}
+    .panel-tools .seg button{padding:4px 9px;min-height:36px}
     .focus-grid{grid-template-columns:1fr}
     /* Two to a row: the day moves under the name, the line beside the price */
     .us-cards{gap:8px}
@@ -360,7 +372,7 @@
     .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
   }
   @media (max-width: 720px), (pointer: coarse){
-    .us-refresh{min-height:44px;min-width:44px}
+    .us-refresh{min-height:30px;min-width:0;padding:3px 10px}
   }
 </style>
 </head>
@@ -623,12 +635,17 @@
             <button data-v="36">3Y</button>
             <button data-v="0">全部</button>
           </div>
-          <label class="date-pick">起始日
-            <input type="date" id="zoom-start" aria-label="圖表起始日"></label>
+          <div class="zoom-date-wrap" id="zoom-start-wrap">
+            <label class="date-pick">起始日
+              <input type="date" id="zoom-start" aria-label="圖表起始日"></label>
+          </div>
           <div class="seg" id="seg-period" role="group" aria-label="K 線週期">
             <button data-v="D" aria-pressed="true">日</button>
             <button data-v="W">週</button>
           </div>
+          <button type="button" class="zoom-date-toggle" id="btn-zoom-date" aria-expanded="false" aria-controls="zoom-start-wrap">
+            <span>起始</span><span class="ctrl-chev" aria-hidden="true">▾</span>
+          </button>
         </div>
       </div>
       <!-- The 法人 and ETF controls float over the panels they switch,

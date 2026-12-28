@@ -37,6 +37,9 @@
   /* ── Header ─────────────────────────────── */
   .back-link{display:inline-block;color:var(--ink-3);text-decoration:none;font-size:12px;margin-bottom:3px}
   .back-link:hover{color:var(--ink)}
+  .ctrl-fold{display:contents}
+  .ctrl-toggle{display:none}
+  .ctrl-chev{display:inline-block;transition:transform .15s ease}
 
   .kpis{grid-template-columns:repeat(auto-fit,minmax(178px,1fr))}
 
@@ -132,6 +135,26 @@
      read by scrolling sideways on a 390px screen; each episode gets its own
      block with the column name beside every value (via td[data-label]). */
   @media (max-width: 720px){
+    .back-link{min-height:32px;display:inline-flex;align-items:center}
+    .ctrl-fold{display:block;width:100%}
+    .ctrl-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px 12px;
+      background:var(--surface);border:1px solid var(--line);border-radius:var(--r);color:var(--ink);
+      font:inherit;font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;box-shadow:var(--card-shadow)}
+    .ctrl-toggle:hover{border-color:var(--ink-4)}
+    .ctrl-toggle-k{color:var(--ink-3);font-size:12px;flex:0 0 auto}
+    .ctrl-toggle-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
+    .ctrl-toggle .ctrl-chev{flex:0 0 auto;color:var(--ink-3)}
+    .ctrl-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
+    .ctrl-fold:not(.open) .controls{display:none}
+    .ctrl-fold.open .controls{display:flex;flex-direction:column;align-items:stretch;gap:10px;
+      margin-top:8px;padding:12px;background:var(--surface);border:1px solid var(--line);
+      border-radius:var(--r);box-shadow:var(--card-shadow)}
+    .ctrl-fold.open .controls > div{width:100%}
+    .ctrl-fold.open .controls .seg{display:flex;width:100%}
+    .ctrl-fold.open .controls .seg button{flex:1 1 0;min-height:36px;text-align:center}
+    .ctrl-fold.open .controls > div:last-child .ctrl-label{display:none}
+    .ctrl-fold.open #btn-csv{width:100%;min-height:40px}
+
     .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 
     .ctx{padding:12px 12px 4px}
@@ -139,14 +162,15 @@
     .ctx-strip{grid-column:1 / -1;grid-row:2;margin-top:2px}
     .ctx-v{font-size:12.5px}
 
-    .panel-tools{gap:8px;width:100%}
-    .date-pick{flex:1 1 auto;min-width:0;gap:5px;white-space:nowrap}
-    .date-pick input{min-width:0;width:100%;padding:6px 6px;font-size:16px;min-height:44px}
+    .panel-tools{gap:6px 8px;width:100%}
+    .date-pick{flex:1 1 0;min-width:0;gap:5px;white-space:nowrap}
+    .date-pick input{min-width:0;width:100%;padding:4px 6px;font-size:16px;height:34px;min-height:34px}
+    .ctrl-label{margin-bottom:3px}
     .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
 
     .sortbar{display:flex}
-    .sortbar select{font-size:16px;min-height:44px}
-    .sortbar button{min-height:44px}
+    .sortbar select{font-size:16px;height:36px;min-height:36px;padding:4px 8px}
+    .sortbar button{height:36px;min-height:36px;padding:4px 10px}
     .tbl-scroll{overflow-x:visible;border:0;background:transparent;border-radius:0;box-shadow:none}
     table{min-width:0;display:block}
     thead{display:none}
@@ -192,35 +216,42 @@
       <h1>台股大盤修正波段分析</h1>
       <div class="sub" id="meta">載入中…</div>
     </div>
-    <div class="controls">
-      <div>
-        <span class="ctrl-label">修正門檻</span>
-        <div class="seg" id="seg-threshold" role="group" aria-label="修正門檻">
-          <button data-v="0.05">5%</button>
-          <button data-v="0.07" aria-pressed="true">7%</button>
-          <button data-v="0.10">10%</button>
-          <button data-v="0.15">15%</button>
+    <div class="ctrl-fold" id="ctrl-fold">
+      <button type="button" class="ctrl-toggle" id="btn-ctrl-toggle" aria-expanded="false" aria-controls="drawdown-controls">
+        <span class="ctrl-toggle-k">條件</span>
+        <span class="ctrl-toggle-v num" id="ctrl-summary">7% · 收盤價 · 嚴格</span>
+        <span class="ctrl-chev" aria-hidden="true">▾</span>
+      </button>
+      <div class="controls" id="drawdown-controls">
+        <div>
+          <span class="ctrl-label">修正門檻</span>
+          <div class="seg" id="seg-threshold" role="group" aria-label="修正門檻">
+            <button data-v="0.05">5%</button>
+            <button data-v="0.07" aria-pressed="true">7%</button>
+            <button data-v="0.10">10%</button>
+            <button data-v="0.15">15%</button>
+          </div>
         </div>
-      </div>
-      <div>
-        <span class="ctrl-label">價格基準</span>
-        <div class="seg" id="seg-mode" role="group" aria-label="價格基準">
-          <button data-v="intraday">盤中高低</button>
-          <button data-v="close" aria-pressed="true">收盤價</button>
+        <div>
+          <span class="ctrl-label">價格基準</span>
+          <div class="seg" id="seg-mode" role="group" aria-label="價格基準">
+            <button data-v="intraday">盤中高低</button>
+            <button data-v="close" aria-pressed="true">收盤價</button>
+          </div>
         </div>
-      </div>
-      <div>
-        <span class="ctrl-label">收復認定</span>
-        <div class="seg" id="seg-tol" role="group" aria-label="收復認定容差">
-          <button data-v="0" aria-pressed="true">嚴格</button>
-          <button data-v="0.01">1%</button>
-          <button data-v="0.02">2%</button>
-          <button data-v="0.03">3%</button>
+        <div>
+          <span class="ctrl-label">收復認定</span>
+          <div class="seg" id="seg-tol" role="group" aria-label="收復認定容差">
+            <button data-v="0" aria-pressed="true">嚴格</button>
+            <button data-v="0.01">1%</button>
+            <button data-v="0.02">2%</button>
+            <button data-v="0.03">3%</button>
+          </div>
         </div>
-      </div>
-      <div>
-        <span class="ctrl-label">&nbsp;</span>
-        <button class="btn" id="btn-csv">匯出 CSV</button>
+        <div>
+          <span class="ctrl-label">&nbsp;</span>
+          <button class="btn" id="btn-csv">匯出 CSV</button>
+        </div>
       </div>
     </div>
   </header>
@@ -271,7 +302,7 @@
         <div class="seg seg-sm chart-float" id="seg-desk" role="group" aria-label="法人買賣超對象">
           <button data-v="foreign" aria-pressed="true">外資</button>
           <button data-v="trust">投信</button>
-          <button data-v="dealer">自營商</button>
+          <button data-v="dealer">自營<span class="tab-long">商</span></button>
           <button data-v="total">合計</button>
         </div>
         <div class="seg seg-sm chart-float" id="seg-etf" role="group" aria-label="融資是否含 ETF">

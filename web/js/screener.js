@@ -291,6 +291,34 @@
   const table = document.getElementById('t');
   const thead = table.querySelector('thead'), tbody = table.querySelector('tbody');
   const moreBtn = document.getElementById('btn-more');
+  const mFilterBtn = document.getElementById('btn-screener-filters');
+  const mFilterBadge = document.getElementById('screener-filter-badge');
+  const mFilterPanel = document.getElementById('screener-filters-panel');
+  const mXfiltersRow = document.getElementById('screener-xfilters-row');
+
+  if(mFilterBtn && mFilterPanel){
+    mFilterBtn.addEventListener('click', () => {
+      const open = mFilterBtn.getAttribute('aria-expanded') !== 'true';
+      mFilterBtn.setAttribute('aria-expanded', String(open));
+      mFilterPanel.classList.toggle('m-open', open);
+      if(mXfiltersRow) mXfiltersRow.classList.toggle('m-open', open);
+    });
+  }
+
+  function updateMobileFilterBadge(){
+    if(!mFilterBtn || !mFilterBadge) return;
+    const active =
+      (state.market !== 'all' ? 1 : 0) +
+      (state.type !== 'stock' ? 1 : 0) +
+      (state.size !== 'all' ? 1 : 0) +
+      (savedMinValue === null && state.minValue !== 0.5 ? 1 : 0) +
+      (state.sector !== 'all' ? 1 : 0) +
+      state.extras.size +
+      (state.codes ? 1 : 0);
+    mFilterBadge.textContent = String(active);
+    mFilterBadge.hidden = active === 0;
+    mFilterBtn.classList.toggle('has-active', active > 0);
+  }
 
   function renderHead(){
     const unit = UNIT_NAME[state.unit];
@@ -310,6 +338,7 @@
 
   function render(){
     renderExtraFilters();
+    updateMobileFilterBadge();
     renderHead();
     const rows = visibleRows();
     const shown = rows.slice(0, state.shown);

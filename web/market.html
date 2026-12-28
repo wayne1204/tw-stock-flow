@@ -116,21 +116,29 @@
   }
   @media (max-width: 720px){
     .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .panel-head h2{width:100%}
+    .panel-tools{width:100%;gap:8px}
+    .tool-row{padding:8px 10px;gap:8px}
+    #heat-tools-panel.m-open{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%}
+    #seg-credit-range,#seg-flows-range{width:100%;display:flex}
+    #seg-credit-range button,#seg-flows-range button{flex:1 1 0;text-align:center;padding:4px 4px}
+    #seg-heat-size button,#seg-heat-color button,#seg-heat-mkt button{padding:4px 8px;font-size:12px}
+    .heat-sel{flex:1 1 110px;min-width:0}
     .chart-box{height:300px}
     .chart-tall{height:440px}
     .chart-heat{height:480px}
     .tbl-wrap.pad{margin:0 4px 8px}
     .tbl-search{flex:1 1 100%}
-    .more .btn{width:calc(100% - 8px);padding:10px}
+    .more .btn{width:calc(100% - 8px);padding:8px}
     .stk-link{display:flex;flex-wrap:wrap;column-gap:5px;row-gap:2px;white-space:normal;align-items:center}
     .stk-link .nm{flex:1 1 100%;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .sector-expand{position:sticky;left:0;max-width:calc(100vw - 36px);padding:8px}
     .legend{gap:6px 12px;padding:6px 8px 10px}
   }
   @media (max-width: 720px), (pointer: coarse){
-    .tbl-search{font-size:16px;min-height:44px}
-    .heat-sel{font-size:16px;min-height:44px}
-    .sector-btn{min-height:44px}
+    .tbl-search{font-size:16px;height:34px;min-height:34px;padding:4px 10px}
+    .heat-sel{font-size:16px;height:34px;min-height:34px;padding:4px 8px}
+    .sector-btn{min-height:34px}
   }
 </style>
 </head>
@@ -187,20 +195,30 @@
         </div>
         <div class="tool-row">
           <div class="panel-tools">
-            <div class="seg seg-sm" id="seg-heat-mkt" role="group" aria-label="熱力圖市場">
-              <button type="button" data-v="all" aria-pressed="true">全部</button>
-              <button type="button" data-v="twse">上市</button>
-              <button type="button" data-v="tpex">上櫃</button>
+            <button type="button" class="m-toggle" id="btn-heat-tools" aria-expanded="false" aria-controls="heat-tools-panel">
+              <span class="m-toggle-main">
+                <span class="m-toggle-lbl">篩選與縮放</span>
+                <span class="m-toggle-sum" id="heat-tools-summary">全部 · 全部產業</span>
+              </span>
+              <span class="m-badge num" id="heat-tools-badge" hidden></span>
+              <span class="m-chev" aria-hidden="true">▾</span>
+            </button>
+            <div class="m-collapse" id="heat-tools-panel">
+              <div class="seg seg-sm" id="seg-heat-mkt" role="group" aria-label="熱力圖市場">
+                <button type="button" data-v="all" aria-pressed="true">全部</button>
+                <button type="button" data-v="twse">上市</button>
+                <button type="button" data-v="tpex">上櫃</button>
+              </div>
+              <select id="heat-sector" class="heat-sel" aria-label="篩選單一產業">
+                <option value="all">全部產業</option>
+              </select>
+              <div class="seg seg-sm" role="group" aria-label="熱力圖縮放">
+                <button type="button" id="btn-heat-zoom-in" aria-label="放大熱力圖">＋</button>
+                <button type="button" id="btn-heat-zoom-out" aria-label="縮小熱力圖">－</button>
+                <button type="button" id="btn-heat-reset">重設</button>
+              </div>
             </div>
-            <select id="heat-sector" class="heat-sel" aria-label="篩選單一產業">
-              <option value="all">全部產業</option>
-            </select>
             <button type="button" class="btn btn-sm" id="btn-heat-back" hidden>← 返回全市場</button>
-            <div class="seg seg-sm" role="group" aria-label="熱力圖縮放">
-              <button type="button" id="btn-heat-zoom-in" aria-label="放大熱力圖">＋</button>
-              <button type="button" id="btn-heat-zoom-out" aria-label="縮小熱力圖">－</button>
-              <button type="button" id="btn-heat-reset">重設</button>
-            </div>
           </div>
           <span class="hint num" id="heatmap-hint"></span>
         </div>

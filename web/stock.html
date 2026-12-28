@@ -60,6 +60,9 @@
   .search-opt .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .search-opt .bdg{font-size:12px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink-3)}
   .panel-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+  .head-opts-fold,.head-opts{display:contents}
+  .mob-toggle{display:none}
+  .ctrl-chev{display:inline-block;transition:transform .15s ease}
   .panel-chips{display:inline-flex;flex-wrap:wrap;gap:5px;align-items:center}
   .pchip{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--ink-3);
     border-radius:999px;min-height:24px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}
@@ -167,7 +170,7 @@
     .favs button:hover .rm{display:inline-flex}
   }
   @media (max-width: 900px), (pointer: coarse){
-    .favs button[data-code]{min-height:44px;align-items:center}
+    .favs button[data-code]{min-height:34px;align-items:center}
   }
   @media (max-width: 900px) and (hover:none){ .favs button[aria-pressed="true"] .rm{display:inline-flex} }
 
@@ -316,30 +319,57 @@
       padding:2px 4px;min-width:0;flex:1 1 auto;display:flex;flex-direction:column;line-height:1.3;cursor:pointer}
     .qbar-name{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .qbar-name::after{content:" ⌕";color:var(--ink-3);font-weight:400}
-    .qbar-px{font-size:12px;color:var(--ink-2);white-space:nowrap}
+    .qbar-px{font-size:12px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .qbar-jump{display:flex;gap:2px;flex:0 0 auto}
-    .qbar-jump a{color:var(--ink-2);text-decoration:none;font-size:12.5px;padding:7px 8px;border-radius:var(--r-s);
-      min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+    .qbar-jump a{color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 6px;border-radius:var(--r-s);
+      min-height:36px;min-width:34px;display:inline-flex;align-items:center;justify-content:center}
     .qbar-jump a:active{background:var(--surface-2)}
 
     /* Header: search first and full width, then the date stepper, then the
        chart's range and unit. Labels go: each control says what it is. */
     /* With the account panel on top, the theme button sits inside its corner */
-    .wrap:has(.with-side) #btn-theme{top:20px;right:20px}
-    #account{padding-right:52px}      /* a long name would push 登出 under it */
+    .wrap:has(.with-side) #btn-theme{top:18px;right:18px}
+    #account{padding-right:46px}      /* a long name would push 登出 under it */
     .controls{gap:8px}
     .controls > div{min-width:0}
     .controls > div:has(> .search){flex:1 1 100%}
     .controls .ctrl-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-    .search input{width:100%;font-size:16px;min-height:44px;padding:9px 12px;border-radius:10px}
+    .search input{width:100%;font-size:16px;height:38px;min-height:38px;padding:6px 10px;border-radius:8px}
     .search-msg{position:static;margin-top:4px}
-    .fav-edit input{font-size:16px;min-height:44px}
-    /* Unit takes a full row on mobile so 3-button control fits at 44px */
-    .controls > div:has(> #seg-unit){flex:1 1 100%}
+    .fav-edit input{font-size:16px;height:34px;min-height:34px}
+    /* Secondary header settings (date + unit) fold behind a single compact bar on mobile */
+    .head-opts-fold{display:block;flex:1 1 100%;width:100%}
+    .head-opts-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:7px 12px;
+      background:var(--surface);border:1px solid var(--line);border-radius:var(--r);color:var(--ink);
+      font:inherit;font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;box-shadow:var(--card-shadow)}
+    .head-opts-toggle:hover{border-color:var(--ink-4)}
+    .head-opts-toggle .toggle-k{color:var(--ink-3);font-size:12px;flex:0 0 auto}
+    .head-opts-toggle .toggle-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
+    .head-opts-toggle .ctrl-chev{flex:0 0 auto;color:var(--ink-3)}
+    .head-opts-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
+    .head-opts-fold:not(.open) .head-opts{display:none}
+    .head-opts-fold.open .head-opts{display:flex;flex-direction:column;gap:10px;margin-top:8px;padding:10px 12px;
+      background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--card-shadow)}
+    .head-opts-fold.open .ctrl-label{position:static;width:auto;height:auto;overflow:visible;clip:auto;margin-bottom:4px}
     #seg-unit{display:flex;width:100%}
-    #seg-unit button{flex:1 0 auto;padding:6px 6px;font-size:12.5px}
+    #seg-unit button{flex:1 1 0;min-height:36px;padding:4px 6px;font-size:12.5px}
     .title-row{gap:8px}
-    .btn-fav{padding:5px 10px}
+    .btn-fav{padding:4px 10px}
+    #chart-panel .panel-tools{width:100%;gap:8px;align-items:center}
+    #chart-panel #seg-range{flex:1 1 0;min-width:0;display:flex}
+    #chart-panel #seg-range button{flex:1 1 0;text-align:center;padding:3px 3px;min-height:36px}
+    #chart-panel #seg-kperiod{flex:0 0 auto}
+    #chart-panel #seg-kperiod button{padding:3px 9px;min-height:36px}
+    #btn-panel-toggle{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;min-height:36px;padding:4px 10px;
+      background:var(--bg);border:1px solid var(--line);border-radius:var(--r-s);color:var(--ink-2);
+      font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+    #btn-panel-toggle:hover{color:var(--ink);border-color:var(--ink-4)}
+    #btn-panel-toggle[aria-expanded="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--ink-3)}
+    #btn-panel-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
+    #chart-panel #panel-toggles{display:none;order:4;width:100%;flex-wrap:wrap;gap:8px;padding-top:4px}
+    #chart-panel #panel-toggles.open{display:flex}
+    #chart-panel #panel-toggles .pchip{flex:0 0 auto;white-space:nowrap;min-height:34px;padding:4px 12px;font-size:12.5px}
+    #br .panel-head #seg-period button{padding:3px 8px;font-size:12px}
 
     .kpi-bar-meta .meta-detail{display:none}
 
@@ -360,13 +390,13 @@
     .brokers th:nth-child(3),.brokers td:nth-child(3){display:none}
   }
   @media (max-width: 720px), (pointer: coarse){
-    .icon-btn{min-width:44px;min-height:44px;width:44px;height:44px}
-    .fav-colors{gap:6px}
-    .fav-colors button{width:44px;height:44px}
-    .fav-colors button::before{width:22px;height:22px}
-    .favs .rm{min-width:44px;min-height:44px;width:44px;height:44px}
-    .favs .grp-hd,.mops-item > summary,.search-opt{min-height:44px}
-    .kpi-toggle{min-height:44px;padding:8px 12px;font-size:12.5px}
+    .icon-btn{min-width:32px;min-height:32px;width:32px;height:32px}
+    .fav-colors{gap:4px}
+    .fav-colors button{width:32px;height:32px}
+    .fav-colors button::before{width:18px;height:18px}
+    .favs .rm{min-width:32px;min-height:32px;width:32px;height:32px}
+    .favs .grp-hd,.mops-item > summary,.search-opt{min-height:36px}
+    .kpi-toggle{min-height:34px;padding:5px 10px;font-size:12.5px}
   }
   @media (min-width: 901px) and (pointer: coarse), (min-width: 901px) and (hover: none){
     .favs button[data-code]:not([aria-pressed="true"]):not(:hover):not(:focus-within) .rm{display:none}
@@ -463,21 +493,30 @@
           <div class="search-msg" id="q-msg" role="status" aria-live="polite"></div>
         </div>
       </div>
-      <div>
-        <label class="ctrl-label" for="d-pick">日期</label>
-        <div class="date-nav">
-          <button class="btn" id="d-prev" aria-label="前一交易日">‹</button>
-          <input type="date" id="d-pick" aria-label="檢視日期">
-          <button class="btn" id="d-next" aria-label="後一交易日">›</button>
-          <button class="btn" id="d-latest">最新</button>
-        </div>
-      </div>
-      <div>
-        <span class="ctrl-label">買賣超單位</span>
-        <div class="seg" id="seg-unit" role="group" aria-label="法人與主力買賣超單位">
-          <button data-v="lots" aria-pressed="true">張</button>
-          <button data-v="amt">金額（億）</button>
-          <button data-v="vol">佔均量 %</button>
+      <div class="head-opts-fold" id="head-opts-fold">
+        <button type="button" class="mob-toggle head-opts-toggle" id="btn-head-opts" aria-expanded="false" aria-controls="head-opts">
+          <span class="toggle-k">日期 · 單位</span>
+          <span class="toggle-v num" id="head-opts-summary">最新 · 張</span>
+          <span class="ctrl-chev" aria-hidden="true">▾</span>
+        </button>
+        <div class="head-opts" id="head-opts">
+          <div>
+            <label class="ctrl-label" for="d-pick">日期</label>
+            <div class="date-nav">
+              <button class="btn" id="d-prev" aria-label="前一交易日">‹</button>
+              <input type="date" id="d-pick" aria-label="檢視日期">
+              <button class="btn" id="d-next" aria-label="後一交易日">›</button>
+              <button class="btn" id="d-latest">最新</button>
+            </div>
+          </div>
+          <div>
+            <span class="ctrl-label">買賣超單位</span>
+            <div class="seg" id="seg-unit" role="group" aria-label="法人與主力買賣超單位">
+              <button data-v="lots" aria-pressed="true">張</button>
+              <button data-v="amt">金額（億）</button>
+              <button data-v="vol">佔均量 %</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -512,6 +551,10 @@
             <button data-v="D" aria-pressed="true">日</button>
             <button data-v="W">週</button>
           </div>
+          <button type="button" class="mob-toggle" id="btn-panel-toggle" aria-expanded="false" aria-controls="panel-toggles">
+            <span class="num" id="panel-toggle-lbl">副圖 (3)</span>
+            <span class="ctrl-chev" aria-hidden="true">▾</span>
+          </button>
         </div>
       </div>
       <!-- Each 法人 button toggles its own series; positioned by renderChart()

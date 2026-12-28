@@ -110,16 +110,20 @@
   .stock-link{color:var(--ink-2);font-size:12.5px;text-decoration:none}
   .stock-link:hover{color:var(--ink);text-decoration:underline}
 
+  .m-cond-bar{display:none}
   @media (max-width: 900px){ .tiles{grid-template-columns:1fr} }
   @media (max-width: 720px){
     header .controls:not(:has(> div:not([hidden]))){display:none}
-    .seg.seg-wrap{overflow:visible}
-    .seg.seg-wrap button{padding:6px 10px}
-    .chip{padding:5px 11px;font-size:13px}
-    .cond-res{padding:12px 8px 4px}
+    .m-cond-bar{display:block;padding:8px 10px;border-bottom:1px solid var(--line-2)}
+    .cond-ctl.m-open{border-bottom:1px solid var(--line-2)}
+    .seg.seg-wrap{overflow:visible;gap:4px}
+    .seg.seg-wrap button{padding:4px 8px;font-size:12px}
+    .presets{gap:6px}
+    .chip{padding:3px 9px;font-size:12px}
+    .cond-res{padding:12px 8px 4px;border-top:0}
     .cond-rank{padding:0 8px}
     .tile-val{font-size:21px}
-    .stock-pick input{font-size:16px;min-height:44px;flex:1 1 0}
+    .stock-pick input{font-size:16px;height:36px;min-height:36px;padding:5px 10px;flex:1 1 0}
     .stock-pick .hint:not(:empty){flex-basis:100%}
     th,td{padding:5px 6px;font-size:12px}
     .tbl th:first-child,.tbl td:first-child{max-width:10.5em;white-space:normal}
@@ -127,7 +131,7 @@
     #cond .tbl{margin:0 0 6px}
   }
   @media (max-width: 720px), (pointer: coarse){
-    table.rank th[data-rsort] button{min-height:44px;padding:5px 6px}
+    table.rank th[data-rsort] button{min-height:34px;padding:5px 6px}
   }
 </style>
 </head>
@@ -157,8 +161,18 @@
       <div class="panel-head">
         <h2 id="cond-h">條件回測</h2>
       </div>
+      <div class="m-cond-bar">
+        <button type="button" class="m-toggle" id="btn-cond-ctl" aria-expanded="false" aria-controls="cond-ctl">
+          <span class="m-toggle-main">
+            <span class="m-toggle-lbl">設定條件</span>
+            <span class="m-toggle-sum" id="cond-ctl-summary"></span>
+          </span>
+          <span class="m-badge num" id="cond-ctl-badge" hidden></span>
+          <span class="m-chev" aria-hidden="true">▾</span>
+        </button>
+      </div>
       <!-- One row per kind of filter; js/conditions-page.js fills in the buttons -->
-      <div class="cond-ctl" id="cond-ctl">
+      <div class="cond-ctl m-collapse" id="cond-ctl">
         <div class="f-row">
           <span class="f-name">範圍</span>
           <div class="f-set">

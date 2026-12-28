@@ -477,6 +477,23 @@
     refocus(`#thead th[data-k="${k}"] button`);
   });
 
+  const ctrlFold = document.getElementById('ctrl-fold');
+  const btnCtrlToggle = document.getElementById('btn-ctrl-toggle');
+  const ctrlSummary = document.getElementById('ctrl-summary');
+  function updateCtrlSummary(){
+    if(!ctrlSummary) return;
+    const t = `${(threshold * 100).toFixed(0)}%`;
+    const m = mode === 'intraday' ? '盤中高低' : '收盤價';
+    const r = recoverTol === 0 ? '嚴格' : `容差 ${(recoverTol * 100).toFixed(0)}%`;
+    ctrlSummary.textContent = `${t} · ${m} · ${r}`;
+  }
+  if(btnCtrlToggle && ctrlFold){
+    btnCtrlToggle.addEventListener('click', ()=>{
+      const open = ctrlFold.classList.toggle('open');
+      btnCtrlToggle.setAttribute('aria-expanded', String(open));
+    });
+  }
+
   segHandler('seg-threshold', v=>{ threshold = parseFloat(v); }, recompute);
   segHandler('seg-mode',      v=>{ mode = v; }, recompute);
   segHandler('seg-tol',       v=>{ recoverTol = parseFloat(v); }, recompute);
@@ -527,6 +544,7 @@
     // Back to the opening view instead.
     selected = -1;
     mc.setView(mc.latest(12));
+    updateCtrlSummary();
     renderKpis(); renderContext(); mc.render(); renderOverlay(); renderTable();
   }
 

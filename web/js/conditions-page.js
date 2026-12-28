@@ -205,6 +205,29 @@
 
   // ── controls ──────────────────────────────────────────
   const ctl = document.getElementById('cond-ctl');
+  const mCondBtn = document.getElementById('btn-cond-ctl');
+  const mCondSum = document.getElementById('cond-ctl-summary');
+  const mCondBadge = document.getElementById('cond-ctl-badge');
+  if(mCondBtn && ctl){
+    mCondBtn.addEventListener('click', () => {
+      const open = mCondBtn.getAttribute('aria-expanded') !== 'true';
+      mCondBtn.setAttribute('aria-expanded', String(open));
+      ctl.classList.toggle('m-open', open);
+    });
+  }
+  function updateMobileCondSummary(){
+    if(!mCondBtn) return;
+    const count = st.filter(s => s > 0).length + (stock.code ? 1 : 0);
+    if(mCondSum){
+      const prefix = stock.code ? `${stock.code}${stock.name ? ' ' + stock.name : ''} · ` : '';
+      mCondSum.textContent = prefix + labelOf(st);
+    }
+    if(mCondBadge){
+      mCondBadge.textContent = String(count);
+      mCondBadge.hidden = count === 0;
+    }
+    mCondBtn.classList.toggle('has-active', count > 0);
+  }
   const dimHtml = i => {
     const d = DIMS[i];
     return `<div class="f cond-dim${i === SZ ? ' size' : ''}"><span>${esc(i === SZ ? '市值' : d.label.replace(/（.*/, ''))}</span>` +
@@ -421,6 +444,7 @@
   let renderSeq = 0;
   let shown = null;                      // [cell, base] on screen, for a chart that comes later
   function render(){
+    updateMobileCondSummary();
     const seq = ++renderSeq;
     const bodyEl = document.getElementById('cond-body'), emptyEl = document.getElementById('cond-empty');
     if(!ready()){

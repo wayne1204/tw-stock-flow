@@ -703,7 +703,7 @@
     const narrow = isNarrow();
     const coarse = isCoarse ? isCoarse() : false;
     const small = narrow || coarse;
-    const baseGap = small ? 36 : 34, floatGap = 80;
+    const baseGap = small ? 36 : 34, floatGap = 56;
     const top0 = narrow ? 30 : 28, foot = narrow ? 34 : 44;
     const mainH = narrow ? 200 : 280, subH = narrow ? 62 : 84;
     const grids = [], idxOf = {}; let top = top0;
@@ -847,10 +847,14 @@
   const maLegend = () => {
     const view = V(), si = vSel();
     return {data:Object.keys(MAS), top:L.grids[0].top-(L.narrow?22:21), right:L.right,
-      itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
-      textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5},
+      itemWidth:L.narrow?10:12, itemHeight:3, itemGap:L.narrow?6:14, icon:'rect',
+      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10.5:11.5},
       inactiveColor:COLORS.ink4,
-      formatter:n => { const v = view[MAS[n]][si]; return typeof v === 'number' ? `${n} ${nf(v,2)}` : n; }};
+      formatter:n => {
+        if(L.narrow) return n;
+        const v = view[MAS[n]][si];
+        return typeof v === 'number' ? `${n} ${nf(v,2)}` : n;
+      }};
   };
 
   // A dashed vertical rule on every active panel at the selected session. Hung on
@@ -1000,7 +1004,7 @@
     }, {notMerge:true});
 
     const instSeg = document.getElementById('seg-inst');
-    instSeg.style.top   = (L.grids[idx.INST].top - ((L.narrow || L.coarse) ? 74 : 31)) + 'px';
+    instSeg.style.top   = (L.grids[idx.INST].top - ((L.narrow || L.coarse) ? 54 : 31)) + 'px';
     instSeg.style.right = L.right + 'px';
   }
 
@@ -1252,17 +1256,34 @@
     });
   }
 
+  const headOptsFold = document.getElementById('head-opts-fold');
+  const btnHeadOpts = document.getElementById('btn-head-opts');
+  const headOptsSummary = document.getElementById('head-opts-summary');
+  function syncHeadOptsSummary(){
+    if(!headOptsSummary) return;
+    const dt = !S ? '最新' : (isLatest() ? '最新' : fd(S.dates[sel]));
+    headOptsSummary.textContent = `${dt} · ${UNITS[unit].name}`;
+  }
+  if(btnHeadOpts && headOptsFold){
+    btnHeadOpts.addEventListener('click', ()=>{
+      const open = headOptsFold.classList.toggle('open');
+      btnHeadOpts.setAttribute('aria-expanded', String(open));
+    });
+  }
+
   function setUnit(v, persist){
     if(!UNITS[v]) return;
     unit = v;
     document.querySelectorAll('#seg-unit button').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     if(persist){ try { localStorage.setItem(UNIT_KEY, v); } catch {} }
+    syncHeadOptsSummary();
   }
   try {
     const savedUnit = localStorage.getItem(UNIT_KEY);
     if(savedUnit && UNITS[savedUnit]) setUnit(savedUnit, false);
   } catch {}
+  syncHeadOptsSummary();
 
   seg('seg-range', v=>{ range = +v; if(S && chart) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
   seg('seg-period', v=>{ period = v; if(S) renderBrokers(); });
@@ -1270,9 +1291,19 @@
   seg('seg-unit', v=>{ setUnit(v, true); }, ()=>{ if(S){ renderKpis(); redrawChart(); } });
   // Panel visibility toggles (persisted)
   const panelToggleBox = document.getElementById('panel-toggles');
+  const btnPanelToggle = document.getElementById('btn-panel-toggle');
+  const panelToggleLbl = document.getElementById('panel-toggle-lbl');
   if(panelToggleBox){
-    const syncPanelBtns = () => panelToggleBox.querySelectorAll('[data-pg]').forEach(b =>
-      b.setAttribute('aria-pressed', String(!!panelOn[b.dataset.pg])));
+    const syncPanelSummary = () => {
+      if(!panelToggleLbl) return;
+      const n = Object.values(panelOn).filter(Boolean).length;
+      panelToggleLbl.textContent = `副圖 (${n})`;
+    };
+    const syncPanelBtns = () => {
+      panelToggleBox.querySelectorAll('[data-pg]').forEach(b =>
+        b.setAttribute('aria-pressed', String(!!panelOn[b.dataset.pg])));
+      syncPanelSummary();
+    };
     syncPanelBtns();
     panelToggleBox.addEventListener('click', e => {
       const b = e.target.closest('[data-pg]'); if(!b) return;
@@ -1282,6 +1313,12 @@
       try { localStorage.setItem(PANEL_KEY, JSON.stringify(panelOn)); } catch {}
       if(S) redrawChart();
     });
+    if(btnPanelToggle){
+      btnPanelToggle.addEventListener('click', ()=>{
+        const open = panelToggleBox.classList.toggle('open');
+        btnPanelToggle.setAttribute('aria-expanded', String(open));
+      });
+    }
   }
   // The period buttons sit in the 主力 panel's summary: picking one must not fold it
   document.getElementById('seg-period').addEventListener('click', e=>e.preventDefault());
@@ -1294,6 +1331,7 @@
     document.getElementById('d-prev').disabled = sel === 0;
     document.getElementById('d-next').disabled = isLatest();
     document.getElementById('d-latest').disabled = isLatest();
+    syncHeadOptsSummary();
   }
   // rezoom: move the chart window to the day (date box, buttons). A click on
   // the chart itself keeps the user's window and only moves the marker.

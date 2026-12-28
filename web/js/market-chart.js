@@ -275,7 +275,7 @@
       const floatPanels = new Set([FLOW, MGN_CHG]);
       if(hasMultiFut && FUT >= 0) floatPanels.add(FUT);
       const baseGap = small ? 36 : 34;
-      const floatGap = 80;
+      const floatGap = 56;
       const top0   = narrow ? 30  : 28;
       const foot   = narrow ? 34  : 44;      // room for the zoom slider
       let mainH = 228, subH = 70;
@@ -462,8 +462,8 @@
     const maLegend = () => ({
       data:MA_N.map(n=>'MA'+n), selected:maOn,
       top:L.grids[0].top-(L.narrow?22:21), right:L.right,
-      itemWidth:12, itemHeight:3, itemGap:L.narrow?8:14, icon:'rect',
-      textStyle:{color:COLORS.ink3, fontSize:L.narrow?11:11.5}, inactiveColor:COLORS.ink4,
+      itemWidth:L.narrow?10:12, itemHeight:3, itemGap:L.narrow?6:14, icon:'rect',
+      textStyle:{color:COLORS.ink3, fontSize:L.narrow?10.5:11.5}, inactiveColor:COLORS.ink4,
       formatter:name => {
         if(L.narrow) return name;
         const v = maData[+name.slice(2)][marked ?? N-1];
@@ -583,8 +583,8 @@
       chart.setOption(opt, {notMerge:true});
 
       // Pin the 法人 control to the right end of the daily-flow panel's title row
-      // (or cleanly above the title on narrow/coarse screens where targets are 44px).
-      const floatOff = (L.narrow || L.coarse) ? 74 : 31;
+      // (or cleanly above the title on narrow/coarse screens).
+      const floatOff = (L.narrow || L.coarse) ? 54 : 31;
       const deskSeg = document.getElementById(ids.desk);
       deskSeg.style.top   = (L.grids[FLOW].top - floatOff) + 'px';
       deskSeg.style.right = L.right + 'px';
@@ -653,6 +653,14 @@
         if(e <= s) e = N-1;
         if(s >= e) s = Math.max(0, e-1);
         chart.dispatchAction({type:'dataZoom', startValue:s, endValue:e});
+      });
+    }
+    const zoomDateBtn = document.getElementById('btn-zoom-date');
+    const zoomDateWrap = document.getElementById('zoom-start-wrap');
+    if(zoomDateBtn && zoomDateWrap){
+      zoomDateBtn.addEventListener('click', ()=>{
+        const open = zoomDateWrap.classList.toggle('open');
+        zoomDateBtn.setAttribute('aria-expanded', String(open));
       });
     }
 

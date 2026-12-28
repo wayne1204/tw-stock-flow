@@ -343,37 +343,42 @@ module.exports = {
       /\.tbl\{[^}]*max-height:75vh;max-height:75dvh/.test(pageStyles["screener.html"]) &&
       /\.tbl\{[^}]*max-height:70vh;max-height:70dvh/.test(pageStyles["screener.html"]));
 
-    t.ok("stock.html desktop >=24px & mobile/coarse >=44px for .icon-btn, .fav-colors button, .favs .rm, .pchip",
+    t.ok("stock.html desktop >=24px & mobile/coarse compact touch targets for .icon-btn, .fav-colors button, .favs .rm, .pchip",
       /\.pchip\{[^}]*min-height:24px/.test(pageStyles["stock.html"]) &&
       /\.icon-btn\{[^}]*width:24px;height:24px/.test(pageStyles["stock.html"]) &&
       /\.fav-colors button\{[^}]*width:24px;height:24px/.test(pageStyles["stock.html"]) &&
       /\.favs .rm\{[^}]*width:24px;height:24px/.test(pageStyles["stock.html"]) &&
-      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.icon-btn\{[^}]*min-width:44px;min-height:44px/.test(pageStyles["stock.html"]) &&
-      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.fav-colors button\{[^}]*width:44px;height:44px/.test(pageStyles["stock.html"]) &&
-      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.favs \.rm\{[^}]*min-width:44px;min-height:44px/.test(pageStyles["stock.html"]));
-    t.ok("index.html desktop >=24px & mobile/coarse >=44px for .us-refresh",
+      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.icon-btn\{[^}]*min-width:32px;min-height:32px/.test(pageStyles["stock.html"]) &&
+      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.fav-colors button\{[^}]*width:32px;height:32px/.test(pageStyles["stock.html"]) &&
+      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.favs \.rm\{[^}]*min-width:32px;min-height:32px/.test(pageStyles["stock.html"]));
+    t.ok("index.html desktop >=24px & mobile/coarse compact touch target for .us-refresh",
       /\.us-refresh\{[^}]*min-height:24px/.test(pageStyles["index.html"]) &&
-      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.us-refresh\{[^}]*min-height:44px;min-width:44px/.test(pageStyles["index.html"]));
-    t.ok("common.css mobile/coarse sets >=44px for .btn, .seg-sm button, .chip, .pchip, watchlist & market.html controls",
-      /@media \(max-width: 720px\), \(pointer: coarse\)\{[^}]*\.btn,[^}]*\.seg-sm button,\.chip,\.pchip\{min-height:44px;min-width:44px\}/.test(commonCss) &&
-      /\.wl-chip,\.wl-signin,\.wl-cancel,\.wl-signout,\.subtab,\.tbl-wrap th\[data-sort\] button\{min-height:44px\}/.test(commonCss) &&
-      /\.wl-manage\{min-height:44px/.test(commonCss));
+      /@media \(max-width: 720px\), \(pointer: coarse\)[\s\S]*\.us-refresh\{[^}]*min-height:30px/.test(pageStyles["index.html"]));
+    t.ok("common.css mobile/coarse sets compact touch targets for .btn, .seg, .chart-float, chips, watchlist & market.html controls",
+      /@media \(max-width: 720px\), \(pointer: coarse\)\{[^}]*\.btn\{min-height:34px;min-width:34px\}[^}]*\.btn-sm,\.seg button\{min-height:32px;min-width:0\}[^}]*\.btn-xs,\.seg-sm button,\.chip,\.pchip\{min-height:28px;min-width:0\}/.test(commonCss) &&
+      /\.chart-float\.seg-sm button\{min-width:0;min-height:26px/.test(commonCss) &&
+      /\.wl-chip,\.wl-signin,\.wl-cancel,\.wl-signout\{min-height:32px;min-width:0\}/.test(commonCss) &&
+      /\.wl-manage\{min-height:32px/.test(commonCss));
 
     t.ok("common.css fits 5 tabs cleanly at 320px/375px mobile without sub-12px font",
       /\.tabs a\{[^}]*flex:1 1 0;min-width:0[^}]*font-size:12px[^}]*overflow:hidden;text-overflow:ellipsis/.test(mobileCommon) &&
       /@media \(max-width: 420px\)\{\s*\.tab-long\{display:none\}\s*\}/.test(commonCss));
 
-    t.ok("stock.html mobile #qbar-jump a meets >=44px touch targets",
-      /\.qbar-jump a\{[^}]*min-height:44px;min-width:44px/.test(pageStyles["stock.html"]));
+    t.ok("stock.html mobile #qbar-jump a uses compact touch targets without squeezing price",
+      /\.qbar-jump a\{[^}]*min-height:36px;min-width:34px/.test(pageStyles["stock.html"]) &&
+      /\.qbar-px\{[^}]*overflow:hidden;text-overflow:ellipsis/.test(pageStyles["stock.html"]));
 
-    t.ok("mobile inputs use 16px font-size across pages",
-      /\.date-pick input\{[^}]*font-size:16px/.test(pageStyles["index.html"]) &&
-      /\.tbl-search\{font-size:16px;min-height:44px/.test(pageStyles["market.html"]) &&
-      /\.date-pick input\{[^}]*font-size:16px/.test(pageStyles["drawdown.html"]) &&
-      /\.sortbar select\{[^}]*font-size:16px/.test(pageStyles["drawdown.html"]) &&
-      /\.fav-edit input\{font-size:16px/.test(pageStyles["stock.html"]) &&
-      /\.filters input\[type=search\]\{[^}]*font-size:16px/.test(pageStyles["screener.html"]) &&
-      /\.stock-pick input\{font-size:16px/.test(pageStyles["backtest.html"]));
+    t.ok("stock.js maLegend omits numeric values on narrow viewports so legend never wraps over K-lines",
+      /const maLegend = \(\) => \{[\s\S]*?if\(L\.narrow\) return n;/.test(read("js/stock.js")));
+
+    t.ok("mobile inputs use 16px font-size with compact height across pages",
+      /\.date-pick input\{[^}]*font-size:16px;height:34px;min-height:34px/.test(pageStyles["index.html"]) &&
+      /\.tbl-search\{font-size:16px;height:34px;min-height:34px/.test(pageStyles["market.html"]) &&
+      /\.date-pick input\{[^}]*font-size:16px;height:34px;min-height:34px/.test(pageStyles["drawdown.html"]) &&
+      /\.sortbar select\{[^}]*font-size:16px;height:36px;min-height:36px/.test(pageStyles["drawdown.html"]) &&
+      /\.fav-edit input\{font-size:16px;height:34px;min-height:34px/.test(pageStyles["stock.html"]) &&
+      /\.filters input\[type=search\]\{[^}]*font-size:16px;height:36px/.test(pageStyles["screener.html"]) &&
+      /\.stock-pick input\{font-size:16px;height:36px;min-height:36px/.test(pageStyles["backtest.html"]));
 
     for (const [name, css] of [["css/common.css", commonCss], ...PAGES.map(p => [p, pageStyles[p]])]) {
       const sub12 = [...css.matchAll(/font-size\s*:\s*([0-9]*\.?[0-9]+)\s*px/gi)]
@@ -878,6 +883,110 @@ module.exports = {
           [statusEl.hidden, statusEl.classList.contains("is-err")],
           [false, true]);
       } finally { dom.window.close(); }
+    }
+
+    // ── 10. Mobile progressive disclosure (<=720px declutter patterns) ───
+    {
+      t.ok("common.css defines desktop-hidden .m-toggle and .m-collapse display:contents with mobile 44px disclosure rules",
+        /\.m-toggle\{display:none\}/.test(commonCss) &&
+        /\.m-collapse\{display:contents\}/.test(commonCss) &&
+        /\.m-toggle\{[^}]*min-height:44px[^}]*touch-action:manipulation/.test(commonCss) &&
+        /\.m-collapse\{display:none\}/.test(commonCss) &&
+        /\.m-collapse\.m-open\{display:block\}/.test(commonCss));
+
+      for (const page of ["screener.html", "backtest.html", "market.html"]) {
+        t.ok(`${page} hides decorative disclosure chevrons with aria-hidden="true"`,
+          /class="m-chev"\s+aria-hidden="true"/.test(pageHtmls[page]));
+      }
+
+      // 10a. screener.html mobile filter disclosure & active-filter count badge
+      const sDom = new JSDOM(minimalScreenerHtml(), {
+        runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/screener.html"
+      });
+      try {
+        await sleep(80);
+        const doc = sDom.window.document;
+        const btn = doc.getElementById("btn-screener-filters");
+        const badge = doc.getElementById("screener-filter-badge");
+        const panel = doc.getElementById("screener-filters-panel");
+        const xrow = doc.getElementById("screener-xfilters-row");
+        t.eq("screener mobile disclosure: starts collapsed with hidden badge",
+          [btn.getAttribute("aria-expanded"), btn.getAttribute("aria-controls"), badge.hidden,
+           panel.classList.contains("m-open"), xrow.classList.contains("m-open")],
+          ["false", "screener-filters-panel screener-xfilters-row", true, false, false]);
+        btn.click();
+        t.eq("screener mobile disclosure: click expands both filter panel and xfilters row",
+          [btn.getAttribute("aria-expanded"), panel.classList.contains("m-open"), xrow.classList.contains("m-open")],
+          ["true", true, true]);
+        doc.querySelector('#seg-market button[data-v="twse"]').click();
+        doc.querySelector('#xfilters [data-xf="f5-pos"]').click();
+        t.eq("screener mobile disclosure: active secondary filters update badge count to 2",
+          [badge.hidden, badge.textContent, btn.classList.contains("has-active")],
+          [false, "2", true]);
+        doc.querySelector('#seg-market button[data-v="all"]').click();
+        doc.querySelector('#xfilters [data-xf-clear]').click();
+        t.eq("screener mobile disclosure: clearing filters hides badge",
+          [badge.hidden, btn.classList.contains("has-active")],
+          [true, false]);
+      } finally { sDom.window.close(); }
+
+      // 10b. backtest.html mobile condition disclosure & active summary/badge
+      const bDom = new JSDOM(minimalBacktestHtml(), {
+        runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/backtest.html"
+      });
+      try {
+        await sleep(120);
+        const doc = bDom.window.document;
+        const btn = doc.getElementById("btn-cond-ctl");
+        const sum = doc.getElementById("cond-ctl-summary");
+        const badge = doc.getElementById("cond-ctl-badge");
+        const ctl = doc.getElementById("cond-ctl");
+        t.eq("backtest mobile disclosure: starts collapsed with active preset summary & badge",
+          [btn.getAttribute("aria-expanded"), btn.getAttribute("aria-controls"),
+           ctl.classList.contains("m-open"), sum.textContent.length > 0, badge.hidden],
+          ["false", "cond-ctl", false, true, false]);
+        btn.click();
+        t.eq("backtest mobile disclosure: click expands #cond-ctl",
+          [btn.getAttribute("aria-expanded"), ctl.classList.contains("m-open")],
+          ["true", true]);
+        doc.querySelector('#cond-presets button[data-i="clear"]').click();
+        t.eq("backtest mobile disclosure: clearing conditions hides badge and resets summary",
+          [badge.hidden, btn.classList.contains("has-active"), sum.textContent.includes("不設條件")],
+          [true, false, true]);
+      } finally { bDom.window.close(); }
+
+      // 10c. market.html heatmap mobile toolbar disclosure & summary/badge
+      const mHtml = inlinePage(read("market.html"), {
+        "data/taiex-daily.js": minimalTaiexJs(),
+        "data/market-pulse.js": `window.MARKET_PULSE=${JSON.stringify({
+          date: "2026-12-19", generatedAt: "2026-12-19T20:00:00",
+          sectors: [{ sector: "半導體業", count: 2, avgChgPct: 1.5, turnoverYi: 100, codes: ["2330"] }]
+        })};`,
+        "data/screener.js": ""
+      });
+      const mDom = new JSDOM(mHtml, {
+        runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/market.html"
+      });
+      try {
+        await sleep(100);
+        const doc = mDom.window.document;
+        const btn = doc.getElementById("btn-heat-tools");
+        const sum = doc.getElementById("heat-tools-summary");
+        const badge = doc.getElementById("heat-tools-badge");
+        const panel = doc.getElementById("heat-tools-panel");
+        t.eq("market mobile disclosure: starts collapsed with default summary and hidden badge",
+          [btn.getAttribute("aria-expanded"), btn.getAttribute("aria-controls"),
+           panel.classList.contains("m-open"), sum.textContent, badge.hidden],
+          ["false", "heat-tools-panel", false, "全部 · 全部產業", true]);
+        btn.click();
+        t.eq("market mobile disclosure: click expands #heat-tools-panel",
+          [btn.getAttribute("aria-expanded"), panel.classList.contains("m-open")],
+          ["true", true]);
+        doc.querySelector('#seg-heat-mkt button[data-v="tpex"]').click();
+        t.eq("market mobile disclosure: market filter updates summary and badge",
+          [sum.textContent, badge.hidden, badge.textContent, btn.classList.contains("has-active")],
+          ["上櫃 · 全部產業", false, "1", true]);
+      } finally { mDom.window.close(); }
     }
   }
 };

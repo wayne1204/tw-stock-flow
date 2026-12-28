@@ -749,6 +749,7 @@
     }
 
     renderHeatLegend();
+    updateHeatmapToolsSummary();
 
     const hintEl = document.getElementById("heatmap-hint");
     if (!rawSectors.length) {
@@ -1658,6 +1659,30 @@
   segHandler("seg-heat-size", v => { state.heatSize = v; }, renderHeatmap);
   segHandler("seg-heat-color", v => { state.heatColor = v; }, renderHeatmap);
   segHandler("seg-heat-mkt", v => { state.heatMkt = v; }, renderHeatmap);
+  const heatToolsBtn = document.getElementById("btn-heat-tools");
+  const heatToolsPanel = document.getElementById("heat-tools-panel");
+  const heatToolsSum = document.getElementById("heat-tools-summary");
+  const heatToolsBadge = document.getElementById("heat-tools-badge");
+  if (heatToolsBtn && heatToolsPanel) {
+    heatToolsBtn.addEventListener("click", () => {
+      const open = heatToolsBtn.getAttribute("aria-expanded") !== "true";
+      heatToolsBtn.setAttribute("aria-expanded", String(open));
+      heatToolsPanel.classList.toggle("m-open", open);
+    });
+  }
+  function updateHeatmapToolsSummary() {
+    if (!heatToolsBtn) return;
+    const mktLabel = { all: "全部", twse: "上市", tpex: "上櫃" }[state.heatMkt] || "全部";
+    const secLabel = state.heatSector === "all" ? "全部產業" : state.heatSector;
+    const active = (state.heatMkt !== "all" ? 1 : 0) + (state.heatSector !== "all" ? 1 : 0);
+    if (heatToolsSum) heatToolsSum.textContent = `${mktLabel} · ${secLabel}`;
+    if (heatToolsBadge) {
+      heatToolsBadge.textContent = String(active);
+      heatToolsBadge.hidden = active === 0;
+    }
+    heatToolsBtn.classList.toggle("has-active", active > 0);
+  }
+
   const heatSectorEl = document.getElementById("heat-sector");
   if (heatSectorEl) {
     heatSectorEl.addEventListener("change", e => {
