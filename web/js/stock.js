@@ -1111,7 +1111,7 @@
       q.value = label(entry || stock);
       renderChips(); syncFav();
       document.getElementById('title').textContent = `${stock.code} ${stock.name}`;
-      document.title = `${stock.code} ${stock.name} · 個股籌碼監控`;
+      document.title = `${stock.code} ${stock.name} · 台股籌碼透鏡`;
       document.getElementById('meta').textContent =
         `${mkt(stock)}${stock.sector ? ' · ' + stock.sector : ''}${capNote(entry)} · ${updatedAt(stock.generatedAt)}` +
         (stock.adjustments || []).map(e=>` · 已還原 ${fd(e.date)} ${e.kind}（${nf(e.before,2)} → 參考價 ${nf(e.ref,2)}` +

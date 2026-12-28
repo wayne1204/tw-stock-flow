@@ -483,6 +483,44 @@
   });
   window.addEventListener('resize', () => { if(breadthChart) breadthChart.resize(); });
 
+  // Opening showcase cover: dismissible via X icon (persisted), smooth jump to the board.
+  (function initCover(){
+    const cover = document.getElementById('cover');
+    const closeBtn = document.getElementById('cover-close');
+    const reopenWrap = document.getElementById('cover-reopen-wrap');
+    const reopenBtn = document.getElementById('cover-reopen');
+    if(!cover || !closeBtn) return;
+    const KEY = 'atlas-cover-collapsed';
+    const apply = closed => {
+      cover.hidden = closed;
+      cover.classList.toggle('is-collapsed', closed);
+      document.documentElement.dataset.cover = closed ? 'collapsed' : '';
+      if(reopenWrap) reopenWrap.hidden = !closed;
+    };
+    let saved = false;
+    try { saved = localStorage.getItem(KEY) === '1'; } catch { /* private mode */ }
+    apply(saved);
+    closeBtn.addEventListener('click', () => {
+      apply(true);
+      try { localStorage.setItem(KEY, '1'); } catch { /* ignore */ }
+    });
+    if(reopenBtn){
+      reopenBtn.addEventListener('click', () => {
+        apply(false);
+        try { localStorage.setItem(KEY, '0'); } catch { /* ignore */ }
+        cover.scrollIntoView(window.TWF.scrollOpts({ block: 'start' }));
+      });
+    }
+    const board = document.getElementById('today-board');
+    cover.querySelectorAll('[data-cover-scroll]').forEach(a => {
+      a.addEventListener('click', e => {
+        if(!board) return;
+        e.preventDefault();
+        board.scrollIntoView(window.TWF.scrollOpts({ block: 'start' }));
+      });
+    });
+  })();
+
   window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{
     renderTiles();
     if(mc) mc.render();

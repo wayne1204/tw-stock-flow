@@ -114,9 +114,14 @@ module.exports = {
     t.ok("run.sh puts the package.json version in the stamp",
       run.includes("package.json") && run.includes("${version:+v$version · }"));
     for (const page of PAGES) {
-      const tabs = (read(path.join("web", page)).match(/<nav class="tabs"[\s\S]*?<\/nav>/) || [""])[0];
+      const html = read(path.join("web", page));
+      const tabs = (html.match(/<nav class="tabs"[\s\S]*?<\/nav>/) || [""])[0];
       t.ok(`${page} has the app bar: brand, tabs, theme button`,
-        /<div class="appbar">\s*<span class="brand">[\s\S]*?<\/nav>\s*<button class="btn" id="btn-theme"/.test(read(path.join("web", page))));
+        /<div class="appbar">\s*<span class="brand">[\s\S]*?<\/nav>\s*<button class="btn" id="btn-theme"/.test(html));
+      t.ok(`${page} uses the 台股籌碼透鏡 brand name and lens icon`,
+        /<title>[^<]*台股籌碼透鏡<\/title>/.test(html) &&
+        html.includes("<span>台股籌碼透鏡</span>") &&
+        /<link rel="icon" type="image\/svg\+xml"[^>]*circle cx='14\.5'/.test(html));
       t.eq(`${page} links every top-level tab`, [...tabs.matchAll(/href="([^"]+)"/g)].map(m => m[1]), TABS);
       if (TABS.includes(page)) {
         t.ok(`${page} marks itself current`, tabs.includes(`<a href="${page}" aria-current="page">`));

@@ -797,6 +797,33 @@ module.exports = {
       } finally { leg.dom.window.close(); }
     }
 
+    // ── Opening cover: capability cards, X close button & persistence ───
+    {
+      const { dom, doc, window, errors } = await boot(asJs(META, D));
+      try {
+        const cover = doc.getElementById("cover");
+        const closeBtn = doc.getElementById("cover-close");
+        const reopenWrap = doc.getElementById("cover-reopen-wrap");
+        const reopenBtn = doc.getElementById("cover-reopen");
+        t.ok("opening cover renders visible with 4 capability cards and X close button",
+          cover && !cover.hidden && closeBtn &&
+          closeBtn.getAttribute("aria-label") === "關閉簡介" &&
+          cover.querySelectorAll(".cover-cap").length === 4 &&
+          reopenWrap.hidden);
+        closeBtn.click();
+        t.ok("clicking X close button hides the cover, persists to localStorage, and reveals reopen control",
+          cover.hidden && cover.classList.contains("is-collapsed") &&
+          window.localStorage.getItem("atlas-cover-collapsed") === "1" &&
+          !reopenWrap.hidden);
+        reopenBtn.click();
+        t.ok("clicking reopen button restores the cover",
+          !cover.hidden && !cover.classList.contains("is-collapsed") &&
+          window.localStorage.getItem("atlas-cover-collapsed") === "0" &&
+          reopenWrap.hidden);
+        t.ok("no errors interacting with opening cover", errors.length === 0, errors.join(" || ") || "clean");
+      } finally { dom.window.close(); }
+    }
+
     // ── No data: the banner, not an empty shell ──────────────────────────
     {
       const { dom, doc } = await boot(asJs({}, []));

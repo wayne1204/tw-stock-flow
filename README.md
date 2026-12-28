@@ -1,4 +1,4 @@
-# TW Stock Flow · 台股大盤修正波段與個股籌碼
+# 台股籌碼透鏡 · 台股大盤修正波段與個股籌碼
 
 **線上版：<https://tw-stock-flow.pages.dev>**
 
