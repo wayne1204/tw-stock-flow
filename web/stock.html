@@ -171,114 +171,74 @@
   }
   @media (max-width: 900px) and (hover:none){ .favs button[aria-pressed="true"] .rm{display:inline-flex} }
 
-  /* Refined Concept C — Swiss Financial Tear-Sheet (Tier 1 Pulse + Tier 2 Ledger) */
+  /* Plan A — Zero-Duplication Single-Tier 4-Column Financial Sheet */
   .kpi-sheet{margin-bottom:12px;background:var(--surface);border:1px solid var(--line);
     border-radius:var(--r);box-shadow:var(--card-shadow);overflow:hidden;
     container-type:inline-size;container-name:kpis}
-  .kpi-pulse{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
-  .pulse-cell{padding:8px 14px 8px;border-right:1px solid var(--line-2);min-width:0;
-    display:flex;flex-direction:column;justify-content:space-between;gap:2px}
-  .pulse-cell:last-child{border-right:0}
-  .pulse-cell.is-alert{background:color-mix(in srgb, var(--punish-bg) 52%, var(--surface))}
-  .pulse-eyebrow{display:flex;align-items:center;justify-content:space-between;gap:6px;
-    font-size:12px;color:var(--ink-3);line-height:1.35}
-  .pulse-eyebrow > span:last-child{flex:0 0 auto;white-space:nowrap}
-  .pulse-tag{display:inline-flex;align-items:center;padding:0 6px;border-radius:999px;
+  .kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .kpi-col{padding:10px 14px 9px;border-right:1px solid var(--line-2);min-width:0;
+    display:flex;flex-direction:column}
+  .kpi-col:last-child{border-right:0}
+  .kpi-col.is-alert{background:color-mix(in srgb, var(--notice-bg) 52%, var(--surface))}
+  .kpi-col-top{padding-bottom:8px;margin-bottom:5px;border-bottom:1px solid var(--line)}
+  .kpi-sheet[data-open="false"] .kpi-col-top{border-bottom:0;padding-bottom:0;margin-bottom:0}
+  .kpi-sheet[data-open="false"] .lr-list{display:none}
+  .kpi-col-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px}
+  .kpi-col-hd h3{margin:0;font-size:13px;font-weight:600;color:var(--ink-2);line-height:1.35}
+  .kpi-col-meta{font-size:12px;color:var(--ink-3);white-space:nowrap;flex:0 0 auto}
+  .pulse-tag{display:inline-flex;align-items:center;padding:0 7px;border-radius:999px;
     border:1px solid var(--line);background:var(--bg);color:var(--ink-2);
-    font-size:12px;line-height:1.45;white-space:nowrap}
-  .pulse-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;line-height:1.2;margin-top:2px}
-  .pulse-val{font-size:21px;font-weight:700;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
-  .pulse-val.pos{color:var(--c-up)}
-  .pulse-val.neg{color:var(--c-down)}
-  .pulse-val.alert-val{color:var(--punish-ink)}
-  .pulse-price .pulse-val{font-size:24px}
-  .pulse-unit{font-size:12.5px;font-weight:500;color:var(--ink-3);margin-left:2px;white-space:nowrap}
-  .pulse-delta{font-size:13px;font-weight:600;white-space:nowrap}
-  .pulse-sub{margin-top:3px;font-size:12px;color:var(--ink-3);line-height:1.35;
-    display:flex;flex-wrap:wrap;gap:0 10px}
-  .pulse-sub span{white-space:nowrap}
+    font-size:12px;line-height:1.45;white-space:nowrap;flex:0 0 auto}
+  .kpi-hero{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;line-height:1.2;margin-top:2px}
+  .kpi-hero-val{font-size:22px;font-weight:700;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
+  .kpi-hero-val.price{font-size:25px}
+  .kpi-hero-val.pos{color:var(--c-up)}
+  .kpi-hero-val.neg{color:var(--c-down)}
+  .kpi-hero-val.alert-val{color:var(--notice-ink)}
+  .kpi-hero-delta{font-size:13.5px;font-weight:600;white-space:nowrap}
+  .kpi-hero-note{font-size:12.5px;font-weight:500;color:var(--ink-3);white-space:nowrap}
   .kpi-warn{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;
-    background:var(--punish-bg);color:var(--punish-ink);border:1px solid var(--punish-line);
+    background:var(--notice-bg);color:var(--notice-ink);border:1px solid var(--notice-line);
     font-size:12px;font-weight:600;line-height:1.35;white-space:nowrap;vertical-align:middle}
   .kpi-warn svg{flex:0 0 auto;display:block}
-  .kpi-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;
-    padding:3px 15px;border-top:1px solid var(--line-2);
-    background:color-mix(in srgb, var(--surface-2) 45%, var(--surface))}
-  .kpi-bar[data-open="true"]{border-bottom:1px solid var(--line-2)}
-  .kpi-bar-meta{font-size:12px;color:var(--ink-3);display:flex;align-items:center;flex-wrap:wrap;
-    gap:2px 10px;min-width:0}
-  .kpi-bar-meta strong{font-weight:600;color:var(--ink-2)}
+  .lr-list{margin:0;padding:0}
+  /* Override common.css .kpi card defaults inside the single-tier sheet */
+  .kpi-sheet .kpi.lr{padding:4px 5px;margin:0 -5px;border-radius:3px;box-shadow:none;
+    border-bottom:1px solid color-mix(in srgb, var(--line-2) 62%, transparent);transition:background .1s ease}
+  .kpi-sheet .kpi.lr:last-child{border-bottom:0}
+  .kpi-sheet .kpi.lr:hover{background:var(--row-hover)}
+  .lr-main{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 8px;line-height:1.35}
+  .kpi-sheet .kpi .lr-k{font-size:13.5px;color:var(--ink-2);min-width:0}
+  .kpi-sheet .kpi .lr-v{font-size:14.5px;font-weight:600;line-height:1.35;margin-top:0;letter-spacing:-.01em;
+    color:var(--ink);text-align:right;white-space:nowrap;margin-left:auto}
+  .kpi-sheet .kpi .lr-v.pos{color:var(--c-up)}
+  .kpi-sheet .kpi .lr-v.neg{color:var(--c-down)}
+  .kpi-sheet .kpi .lr-sub{margin-top:1px;font-size:12.5px;color:var(--ink-3);line-height:1.35;
+    display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px 10px;text-align:right;transition:color .1s ease}
+  .kpi-sheet .kpi.lr:hover .lr-sub{color:var(--ink-2)}
+  .lr-sub span{white-space:nowrap}
+  .kpi-foot{display:flex;align-items:center;justify-content:flex-end;padding:3px 12px;
+    border-top:1px solid var(--line-2);background:color-mix(in srgb, var(--surface-2) 40%, var(--surface))}
   .kpi-toggle{appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-2);
-    font:inherit;font-size:12px;font-weight:500;padding:3px 8px;border-radius:var(--r-s);cursor:pointer;
+    font:inherit;font-size:12.5px;font-weight:500;padding:3px 8px;border-radius:var(--r-s);cursor:pointer;
     display:inline-flex;align-items:center;gap:5px;min-height:26px;white-space:nowrap;flex:0 0 auto;
     transition:background .12s, color .12s, border-color .12s}
   .kpi-toggle:hover{color:var(--ink);background:var(--surface);border-color:var(--line)}
   .kpi-toggle .chev{display:inline-block;transition:transform .15s ease}
   .kpi-toggle[aria-expanded="false"] .chev{transform:rotate(180deg)}
-  .kpi-ledger{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
-  .ledger-col{padding:6px 14px 7px;border-right:1px solid var(--line-2);min-width:0}
-  .ledger-col:last-child{border-right:0}
-  .ledger-hd{display:flex;align-items:baseline;justify-content:space-between;gap:6px;
-    padding-bottom:4px;margin-bottom:2px;border-bottom:1px solid var(--line)}
-  .ledger-hd h3{margin:0;font-size:12px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;line-height:1.35}
-  .ledger-hd .ledger-meta{font-size:12px;color:var(--ink-3);white-space:nowrap}
-  .lr-list{margin:0;padding:0}
-  /* Override common.css .kpi card defaults inside the Swiss ledger */
-  .kpi-ledger .kpi.lr{padding:3px 5px;margin:0 -5px;border-radius:3px;box-shadow:none;
-    border-bottom:1px solid color-mix(in srgb, var(--line-2) 62%, transparent);transition:background .1s ease}
-  .kpi-ledger .kpi.lr:last-child{border-bottom:0}
-  .kpi-ledger .kpi.lr:hover{background:var(--row-hover)}
-  .kpi-ledger .kpi.lr.lr-alert{background:color-mix(in srgb, var(--punish-bg) 42%, transparent)}
-  .lr-main{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 8px;line-height:1.35}
-  .kpi-ledger .kpi .lr-k{font-size:12.5px;color:var(--ink-2);display:inline-flex;flex-wrap:wrap;
-    align-items:baseline;gap:0 6px;min-width:0}
-  .kpi-ledger .kpi .lr-k > .k{font-size:inherit;color:inherit}
-  .kpi-ledger .kpi .lr-k-sub{font-size:12px;color:var(--ink-3);margin-top:0;line-height:1.3;white-space:nowrap}
-  .lr-flow-r{display:inline-flex;align-items:center;gap:7px;margin-left:auto;min-width:0}
-  .lr-divbar{position:relative;width:40px;height:4px;border-radius:2px;background:var(--surface-2);flex:0 0 auto}
-  .lr-divbar::after{content:"";position:absolute;left:50%;top:-1.5px;bottom:-1.5px;width:1px;background:var(--ink-4)}
-  .lr-divbar-fill{position:absolute;top:0;bottom:0;min-width:2px}
-  .lr-divbar-fill.pos-bar{left:50%;background:var(--c-up);border-radius:0 2px 2px 0}
-  .lr-divbar-fill.neg-bar{right:50%;background:var(--c-down);border-radius:2px 0 0 2px}
-  .kpi-ledger .kpi .lr-v{font-size:13px;font-weight:500;line-height:1.35;margin-top:0;letter-spacing:0;
-    color:var(--ink);text-align:right;white-space:nowrap;margin-left:auto;
-    display:inline-flex;align-items:center;gap:5px}
-  .kpi-ledger .kpi .lr-flow-r .lr-v{margin-left:0}
-  .kpi-ledger .kpi .lr-v.pos{color:var(--c-up);font-weight:600}
-  .kpi-ledger .kpi .lr-v.neg{color:var(--c-down);font-weight:600}
-  .kpi-ledger .kpi .lr-v.alert-val{color:var(--punish-ink);font-weight:600}
-  .kpi-ledger .kpi .lr-sub{margin-top:1px;font-size:12px;color:var(--ink-3);line-height:1.3;
-    display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 10px;text-align:right;transition:color .1s ease}
-  .kpi-ledger .kpi.lr:hover .lr-sub,.kpi-ledger .kpi.lr:hover .lr-k-sub{color:var(--ink-2)}
-  .lr-sub span{white-space:nowrap}
-  .lr-gauge{position:relative;height:4px;margin-top:4px;margin-bottom:1px;border-radius:99px;background:var(--surface-2)}
-  .lr-gauge-zone{position:absolute;left:0;top:0;bottom:0;border-radius:99px 0 0 99px;
-    background:color-mix(in srgb, var(--punish-ink) 18%, var(--surface-2))}
-  .lr-gauge-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--c-margin)}
-  .lr-gauge-fill.is-danger{background:var(--punish-ink)}
-  .lr-gauge-call{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--punish-ink);
-    box-shadow:0 0 0 1px var(--surface);border-radius:1px;z-index:2}
-  @container kpis (max-width: 920px){
-    .kpi-pulse{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .pulse-cell:nth-child(2n){border-right:0}
-    .pulse-cell:nth-child(-n+2){border-bottom:1px solid var(--line-2)}
-    .kpi-ledger{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .ledger-col:nth-child(2n){border-right:0}
-    .ledger-col:nth-child(-n+2){border-bottom:1px solid var(--line-2)}
+  @container kpis (max-width: 1040px){
+    .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .kpi-col:nth-child(2n){border-right:0}
+    .kpi-col:nth-child(-n+2){border-bottom:1px solid var(--line-2)}
   }
   @container kpis (max-width: 560px){
-    .pulse-cell{padding:8px 10px 7px}
-    .pulse-long{display:none}
-    .pulse-price .pulse-val{font-size:20px}
-    .pulse-val{font-size:18px}
-    .pulse-delta{font-size:12px}
-    .kpi-bar{padding:2px 8px 2px 10px}
-    .kpi-ledger{grid-template-columns:minmax(0,1fr)}
-    .ledger-col{border-right:0;border-bottom:1px solid var(--line-2);padding:8px 10px 9px}
-    .ledger-col:last-child{border-bottom:0}
-  }
-  @container kpis (max-width: 360px){
-    .lr-divbar{display:none}
+    .kpi-col{padding:8px 11px 8px}
+    .kpi-hero-val{font-size:19px}
+    .kpi-hero-val.price{font-size:21px}
+    .kpi-hero-delta{font-size:12.5px}
+    .kpi-sheet[data-open="true"] .kpi-grid{grid-template-columns:minmax(0,1fr)}
+    .kpi-sheet[data-open="true"] .kpi-col{border-right:0;border-bottom:1px solid var(--line-2)}
+    .kpi-sheet[data-open="true"] .kpi-col:last-child{border-bottom:0}
   }
   .panel-head > div:first-child:not(.panel-tools){display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
 
@@ -374,10 +334,10 @@
     .search input{width:100%;font-size:16px;min-height:44px;padding:9px 12px;border-radius:10px}
     .search-msg{position:static;margin-top:4px}
     .fav-edit input{font-size:16px;min-height:44px}
-    /* Range and unit each take a full row so 5-button and 3-button controls fit at 44px */
-    .controls > div:has(> #seg-range),.controls > div:has(> #seg-unit){flex:1 1 100%}
-    #seg-range,#seg-unit{display:flex;width:100%}
-    #seg-range button,#seg-unit button{flex:1 0 auto;padding:6px 6px;font-size:12.5px}
+    /* Unit takes a full row on mobile so 3-button control fits at 44px */
+    .controls > div:has(> #seg-unit){flex:1 1 100%}
+    #seg-unit{display:flex;width:100%}
+    #seg-unit button{flex:1 0 auto;padding:6px 6px;font-size:12.5px}
     .title-row{gap:8px}
     .btn-fav{padding:5px 10px}
 
@@ -513,16 +473,6 @@
         </div>
       </div>
       <div>
-        <span class="ctrl-label">區間</span>
-        <div class="seg" id="seg-range" role="group" aria-label="圖表區間">
-          <button data-v="21">1M</button>
-          <button data-v="63">3M</button>
-          <button data-v="126" aria-pressed="true">6M</button>
-          <button data-v="252">1Y</button>
-          <button data-v="0">全部</button>
-        </div>
-      </div>
-      <div>
         <span class="ctrl-label">買賣超單位</span>
         <div class="seg" id="seg-unit" role="group" aria-label="法人與主力買賣超單位">
           <button data-v="lots" aria-pressed="true">張</button>
@@ -543,6 +493,13 @@
           <span class="hint">點圖表可切換日期</span>
         </div>
         <div class="panel-tools">
+          <div class="seg seg-sm" id="seg-range" role="group" aria-label="圖表區間">
+            <button data-v="21">1M</button>
+            <button data-v="63">3M</button>
+            <button data-v="126" aria-pressed="true">6M</button>
+            <button data-v="252">1Y</button>
+            <button data-v="0">全部</button>
+          </div>
           <div class="panel-chips" id="panel-toggles" role="group" aria-label="顯示副圖">
             <button type="button" class="pchip" data-pg="main" aria-pressed="true">主力</button>
             <button type="button" class="pchip" data-pg="margin" aria-pressed="true" title="融資增減、餘額與維持率">融資</button>
@@ -551,7 +508,7 @@
             <button type="button" class="pchip" data-pg="credit" aria-pressed="false" title="券資比、借券賣出餘額與當沖比">信用當沖</button>
             <button type="button" class="pchip" data-pg="qfii" aria-pressed="false" title="外資持股比率">外資持股</button>
           </div>
-          <div class="seg" id="seg-kperiod" role="group" aria-label="K 線週期">
+          <div class="seg seg-sm" id="seg-kperiod" role="group" aria-label="K 線週期">
             <button data-v="D" aria-pressed="true">日</button>
             <button data-v="W">週</button>
           </div>
@@ -626,7 +583,7 @@
         增加的張數以當日收盤價 × 融資成數（上市 6 成、上櫃 5 成）計入，減少的張數按比例償還。
         新起算而已有期初餘額時前 60 個交易日不顯示（2017 起點已以 2016 Q4 前置暖機）；低於 130% 會被追繳（虛線）。</p>
         <p><strong>注意處置預警與信用細項</strong>：依交易所注意交易資訊累計規則計算是否達「明日再注意即處置」警戒（連3含第1款、連5、10日6次、30日12次），並於處置期間顯示出關倒數營業日與全額交割（變更交易方法）標記；
-        另於個股摘要與可選副圖補充自營商自行／避險拆分、券資比、融資使用率、借券賣出餘額、當沖比與外資持股比率。</p>
+        另於個股摘要與可選副圖補充自營商自行／避險拆分、券資比、借券賣出餘額、當沖比與外資持股比率；融資使用率達 50% 以上時於融資餘額列顯示警示（每日數值亦可於圖表提示框檢視）。</p>
         <p><strong>資料更新排程（台北時間）</strong>：平日 <strong>15:30</strong> 更新公開資訊觀測站（MOPS）重訊與月營收；<strong>19:00</strong> 更新個股收盤、三大法人、當沖、注意處置與富邦分點；<strong>21:00</strong> 補齊融資融券、借券賣出與外資持股比率；<strong>週六 12:00</strong> 更新集保大戶股權分散。</p>
         <p id="data-dates" class="num"></p>
         <p>資料來源：臺灣證券交易所與證券櫃檯買賣中心（每日收盤行情、三大法人買賣超、融資融券與借券餘額、當沖統計、外資持股比率、公開資訊觀測站月營收與重大訊息）、

@@ -386,10 +386,11 @@ def punish_events(daily, listed):
     )
 
 
-def patch_margin(s, rows, credit=None, sbl=None, qfii=None):
+def patch_margin(s, rows, credit=None, sbl=None, qfii=None, daytrades=None):
     """
     Put the last session's margin (`rows`: {code: [prev_balance, balance]})
-    and optional `credit`, `sbl`, `qfii` into an already-built stock `s`, in place.
+    and optional `credit`, `sbl`, `qfii`, `daytrades` into an already-built
+    stock `s`, in place.
     Normalizes uniform DAILY_KEYS across ALL rows of `s["daily"]` so
     TWPack.packRows never sees mismatched keys.
     Returns True if the last row changed.
@@ -404,6 +405,7 @@ def patch_margin(s, rows, credit=None, sbl=None, qfii=None):
         last.get("marginQuota"), last.get("shortBalance"),
         last.get("shortChange"), last.get("shortQuota"),
         last.get("sblShortBalance"), last.get("sblShortSell"),
+        last.get("dayTradeLots"), last.get("dayTradePct"),
         last.get("foreignHoldPct"),
     )
     prev_bal, bal = rows.get(code) or [None, None]
@@ -421,6 +423,12 @@ def patch_margin(s, rows, credit=None, sbl=None, qfii=None):
             last["sblShortSell"] = sbl_sell
         if sbl_bal is not None:
             last["sblShortBalance"] = sbl_bal
+    if daytrades is not None and code in daytrades:
+        dt_lots = daytrades[code]
+        if dt_lots is not None:
+            last["dayTradeLots"] = dt_lots
+            vol = last.get("volume")
+            last["dayTradePct"] = round(dt_lots / vol * 100, 2) if (vol is not None and vol > 0) else None
     if qfii is not None and code in qfii:
         hold_pct, _limit_pct = qfii[code]
         if hold_pct is not None:
@@ -438,6 +446,7 @@ def patch_margin(s, rows, credit=None, sbl=None, qfii=None):
         last["marginQuota"], last["shortBalance"],
         last["shortChange"], last["shortQuota"],
         last["sblShortBalance"], last["sblShortSell"],
+        last["dayTradeLots"], last["dayTradePct"],
         last["foreignHoldPct"],
     )
     return after != before
@@ -461,11 +470,13 @@ def margin_only():
     }
     print(f"[MARGIN] {d}: TWSE {len(rows['TWSE'])} / TPEx {len(rows['TPEx'])} margin rows")
     # Read v2 credit details from the margin payloads fetched above, and refresh
-    # SBL (TWT93U, ~20:30) and QFII (MI_QFIIS, ~20:30-21:30) if not yet cached.
+    # SBL (TWT93U, ~20:30), day-trading (TWTB4U / TPEx intraday/stat, ~20:00+),
+    # and QFII (MI_QFIIS, ~20:30-21:30) if not yet cached.
     _, tw_credit = tables.fetch_margin_all_detail_day(ymd, rebuild_only=True)
     tp_credit = tables.fetch_tpex_detail_day(ymd, rebuild_only=True).get("credit") or {}
     credit = {**tw_credit, **tp_credit}
     sbl_rows = tables.fetch_sbl_day(ymd)
+    dt_rows, _, _ = tables.fetch_daytrade_day(ymd)
     qfii_map = tables.fetch_qfii_day(ymd)
     # Merged as build_stock merges them: a code is on one exchange at a time
     mg = {**rows["TWSE"], **rows["TPEx"]}
@@ -489,7 +500,8 @@ def margin_only():
         # unpublished: leave its margin alone rather than blank it.
         if (s["daily"][-1]["date"] == d and not (s["code"] not in mg and unpublished)
                 and patch_margin(s, mg, credit=credit or None,
-                                 sbl=sbl_rows or None, qfii=qfii_map or None)):
+                                 sbl=sbl_rows or None, qfii=qfii_map or None,
+                                 daytrades=dt_rows or None)):
             s["generatedAt"] = datetime.now().isoformat(timespec="seconds")
             files.write_stock(s)
             patched += 1

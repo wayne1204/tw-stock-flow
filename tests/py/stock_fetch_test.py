@@ -920,6 +920,7 @@ class TestMarginOnly(Base):
             with patch.object(tables, "fetch_margin_all_day", return_value={"2327": [14, 12]}), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
                  patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_daytrade_day", return_value=({}, None, None)), \
                  patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
@@ -938,6 +939,7 @@ class TestMarginOnly(Base):
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {"5236": [1, 1]})), \
                  patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_daytrade_day", return_value=({}, None, None)), \
                  patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
@@ -966,6 +968,7 @@ class TestMarginOnly(Base):
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
                  patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_daytrade_day", return_value=({}, None, None)), \
                  patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()
@@ -988,6 +991,7 @@ class TestMarginOnly(Base):
             with patch.object(tables, "fetch_margin_all_day", return_value=self.MARGIN[2]), \
                  patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
                  patch.object(tables, "fetch_sbl_day", return_value={}), \
+                 patch.object(tables, "fetch_daytrade_day", return_value=({}, None, None)), \
                  patch.object(tables, "fetch_qfii_day", return_value={}), \
                  patch("sys.stdout"):
                 fs.margin_only()

@@ -177,26 +177,31 @@ class TestStockHeaderAndUniformDaily(Base):
              patch.object(tables, "fetch_margin_all_day", return_value={"2330": [60, 75]}), \
              patch.object(tables, "fetch_tpex_day", return_value=({}, {}, {}, {})), \
              patch.object(tables, "fetch_sbl_day", return_value={"2330": [35, 120, 1000]}) as sbl_mock, \
+             patch.object(tables, "fetch_daytrade_day", return_value=({"2330": 620}, 32.5, 28.0)) as dt_mock, \
              patch.object(tables, "fetch_qfii_day", return_value={"2330": [74.5, 100.0]}) as qfii_mock, \
              patch.object(market_pulse, "build", wraps=market_pulse.build) as mp_build, \
              patch("sys.stdout"):
             files.write_stock(s)
             fs.margin_only()
             sbl_mock.assert_called_once_with("20261211")
+            dt_mock.assert_called_once_with("20261211")
             qfii_mock.assert_called_once_with("20261211")
             self.assertEqual(mp_build.call_count, 1)
             self.assertTrue(os.path.exists(mp_js))
             reloaded = files.load_previous("2330")
             last = reloaded["daily"][-1]
-            self.assertEqual((last["sblShortSell"], last["sblShortBalance"], last["foreignHoldPct"]),
-                             (35, 120, 74.5))
+            self.assertEqual((last["sblShortSell"], last["sblShortBalance"],
+                              last["dayTradeLots"], last["dayTradePct"], last["foreignHoldPct"]),
+                             (35, 120, 620, 31.0, 74.5))
             with open(sc_js, encoding="utf-8") as f:
                 sc_doc = json.loads(f.read().split("window.SCREENER=", 1)[1].rstrip(";\n"))
             sc_row = dict(zip(sc_doc["cols"], sc_doc["rows"][0]))
-            self.assertEqual((sc_row["sblSell"], sc_row["sblBal"], sc_row["fHoldPct"]), (35, 120, 74.5))
+            self.assertEqual((sc_row["sblSell"], sc_row["sblBal"], sc_row["dayTradePct"], sc_row["fHoldPct"]),
+                             (35, 120, 31.0, 74.5))
             with open(mp_js, encoding="utf-8") as f:
                 mp_doc = json.loads(f.read().split("window.MARKET_PULSE=", 1)[1].rstrip(";\n"))
             self.assertEqual(mp_doc["credit"][0]["sblBal"], 120)
+            self.assertEqual(mp_doc["credit"][0]["dayTradePct"], 31.0)
             self.assertEqual(mp_doc["qfii"][0]["holdPct"], 74.5)
 
 
