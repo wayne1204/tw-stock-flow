@@ -2,6 +2,12 @@
 
 Each release is a git tag. Dates are the day of the release's last change.
 
+## v1.10.2 — 2026-12-29
+
+- Update indices, stock prices, K-bars and the heatmap live during market hours, and open 大盤今日 / 個股籌碼 on a given day with `?date=`
+- Polish the UI with a neutral dark theme, a compact 籌碼排行, a simpler heatmap toolbar, and no opening pop-up
+- Make the heatmap and breadth chart easier to read: group tiny stocks into 其他 N 檔, match sector averages to the selected period, and split out 漲停 / 跌停 with single ±6% tails
+
 ## v1.10.1 — 2026-12-29
 
 - Declutter mobile layouts across all 7 pages with progressive disclosure, compact controls, and mobile-default collapsed KPI detail sheet (`31e854c`)
