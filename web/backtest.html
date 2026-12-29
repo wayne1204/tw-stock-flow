@@ -49,15 +49,28 @@
 
   .muted{color:var(--ink-3)}
 
-  /* 條件回測 */
+  /* 條件回測 — A1 compact 2-row toolbar + collapsible drawer */
   #cond{margin-bottom:16px}
+  .cond-ctl.f-toolbar .preset-row > .f-name{position:static;width:auto;height:auto;overflow:visible;clip:auto;
+    flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink-3);line-height:24px}
+  .cond-scope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;flex:1 1 auto;min-width:0}
+  .cond-scope .f{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;min-width:0}
+  .cond-scope .f > :first-child{flex:0 0 auto;font-size:12px;color:var(--ink-3);white-space:nowrap}
+  .cond-scope .seg button{padding:3px 8px;font-size:12.5px}
+  .cond-scope .stock-pick{flex:1 1 180px;max-width:340px}
+  .cond-drawer.f-row{display:block;padding:8px 12px 10px;background:color-mix(in srgb, var(--bg) 45%, var(--surface))}
+  .cond-drawer-grid{display:flex;flex-direction:column;gap:8px;width:100%}
+  .cond-drawer-sec{display:grid;grid-template-columns:68px minmax(0,1fr);align-items:start;gap:6px 10px}
+  .cond-drawer-sec > .f-name{font-size:12px;font-weight:600;color:var(--ink-3);line-height:28px}
+  .cond-drawer .f-set{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+  .cond-drawer .f{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
+  .cond-drawer .f > :first-child{flex:0 0 auto;font-size:12px;color:var(--ink-2);white-space:nowrap}
+  .cond-drawer .seg button{padding:3px 8px;font-size:12.5px}
   /* A condition in force stands out from the 不限 beside it */
-  .f-row:first-child{padding-top:2px}
-  .f-row:last-child{border-bottom:0}
   .cond-dim:not(.size) button[aria-pressed="true"]:not([data-v="0"]){background:var(--surface-2);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--c-up)}
   /* Not .wrap: that is the page container's class, padding and all */
   .seg.seg-wrap{flex-wrap:wrap}
-  .presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:30px}
+  .presets{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-height:26px}
   .chip{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:999px;
     padding:3px 10px;font-size:12.5px;font-weight:500;cursor:pointer;font-family:inherit;text-decoration:none;
     display:inline-flex;align-items:center;gap:6px;line-height:1.5}
@@ -101,16 +114,15 @@
   .cond-note{color:var(--ink-3);font-size:12px;line-height:1.7;padding:4px 10px 6px;margin:0}
   .today-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px}
   .today-bar .seg{background:var(--bg)}
-  .today-link{color:var(--ink-2);font-size:12.5px;text-decoration:none;margin-left:auto}
-  .today-link:hover{color:var(--ink);text-decoration:underline}
+  .today-link{margin-left:auto}
   .rank-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px}
   .rank-bar .seg{background:var(--bg)}
   .rank-more{display:flex;justify-content:center;padding:4px 0 8px}
 
   /* 個股 */
   .stock-pick{flex-wrap:wrap}
-  .stock-pick input{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-s);
-    padding:5px 10px;font:inherit;font-size:13px;flex:0 1 20em;min-width:0}
+  .stock-pick input{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-s);
+    padding:4px 8px;height:28px;font:inherit;font-size:12.5px;flex:1 1 140px;min-width:0}
   .stock-pick input:focus{border-color:var(--ink-3)}
   .cond-size-off .cond-dim.size .seg{opacity:.45;pointer-events:none}
   .cond-stock{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin:12px 0 8px;background:var(--surface);box-shadow:var(--card-shadow)}
@@ -126,6 +138,12 @@
     header .controls:not(:has(> div:not([hidden]))){display:none}
     .m-cond-bar{display:block;padding:8px 10px;border-bottom:1px solid var(--line-2)}
     .cond-ctl.m-open{border-bottom:1px solid var(--line-2)}
+    .cond-scope{gap:8px}
+    .cond-scope .stock-pick{flex:1 1 100%;max-width:none}
+    .cond-drawer.f-row{padding:8px 10px 10px}
+    .cond-drawer-sec{grid-template-columns:minmax(0,1fr);gap:6px}
+    .cond-drawer-sec > .f-name{display:block;line-height:1.4}
+    .cond-drawer .f{flex:1 1 100%;flex-wrap:wrap}
     .seg.seg-wrap{overflow:visible;gap:4px}
     .seg.seg-wrap button{padding:4px 8px;font-size:12px}
     .presets{gap:6px}
@@ -181,30 +199,41 @@
           <span class="m-chev" aria-hidden="true">▾</span>
         </button>
       </div>
-      <!-- One row per kind of filter; js/conditions-page.js fills in the buttons -->
-      <div class="cond-ctl m-collapse" id="cond-ctl">
-        <div class="f-row">
+      <!-- A1 compact 2-row command toolbar + collapsible chip drawer -->
+      <div class="cond-ctl m-collapse f-toolbar" id="cond-ctl">
+        <div class="f-row preset-row"><span class="f-name">常用組合</span><div class="presets" id="cond-presets"></div></div>
+        <div class="f-row filter-row">
           <span class="f-name">範圍</span>
-          <div class="f-set">
+          <div class="f-set cond-scope" id="cond-scope">
             <div class="f stock-pick">
               <label for="cond-stock-q">個股</label>
               <input id="cond-stock-q" type="search" list="cond-stock-list" autocomplete="off" spellcheck="false"
                 placeholder="代號或名稱，只看這檔">
               <datalist id="cond-stock-list"></datalist>
               <button type="button" class="btn" id="cond-stock-clear" hidden>清除</button>
-              <span class="hint" id="cond-stock-msg" role="status" aria-live="polite"></span>
+              <span class="hint" id="cond-stock-msg" role="status" aria-live="polite" aria-atomic="true"></span>
             </div>
+            <button type="button" class="xf-toggle" id="btn-cond-drawer" aria-expanded="false" aria-controls="cond-drawer-row">
+              <span>細項條件</span>
+              <span class="xf-badge num" id="cond-drawer-badge" hidden></span>
+              <svg class="xf-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+            </button>
           </div>
         </div>
-        <div class="f-row"><span class="f-name">常用組合</span><div class="presets" id="cond-presets"></div></div>
-        <div class="f-row"><span class="f-name">每日條件</span><div class="f-set" id="cond-daily"></div></div>
-        <div class="f-row"><span class="f-name">每週條件</span><div class="f-set" id="cond-weekly"></div></div>
+        <div class="f-row xfilters-row cond-drawer" id="cond-drawer-row">
+          <div class="cond-drawer-grid">
+            <div class="cond-drawer-sec"><span class="f-name">每日條件</span><div class="f-set" id="cond-daily"></div></div>
+            <div class="cond-drawer-sec"><span class="f-name">每週條件</span><div class="f-set" id="cond-weekly"></div></div>
+          </div>
+        </div>
       </div>
+
+      <div class="recipe-bar from-sc" id="cond-recipe-bar" role="region" aria-label="來自籌碼排行的條件" hidden></div>
 
       <div class="cond-res">
         <div class="cond-head">
           <h3 id="cond-title"></h3>
-          <div class="cond-meta" id="cond-meta"></div>
+          <div class="cond-meta" id="cond-meta" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
         <div class="cond-stock" id="cond-stock" hidden></div>
         <p class="muted" id="cond-empty" hidden>這個組合的事件太少（少於 20 次），換個條件試試。</p>
@@ -215,7 +244,7 @@
           <div class="sub-head"><h3>逐年</h3><span class="hint">事件少於 20 次只列次數</span></div>
           <div class="tbl-wrap tbl"><table id="t-cond-years" class="num"></table></div>
         </div>
-        <div class="sub-head"><h3>最新符合的股票</h3><a class="today-link" id="cond-screener-link" hidden>在籌碼排行檢視 →</a></div>
+        <div class="sub-head"><h3>最新符合的股票</h3><a class="today-link bridge-link" id="cond-screener-link" hidden></a></div>
         <div id="cond-today"></div>
       </div>
 

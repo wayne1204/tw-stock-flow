@@ -232,6 +232,87 @@
     { key:'small', label:'小型股', short:'小型', upTo:450, range:'151–450' },
     { key:'micro', label:'微型股', short:'微型', upTo:Infinity, range:'451 之後' }
   ];
+  const TIER_KEYS = ['all', 'large', 'mid', 'small', 'micro'];
+  const tierKeyToIdx = key => {
+    const i = TIER_KEYS.indexOf(String(key || ''));
+    return i > 0 ? i : 0;
+  };
+  const tierIdxToKey = idx => {
+    const n = Number(idx);
+    return Number.isInteger(n) && n >= 0 && n < TIER_KEYS.length ? TIER_KEYS[n] : 'all';
+  };
+
+  // ── B3 Screener ↔ Backtest bridge hash helpers ──────────
+  function parseHashParams(raw){
+    const s = String(raw || '').replace(/^#/, '');
+    const out = {};
+    if(!s) return out;
+    s.split('&').forEach(part => {
+      const eq = part.indexOf('=');
+      if(eq < 0) return;
+      const k = part.slice(0, eq);
+      const rawV = part.slice(eq + 1);
+      let v = rawV;
+      try { v = decodeURIComponent(rawV); } catch {}
+      out[k] = v;
+    });
+    return out;
+  }
+
+  function buildScreenerBridgeHash({ codes, states, label, size, onlyNew } = {}){
+    const rawList = Array.isArray(codes) ? codes
+      : codes instanceof Set ? [...codes]
+      : typeof codes === 'string' ? codes.split(',') : [];
+    const list = rawList.map(c => String(c || '').trim().toUpperCase()).filter(Boolean);
+    if(!list.length) return '';
+    const parts = ['codes=' + list.map(c => encodeURIComponent(c)).join(','), 'from=bt'];
+    if(Array.isArray(states) && states.length) parts.push('c=' + states.join('.'));
+    if(label) parts.push('label=' + encodeURIComponent(String(label)));
+    const sizeKey = typeof size === 'number' ? tierIdxToKey(size)
+      : (TIER_KEYS.includes(size) ? size : 'all');
+    if(sizeKey && sizeKey !== 'all') parts.push('size=' + encodeURIComponent(sizeKey));
+    if(onlyNew) parts.push('onlyNew=1');
+    return parts.join('&');
+  }
+
+  function parseScreenerBridgeHash(rawHash){
+    const p = parseHashParams(rawHash);
+    if(!p.codes) return null;
+    const codes = p.codes.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    if(!codes.length) return null;
+    const from = p.from === 'bt' ? 'bt' : null;
+    const c = p.c && /^[\d.]+$/.test(p.c) ? p.c : null;
+    const label = p.label ? p.label.trim() : '';
+    const size = TIER_KEYS.includes(p.size) ? p.size : 'all';
+    const onlyNew = p.onlyNew === '1' || p.onlyNew === 'true';
+    return { codes, from, c, label, size, onlyNew };
+  }
+
+  function screenerToBacktest({ preset, extras, size, type, backHash } = {}){
+    if(type === 'etf') return null;
+    const ex = extras instanceof Set ? extras : new Set(Array.isArray(extras) ? extras : []);
+    const states = [0, 0, 0, 0, 0, 0, tierKeyToIdx(size)];
+    const parts = [];
+    if(ex.has('f5-pos') && ex.has('t5-pos')){ states[0] = 3; parts.push('外資投信同買'); }
+    else if(preset === 't-buy'){ states[0] = 4; parts.push('投信連買 ≥ 5 日'); }
+    if(preset === 'm-up'){ states[1] = 1; parts.push('融資增加'); }
+    else if(preset === 'm-down' || ex.has('m-down')){ states[1] = 2; parts.push('融資減少'); }
+    if(preset === 'vol'){ states[3] = 1; parts.push('量增'); }
+    if(preset === 'holders-down'){ states[4] = 2; parts.push('股東人數減少'); }
+    if(preset === 'big-up' || ex.has('big-up')){ states[5] = 1; parts.push('大戶持股增加'); }
+    if(!parts.length) return null;
+    const label = parts.join('＋');
+    const hash = 'c=' + states.join('.') + '&from=sc&label=' + encodeURIComponent(label) +
+      (backHash ? '&back=' + encodeURIComponent(String(backHash)) : '');
+    return { states, label, approx: true, hash };
+  }
+
+  function parseBacktestBridgeHash(rawHash){
+    const p = parseHashParams(rawHash);
+    if(p.from !== 'sc') return null;
+    const back = p.back ? p.back.trim() : '';
+    return { from: 'sc', label: p.label ? p.label.trim() : '', back, backHash: back };
+  }
   const tierOfRank = rank => has(rank) ? TIERS.find(t => rank <= t.upTo) : null;
   /** rows with {code, cap, delisted?} → Map code → {rank, tier}, largest first. */
   function capRanks(rows){
@@ -286,5 +367,6 @@
                  has, nf, sgn, yi, sgnYi, fd, updatedAt, pct, cls, esc,
                  isNarrow, isCoarse, reducedMotion, scrollOpts, segHandler, initTheme, showNoData, staleNote, touchPan,
                  whenCharts, chartsReady, stockUrl, stockCodeFromLocation, stockDateFromLocation,
-                 TIERS, tierOfRank, capRanks, capText };
+                 TIERS, TIER_KEYS, tierKeyToIdx, tierIdxToKey, tierOfRank, capRanks, capText,
+                 buildScreenerBridgeHash, parseScreenerBridgeHash, screenerToBacktest, parseBacktestBridgeHash };
 })();

@@ -477,3 +477,62 @@ td.stk,th.stk{box-shadow:1px 0 0 var(--line)}
   .m-collapse{display:none}
   .m-collapse.m-open{display:block}
 }
+
+/* ── Shared A1 pro-terminal toolbar + collapsible drawer (.f-toolbar) ─ */
+.f-toolbar .f-row{display:flex;align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line-2)}
+.f-toolbar .preset-row > .f-name,.f-toolbar .filter-row > .f-name{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.f-toolbar .xfilters-row > .f-name{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink-3);line-height:24px}
+.xf-toggle{appearance:none;display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;margin-left:auto;
+  height:28px;min-height:24px;padding:3px 9px;border:1px solid var(--line);border-radius:var(--r-s);
+  background:var(--bg);color:var(--ink-2);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;
+  white-space:nowrap;touch-action:manipulation;transition:border-color .12s,background .12s,color .12s}
+.xf-toggle:hover{color:var(--ink);border-color:var(--ink-4);background:var(--surface-2)}
+.xf-toggle.has-active,.xf-toggle[aria-expanded="true"]{color:var(--ink);border-color:var(--c-up);background:var(--surface-2)}
+.xf-toggle:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.xf-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
+  border-radius:999px;font-size:12px;font-weight:600;line-height:1;background:var(--surface);color:var(--ink);
+  border:1px solid var(--c-up)}
+.xf-badge[hidden]{display:none !important}
+.xf-chev{display:inline-flex;align-items:center;color:var(--ink-3);line-height:1;transition:transform .16s ease}
+.xf-toggle[aria-expanded="true"] .xf-chev{transform:rotate(180deg)}
+@media (min-width: 721px){
+  .f-toolbar .xfilters-row:not(.d-open){display:none}
+}
+@media (max-width: 720px){
+  .f-toolbar .f-row{display:block;padding:8px 10px}
+  .f-toolbar .f-name{display:none}
+  .xf-toggle{display:none}
+}
+
+/* ── Shared B3 cross-tab Condition Recipe Bar & Bridge Link ─────────── */
+.recipe-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;
+  border-bottom:1px solid var(--line);background:var(--tag2-bg);color:var(--ink);font-size:13px;line-height:1.45}
+.recipe-bar[hidden]{display:none !important}
+.recipe-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:var(--r-s);
+  font-size:12px;font-weight:600;background:var(--surface);color:var(--tag2-ink);border:1px solid var(--tag2-line);
+  white-space:nowrap;flex:0 0 auto}
+.recipe-label{font-weight:600;color:var(--ink);min-width:0}
+.recipe-note{font-size:12px;color:var(--ink-2)}
+.recipe-actions{margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.recipe-link{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;min-height:26px;border-radius:var(--r-s);
+  border:1px solid var(--tag2-line);background:var(--surface);color:var(--tag2-ink);font-size:12.5px;font-weight:600;
+  text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.recipe-link:hover{background:var(--surface-2);color:var(--ink);border-color:var(--tag2-ink)}
+.recipe-clear{appearance:none;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;min-height:26px;
+  border-radius:var(--r-s);border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+  font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;
+  transition:background .12s,border-color .12s,color .12s}
+.recipe-clear:hover{background:var(--surface-2);color:var(--ink);border-color:var(--ink-4)}
+.bridge-link{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;min-height:26px;border-radius:999px;
+  border:1px solid var(--tag2-line);background:var(--tag2-bg);color:var(--tag2-ink);font-size:12.5px;font-weight:600;
+  text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.bridge-link:hover{border-color:var(--tag2-ink);color:var(--ink);background:var(--surface-2);text-decoration:none}
+.bridge-link[hidden]{display:none !important}
+.recipe-link:focus-visible,.recipe-clear:focus-visible,.bridge-link:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+@media (max-width: 720px){
+  .recipe-bar{padding:8px 10px;gap:6px 8px}
+  .recipe-actions{margin-left:0;width:100%}
+}
+@media (max-width: 720px), (pointer: coarse){
+  .recipe-link,.recipe-clear,.bridge-link{min-height:44px;padding:6px 12px}
+}
