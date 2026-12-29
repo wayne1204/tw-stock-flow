@@ -396,6 +396,10 @@ class TestMarketPulse(Base):
         self.assertEqual(b["bins"][0]["label"], "跌停")
         self.assertEqual(b["bins"][-1]["label"], "漲停")
         self.assertEqual((bins_by_lbl["跌停"], bins_by_lbl["漲停"]), (1, 1))
+        for pct, label in ((-9.5, "<-6%"), (-6.5, "<-6%"), (-6.0, "-6~-3%"),
+                           (6.0, "3~6%"), (6.5, ">6%"), (9.5, ">6%")):
+            self.assertEqual(market_pulse._bin_label(100 + pct, 100, pct), label)
+            self.assertIn(label, bins_by_lbl)
         self.assertEqual(b["twse"]["total"], 2)
         self.assertEqual(b["tpex"]["total"], 1)
 

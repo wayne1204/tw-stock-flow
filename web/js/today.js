@@ -271,20 +271,24 @@
     const C = window.TWF.COLORS;
     const narrow = isNarrow();
     const compact = narrow || (el.clientWidth > 0 && el.clientWidth < 480);
-    // Support both new 11-bin data (with 跌停 / 漲停) and legacy 9-bin data
-    // by splitting b.limitDown / b.limitUp out of <-9% / >9% on the fly.
+    // Current data has 9 bins (跌停, <-6%, …, >6%, 漲停). Older files split the
+    // tails at ±9%, and the oldest also count limit moves inside those tails.
     const rawBins = b.bins.map(x => ({ label: String(x.label || ''), count: Number(x.count) || 0 }));
     const hasLimitBins = rawBins.some(x => x.label === '跌停' || x.label === '漲停');
-    const bins = hasLimitBins ? rawBins : (() => {
-      const limDn = has(b.limitDown) ? Math.max(0, Number(b.limitDown) || 0) : 0;
-      const limUp = has(b.limitUp) ? Math.max(0, Number(b.limitUp) || 0) : 0;
-      const mid = rawBins.map(x => {
-        if(x.label === '<-9%') return { label: x.label, count: Math.max(0, x.count - limDn) };
-        if(x.label === '>9%')  return { label: x.label, count: Math.max(0, x.count - limUp) };
-        return x;
-      });
-      return [{ label: '跌停', count: limDn }, ...mid, { label: '漲停', count: limUp }];
-    })();
+    const limDn = hasLimitBins ? 0 : Math.max(0, Number(b.limitDown) || 0);
+    const limUp = hasLimitBins ? 0 : Math.max(0, Number(b.limitUp) || 0);
+    const TAILS = { '<-9%': '<-6%', '-9~-6%': '<-6%', '6~9%': '>6%', '>9%': '>6%' };
+    const merged = new Map();
+    for(const x of rawBins){
+      const label = TAILS[x.label] || x.label;
+      const limit = x.label === '<-9%' ? limDn : x.label === '>9%' ? limUp : 0;
+      merged.set(label, (merged.get(label) || 0) + Math.max(0, x.count - limit));
+    }
+    const bins = [...merged].map(([label, count]) => ({ label, count }));
+    if(!hasLimitBins){
+      bins.unshift({ label: '跌停', count: limDn });
+      bins.push({ label: '漲停', count: limUp });
+    }
     const labels = bins.map(x => x.label);
     const data = bins.map(x => {
       const lbl = x.label;

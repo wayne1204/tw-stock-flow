@@ -716,11 +716,29 @@ module.exports = {
           bw.querySelectorAll(".breadth-side #breadth-split .split-card").length === 2 &&
           doc.getElementById("breadth-split").textContent.includes("上市普通股（TWSE）") &&
           doc.getElementById("breadth-split").textContent.includes("上櫃普通股（TPEx）") &&
-          !!bChart && bLabels.length === 11 &&
-          bLabels[0] === "跌停" && bLabels[bLabels.length - 1] === "漲停" &&
-          bVals[0] === 27 && bVals[bVals.length - 1] === 36);
+          !!bChart);
+        const merged = [["跌停", "<-6%", "-6~-3%", "-3~0%", "0%", "0~3%", "3~6%", ">6%", "漲停"],
+          [27, 55, 176, 995, 150, 411, 57, 22, 36]];
+        t.eq("breadth chart: oldest 9-bin data splits out limits and merges the ±6% tails", [bLabels, bVals], merged);
         t.eq("R2-R4: zero errors", errors, []);
       } finally { dom.window.close(); }
+
+      // The same distribution as files with split ±9% tails and as current files store it
+      const mid = [["-6~-3%", 176], ["-3~0%", 995], ["0%", 150], ["0~3%", 411], ["3~6%", 57]];
+      for(const [name, pairs] of [
+        ["11-bin", [["跌停", 27], ["<-9%", 3], ["-9~-6%", 52], ...mid, ["6~9%", 20], [">9%", 2], ["漲停", 36]]],
+        ["current", [["跌停", 27], ["<-6%", 55], ...mid, [">6%", 22], ["漲停", 36]]]
+      ]){
+        const pulse = { ...pulseMock, breadth: { ...pulseMock.breadth, bins: pairs.map(([label, count]) => ({ label, count })) } };
+        const d = await boot(asJs(META, enriched), "", "", null, 1200, `window.MARKET_PULSE=${JSON.stringify(pulse)};`);
+        try {
+          const o = d.window.echarts.getInstanceByDom(d.doc.getElementById("breadth-chart")).getOption();
+          t.eq(`breadth chart: ${name} data shows merged ±6% tails`,
+            [o.xAxis[0].data, o.series[0].data.map(x => x.value)],
+            [["跌停", "<-6%", "-6~-3%", "-3~0%", "0%", "0~3%", "3~6%", ">6%", "漲停"],
+              [27, 55, 176, 995, 150, 411, 57, 22, 36]]);
+        } finally { d.dom.window.close(); }
+      }
 
       // Optimized home page: SCREENER_FOCUS.disposalSummary drives disposal sidebar card & hides when viewing earlier dates
       const focusJs = `window.SCREENER_FOCUS=${JSON.stringify({

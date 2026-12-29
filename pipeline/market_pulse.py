@@ -41,8 +41,8 @@ ORDINARY_RE = re.compile(r"[1-9]\d{3}")
 MOVER_LIMIT = 25
 
 BREADTH_BINS = (
-    "跌停", "<-9%", "-9~-6%", "-6~-3%", "-3~0%", "0%",
-    "0~3%", "3~6%", "6~9%", ">9%", "漲停",
+    "跌停", "<-6%", "-6~-3%", "-3~0%", "0%",
+    "0~3%", "3~6%", ">6%", "漲停",
 )
 
 
@@ -53,10 +53,8 @@ def _bin_label(close, prev_close, chg_pct, limit_up=False, limit_down=False):
         return "漲停"
     if close == prev_close:
         return "0%"
-    if chg_pct < -9.0:
-        return "<-9%"
     if chg_pct < -6.0:
-        return "-9~-6%"
+        return "<-6%"
     if chg_pct < -3.0:
         return "-6~-3%"
     if chg_pct < 0.0:
@@ -65,9 +63,7 @@ def _bin_label(close, prev_close, chg_pct, limit_up=False, limit_down=False):
         return "0~3%"
     if chg_pct <= 6.0:
         return "3~6%"
-    if chg_pct <= 9.0:
-        return "6~9%"
-    return ">9%"
+    return ">6%"
 
 
 def _breadth_summary(entries):
