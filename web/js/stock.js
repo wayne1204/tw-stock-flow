@@ -37,9 +37,17 @@
   }
 
   // ── State ─────────────────────────────────────────────────
+  const DEFAULT_RANGE = { D: 63, W: 252, M: 1260 };
+  const RANGE_PRESETS = {
+    D: [{ v: 63, label: '3M' }, { v: 126, label: '6M' }, { v: 252, label: '1Y' }],
+    W: [{ v: 252, label: '1Y' }, { v: 756, label: '3Y' }, { v: 1260, label: '5Y' }],
+    M: [{ v: 756, label: '3Y' }, { v: 1260, label: '5Y' }, { v: 0, label: '全部' }]
+  };
+  const PERIOD_LABEL = { D: '日 K', W: '週 K', M: '月 K' };
   let S = null;                 // the stock in view
   let sel = 0;                  // index of the session being viewed (daily)
-  let range = 126, period = '1', kPeriod = 'D';
+  let range = DEFAULT_RANGE.D, period = '1', kPeriod = 'D';
+  let syncZoomProgrammatic = false;
   let liveQuote = null, liveQuoteCode = '', liveSeq = 0, liveTimer = null;
   const clearLiveTimer = () => { if(liveTimer){ clearTimeout(liveTimer); liveTimer = null; } };
   const activeLiveQuote = () => {
@@ -425,7 +433,7 @@
     });
   }
 
-  // ── Derived series (daily + weekly) ───────────────────────
+  // ── Derived series (daily + weekly + monthly) ─────────────
   // Split-adjusted rows (see backtest.js): the K chart has no cliff at a
   // split, and each rescaled row keeps the traded figures in `raw`.
   const restore = StockBacktest.restore;
@@ -434,7 +442,8 @@
     d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
     return d.toISOString().slice(0,10);
   }
-  function buildSeries(rows, holders, isWeekly){
+  const monthOf = iso => iso.slice(0, 7);
+  function buildSeries(rows, holders, mode){
     const dates = rows.map(r=>r.date);
     // Each window is summed afresh, oldest first, over a flat array: a running
     // sum would be shorter still but drifts, and can flip a rounded last digit.
@@ -454,7 +463,8 @@
     }
     const raw = rows.map(r => r.raw || r);
     const px = raw.map(r => has(r.close) && r.close > 0 ? r.close : null);
-    const win = isWeekly ? 12 : 20, minDays = isWeekly ? 4 : 10;
+    const win = mode === 'M' ? 6 : mode === 'W' ? 12 : 20;
+    const minDays = mode === 'M' ? 3 : mode === 'W' ? 4 : 10;
     const avgVol = raw.map((_,i) => {
       const xs = raw.slice(Math.max(0, i-win), i).map(r=>r.volume).filter(has);
       const v = xs.length >= minDays ? xs.reduce((a,b)=>a+b,0) / xs.length : 0;
@@ -466,11 +476,11 @@
   }
   const W_SUM = ['volume','foreign','trust','dealer','dealerProp','dealerHedge','mainForce','marginChange','shortChange','sblShortSell','dayTradeLots'];
   const W_LAST = ['marginBalance','marginRatio','marginQuota','shortBalance','shortQuota','sblShortBalance','dayTradePct','foreignHoldPct'];
-  function toWeeklyRows(daily){
+  function aggregateRows(daily, keyFn){
     const out = [], viewOf = new Array(daily.length);
     let w = null, key = null, dtLots = 0, dtRawVol = 0;
     daily.forEach((r, i) => {
-      const k = weekOf(r.date);
+      const k = keyFn(r.date);
       if(k !== key){
         key = k;
         dtLots = 0; dtRawVol = 0;
@@ -487,8 +497,8 @@
       if(has(r.close)) w.close = r.close;
       for(const f of W_SUM) if(has(r[f])) w[f] = +((w[f] || 0) + r[f]).toFixed(2);
       for(const f of W_LAST) if(has(r[f])) w[f] = r[f];
-      // Take PE / PB / yield atomically from the week's last session that has
-      // any valuation data, so a mid-week null PE is not masked by an older day.
+      // Take PE / PB / yield atomically from the bucket's last session that has
+      // any valuation data, so a later null PE is not masked by an older day.
       if(has(r.pe) || has(r.pb) || has(r.yield)){
         w.pe = has(r.pe) ? r.pe : null;
         w.pb = has(r.pb) ? r.pb : null;
@@ -505,11 +515,15 @@
     });
     return { rows: out, viewOf };
   }
+  const toWeeklyRows = daily => aggregateRows(daily, weekOf);
+  const toMonthlyRows = daily => aggregateRows(daily, monthOf);
   function deriveRows(dailyRows, holders){
-    const d = buildSeries(dailyRows, holders, false);
+    const d = buildSeries(dailyRows, holders, 'D');
     const wk = toWeeklyRows(dailyRows);
-    const weekly = { ...buildSeries(wk.rows, holders, true), viewOf: wk.viewOf };
-    return { ...d, weekly };
+    const weekly = { ...buildSeries(wk.rows, holders, 'W'), viewOf: wk.viewOf };
+    const mo = toMonthlyRows(dailyRows);
+    const monthly = { ...buildSeries(mo.rows, holders, 'M'), viewOf: mo.viewOf };
+    return { ...d, weekly, monthly };
   }
   function derive(s){
     const baseRows = restore(s).slice();
@@ -890,8 +904,8 @@
     { id:'SBL',    name:'借券賣出餘額（張）',         grp:'credit' },
     { id:'QFII',   name:'外資持股比率（%）',          grp:'qfii' }
   ];
-  const V = () => kPeriod === 'W' ? S.weekly : S;
-  const vSel = () => kPeriod === 'W' ? S.weekly.viewOf[sel] : sel;
+  const V = () => kPeriod === 'M' ? S.monthly : kPeriod === 'W' ? S.weekly : S;
+  const vSel = () => kPeriod === 'D' ? sel : V().viewOf[sel];
   const activePanels = () => ALL_PANELS.filter(p => !p.grp || panelOn[p.grp]);
 
   document.getElementById('app').hidden = false;      // measure a visible box
@@ -923,11 +937,17 @@
   // when there is any, so the day in focus is never pinned to the edge.
   const zoomOpt = () => {
     const view = V(), n = view.dates.length;
-    const bars = kPeriod === 'W' ? Math.max(6, Math.round(range / 5)) : range;
+    const bars = kPeriod === 'M' ? Math.max(3, Math.round(range / 21))
+      : kPeriod === 'W' ? Math.max(6, Math.round(range / 5)) : range;
     if(!range || bars >= n) return {start:0, end:100};
     const end = Math.min(n-1, vSel() + Math.round(bars/6));
     return {startValue:Math.max(0, end-bars+1), endValue:end};
   };
+  function applyZoom(z){
+    if(!chart || !z) return;
+    syncZoomProgrammatic = true;
+    try { chart.dispatchAction({type:'dataZoom', ...z}); } finally { syncZoomProgrammatic = false; }
+  }
 
   function tooltipFormatter(params){
     if(!params || !params.length) return '';
@@ -950,11 +970,12 @@
     const pSpan = pRec && pRec.start && pRec.end ? `${fd(pRec.start).slice(5)}–${fd(pRec.end).slice(5)}` : '';
     const nCnt = nRec && Number(nRec.count) > 0 ? `第 ${nf(Number(nRec.count))} 次` : '列入注意';
     return `<div style="min-width:220px;font-size:12.5px">
-      <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${kPeriod === 'W'
-        ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
+      <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${kPeriod === 'M'
+        ? `${r.date.slice(0,4)}/${r.date.slice(5,7)} 月（${fd(r.from).slice(5)}–${fd(r.date).slice(5)}）`
+        : kPeriod === 'W' ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
       ${li('開 / 收', `${nf(r.open,2)} / ${nf(r.close,2)}`)}
       ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
-      ${li(kPeriod === 'W' ? '週漲跌' : '漲跌', has(chg) ? `<span style="color:${colorOf(chg)}">${sgn(chg,2)} (${sgn(chg/p.close*100,2)}%)</span>` : '—')}
+      ${li(kPeriod === 'M' ? '月漲跌' : kPeriod === 'W' ? '週漲跌' : '漲跌', has(chg) ? `<span style="color:${colorOf(chg)}">${sgn(chg,2)} (${sgn(chg/p.close*100,2)}%)</span>` : '—')}
       ${li('成交量', nf(r.volume)+' 張')}
       ${hasVal ? li('PE / PB / 殖利率', `${has(r.pe) ? nf(r.pe,1) : '—'} / ${has(r.pb) ? nf(r.pb,2) : '—'} / ${has(r.yield) ? nf(r.yield,2)+'%' : '—'}`) : ''}
       ${pRec ? li('處置中', esc(pIv + pSpan), COLORS.punishInk) : ''}
@@ -996,7 +1017,7 @@
   const adjMarks = () => {
     const view = V();
     const data = (S.stock.adjustments || []).map(e => {
-      const x = kPeriod === 'W' ? view.dates.find(d => d >= e.date) : e.date;
+      const x = kPeriod !== 'D' ? view.dates.find(d => d >= e.date) : e.date;
       return x ? { name: e.kind, xAxis: x } : null;
     }).filter(Boolean);
     return {silent:true, symbol:'none', animation:false,
@@ -1104,11 +1125,11 @@
     const weekly = k => view.weekAt.map(h => h && has(h[k]) ? h[k] : '-');
     const all = L.grids.map((_,i)=>i);
     const titleEl = document.getElementById('chart-title');
-    if(titleEl) titleEl.textContent = (kPeriod === 'W' ? '週 K' : '日 K') + ' 與籌碼';
+    if(titleEl) titleEl.textContent = PERIOD_LABEL[kPeriod] + ' 與籌碼';
 
     const pArea = punishAreas();
     const series = [
-      { name: kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barWidth:barWidth(R.length),
+      { name: kPeriod === 'M' ? '月K' : kPeriod === 'W' ? '週K' : '日K', type:'candlestick', data:view.ohlc, xAxisIndex:0, yAxisIndex:0, barWidth:barWidth(R.length),
         markLine: adjMarks(), ...(pArea ? { markArea: pArea } : {}),
         itemStyle:{color:COLORS.up, borderColor:COLORS.up, color0:COLORS.down, borderColor0:COLORS.down} },
       line('MA5',  view.ma5,  0, COLORS.ma5,  {width:1.5}),
@@ -1153,7 +1174,7 @@
     chart.setOption({
       backgroundColor:'transparent', animation:false,
       textStyle:{fontFamily:CHART_FONT},
-      title: L.grids.map((g)=>({text: g.id==='K' ? (kPeriod==='W' ? '週 K' : '日 K')
+      title: L.grids.map((g)=>({text: g.id==='K' ? PERIOD_LABEL[kPeriod]
           : g.id==='INST' ? instTitle()
           : g.id==='MAIN' ? mainTitle() : g.name,
         left:L.narrow?8:L.left+4, top:g.top-(L.narrow?22:22),
@@ -1164,7 +1185,9 @@
         axisLine:{lineStyle:{color:COLORS.line}}, axisTick:{show:false}, splitLine:{show:false},
         axisPointer:{show:true, label:axisPointerLabel(i===lastIdx)},
         axisLabel: i===lastIdx ? {color:COLORS.ink3, fontSize:L.narrow?11:12, hideOverlap:true,
-          formatter:v=>v.slice(5,7)+'/'+v.slice(8,10)} : {show:false}
+          formatter:v => (kPeriod === 'M' || kPeriod === 'W' || !range || range >= 252)
+            ? (L.narrow ? v.slice(2,4)+'/'+v.slice(5,7) : v.slice(0,4)+'/'+v.slice(5,7))
+            : v.slice(5,7)+'/'+v.slice(8,10)} : {show:false}
       })),
       yAxis: L.grids.map((g,i)=>({
         type:'value', gridIndex:i, scale: g.id==='K' || g.id==='MBAL' || g.id==='HOLD' || g.id==='BIG' || g.id==='PE' || g.id==='QFII',
@@ -1523,9 +1546,30 @@
   } catch {}
   syncHeadOptsSummary();
 
-  seg('seg-range', v=>{ range = +v; if(S && chart) chart.dispatchAction({type:'dataZoom', ...zoomOpt()}); });
+  const segRangeEl = document.getElementById('seg-range');
+  function setRangeBtn(v){
+    segRangeEl.querySelectorAll('button').forEach(b =>
+      b.setAttribute('aria-pressed', String(v !== null && +b.dataset.v === v)));
+  }
+  function renderRangePresets(p, activeVal){
+    const items = RANGE_PRESETS[p] || RANGE_PRESETS.D;
+    segRangeEl.innerHTML = items.map(x =>
+      `<button data-v="${x.v}" aria-pressed="${activeVal !== null && x.v === activeVal}">${x.label}</button>`).join('');
+  }
+  renderRangePresets(kPeriod, range);
+  segRangeEl.addEventListener('click', ev => {
+    const b = ev.target.closest('button');
+    if(!b || b.disabled) return;
+    range = +b.dataset.v;
+    setRangeBtn(range);
+    if(S && chart) applyZoom(zoomOpt());
+  });
   seg('seg-period', v=>{ period = v; if(S) renderBrokers(); });
-  seg('seg-kperiod', v=>{ kPeriod = v; }, ()=>{ if(S) renderChart(); });
+  seg('seg-kperiod', v=>{
+    kPeriod = v;
+    range = DEFAULT_RANGE[v] || DEFAULT_RANGE.D;
+    renderRangePresets(kPeriod, range);
+  }, ()=>{ if(S) renderChart(); });
   seg('seg-unit', v=>{ setUnit(v, true); }, ()=>{ if(S){ renderKpis(); redrawChart(); } });
   // Panel visibility toggles (persisted)
   const panelToggleBox = document.getElementById('panel-toggles');
@@ -1589,7 +1633,7 @@
     sel = Math.max(0, Math.min(S.rows.length-1, i));
     syncDate(); syncUrlDate(); renderKpis(); renderBrokers();
     if(!chart) return;
-    if(rezoom) chart.dispatchAction({type:'dataZoom', ...zoomOpt()});
+    if(rezoom) applyZoom(zoomOpt());
     chart.setOption({series: selMarks(), legend: maLegend()});
   }
   dPick.addEventListener('change', ()=>{
@@ -1629,7 +1673,11 @@
     const i = chart.convertFromPixel({gridIndex:g}, pt)[0];
     if(!Number.isFinite(i)) return;
     const idx = Math.max(0, Math.min(V().rows.length - 1, Math.round(i)));
-    setSel(kPeriod === 'W' ? V().rows[idx].last : idx, false);
+    setSel(kPeriod !== 'D' ? V().rows[idx].last : idx, false);
+  });
+  chart.on('datazoom', () => {
+    if(syncZoomProgrammatic) return;
+    setRangeBtn(null);
   });
   if(S){ renderChart(); renderBrokerTrack(); }
   });
@@ -1674,7 +1722,7 @@
     if(!chart) return renderChart();
     const dz = (chart.getOption().dataZoom || [])[0];
     renderChart();
-    if(dz) chart.dispatchAction({type:'dataZoom', startValue:dz.startValue, endValue:dz.endValue});
+    if(dz) applyZoom({startValue:dz.startValue, endValue:dz.endValue});
   }
   function syncFromLocation(){
     const c = stockCodeFromLocation();

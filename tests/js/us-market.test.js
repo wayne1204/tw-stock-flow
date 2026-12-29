@@ -84,7 +84,7 @@ module.exports = {
 
   async run(t) {
     const mod = await import(pathToFileURL(path.join(__dirname, "..", "..", "server", "us-market.mjs")).href);
-    const { deriveMarketState, parseChartPayload, handleUsMarket, SYMBOLS } = mod;
+    const { deriveMarketState, parseChartPayload, intradaySparkOf, handleUsMarket, SYMBOLS } = mod;
 
     t.eq("allowlist covers ES=F, NQ=F, SOXX, TSM",
       SYMBOLS.map(s => s.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
@@ -304,55 +304,137 @@ module.exports = {
         body.quotes[3].error === true && body.quotes[3].price === null);
     }
 
-    // Trend lines: 20 closes ending on the live price, cached apart, never blocking the quotes
+    // Intraday 5m/1d sparkline: single Yahoo fetch per symbol, regular session filtering,
+    // mid-session sparkProgress, closed sparkProgress=1, futures 23H, chartPreviousClose 5m fallback & downsampling
     {
-      const DAY = 86400, today = 1797949800;
-      const daily = Array.from({ length: 30 }, (_, i) => ({ t: today - (29 - i) * DAY, c: 200 + i }));
-      const answer = (url, dailyRes) => {
-        const sym = decodeURIComponent(url.split("/chart/")[1].split("?")[0]);
-        return url.includes("interval=1d") ? dailyRes(sym) : mockRes(yahooPayload({ symbol: sym, regularMarketPrice: 500 }));
+      // 1) 5m/1d allows chartPreviousClose fallback when meta.previousClose is null; 1h still refuses it
+      const p5m = parseChartPayload(yahooPayload({
+        symbol: "SOXX", regularMarketPrice: 232, previousClose: null, chartPreviousClose: 230,
+      }), { symbol: "SOXX", interval: "5m", nowSec: 1797955000 });
+      const p1h = parseChartPayload(yahooPayload({
+        symbol: "SOXX", regularMarketPrice: 232, previousClose: null, chartPreviousClose: 230,
+      }), { symbol: "SOXX", interval: "1h", nowSec: 1797955000 });
+      t.eq("5m/1d falls back to chartPreviousClose when meta.previousClose is null, while 1h keeps null",
+        [p5m.quote.previousClose, p5m.quote.change, p1h.quote.previousClose],
+        [230, 2, null]);
+
+      // 2) Equity regular session: filters out pre/post bars, computes mid-session sparkProgress < 1, sets sparkRef
+      const regStart = 1797949800, regEnd = 1797973200; // 6.5h regular window (23400s)
+      const eqMeta = {
+        isCMEFuture: false,
+        instrumentType: "ETF",
+        currentTradingPeriod: {
+          pre:     { start: 1797930000, end: regStart },
+          regular: { start: regStart, end: regEnd },
+          post:    { start: regEnd, end: 1797987600 },
+        },
       };
-      const bars = sym => mockRes(yahooPayload({ symbol: sym, timestamps: daily.map(d => d.t),
-        opens: daily.map(d => d.c), highs: daily.map(d => d.c), lows: daily.map(d => d.c), closes: daily.map(d => d.c), volumes: [] }));
-      const quotes = async fetchImpl => (await (await call("/api/us-market", { fetchImpl })).json()).quotes;
+      const eqBars = [
+        { t: regStart - 600, c: 225 },              // pre-market (excluded once regular has >= 2 bars)
+        { t: regStart,       c: 228 },
+        { t: regStart + 5850, c: 229.5 },           // 25% of session
+        { t: regStart + 11700, c: 231 },            // 50% of session
+      ];
+      const midReg = intradaySparkOf(eqBars, eqMeta, {
+        price: 231.5, previousClose: 227, regularPrice: 231.5, state: "regular", kind: "etf",
+      });
+      t.eq("intradaySparkOf filters regular bars, appends live price, sets sparkRef & 0.5 sparkProgress",
+        [midReg.spark, midReg.sparkRef, midReg.sparkProgress],
+        [[228, 229.5, 231, 231.5], 227, 0.5]);
 
-      const spark = (await quotes(async url => answer(url, bars)))[0].spark;
-      t.eq("spark: 20 closes, today's replaced by the live price",
-        [spark.length, spark[0], spark[18], spark[19]], [20, 210, 228, 500]);
-      const noDaily = await quotes(async url => answer(url, () => mockRes({}, 503)));
-      t.eq("spark: failed daily bars leave the quotes intact, without a line",
-        noDaily.map(q => [q.price, q.spark]), Array(4).fill([500, null]));
-      const t0 = Date.now();
-      const hung = await quotes(async url => answer(url, () => new Promise(() => {})));
-      t.ok("spark: daily bars that never arrive do not hold the quotes up",
-        hung[0].price === 500 && hung[0].spark === null && Date.now() - t0 < 6000);
+      // Very early regular session clamps sparkProgress to floor 0.08
+      const earlyReg = intradaySparkOf(
+        [{ t: regStart, c: 228 }, { t: regStart + 300, c: 228.5 }],
+        eqMeta,
+        { price: 228.5, previousClose: 227, state: "regular", kind: "etf" }
+      );
+      t.eq("intradaySparkOf clamps early mid-session sparkProgress to >= 0.08", earlyReg.sparkProgress, 0.08);
 
-      const prev = Object.getOwnPropertyDescriptor(globalThis, "caches");
-      const store = new Map();
-      Object.defineProperty(globalThis, "caches", { configurable: true, value: { default: {
-        async match(req) { const hit = store.get(req.url); return hit ? hit.clone() : undefined; },
-        async put(req, res) { store.set(req.url, res.clone()); }
-      } } });
-      try {
-        let dailyCalls = 0;
-        const get = () => handleUsMarket({ request: new Request(`${ORIGIN}/api/us-market`) },
-          { nowSec: 1797955000, fetchImpl: async url => answer(url, sym => { dailyCalls++; return bars(sym); }) });
-        await get();
-        store.delete(`${ORIGIN}/api/us-market`);           // the quotes expire, the closes do not
-        const again = (await (await get()).json()).quotes;
-        // Closes slower than the quotes wait for still reach the cache for the next answer
-        store.clear();
-        const tasks = [];
-        const late = (await (await handleUsMarket({ request: new Request(`${ORIGIN}/api/us-market`), waitUntil: p => tasks.push(p) },
-          { nowSec: 1797955000, fetchImpl: async url => answer(url, async sym => { await new Promise(r => setTimeout(r, 2700)); return bars(sym); }) })).json()).quotes;
-        const before = [...store.keys()].filter(k => k.includes("?spark=")).length;
-        await Promise.all(tasks);
-        t.eq("spark: slow daily bars are cached for the next answer", [late[3].spark, before,
-          [...store.keys()].filter(k => k.includes("?spark=")).length], [null, 0, 4]);
-        t.eq("spark: daily bars are fetched once while quotes refresh", [dailyCalls, again[3].spark.length], [4, 20]);
-      } finally {
-        if (prev) Object.defineProperty(globalThis, "caches", prev); else delete globalThis.caches;
-      }
+      // Closed / post-market sets sparkProgress = 1
+      const closedEq = intradaySparkOf(eqBars, eqMeta, {
+        price: 232, regularPrice: 231, previousClose: 227, state: "closed", kind: "etf",
+      });
+      const postEq = intradaySparkOf(eqBars, eqMeta, {
+        price: 232, regularPrice: 231, previousClose: 227, state: "post", kind: "etf",
+      });
+      t.eq("intradaySparkOf sets sparkProgress=1 when closed or post-market",
+        [closedEq.sparkProgress, postEq.sparkProgress], [1, 1]);
+
+      // Pre-market fallback (fewer than 2 regular bars -> uses all 1d bars)
+      const preOnly = intradaySparkOf(
+        [{ t: regStart - 1200, c: 224 }, { t: regStart - 600, c: 225.5 }],
+        eqMeta,
+        { price: 226, previousClose: 227, state: "pre", kind: "etf" }
+      );
+      t.eq("intradaySparkOf uses pre-market bars when regular session has not started",
+        [preOnly.spark, preOnly.sparkProgress], [[224, 225.5, 226], 1]);
+
+      // Futures 23H bars: keeps all bars and computes progress against ctp.regular when state === "futures"
+      const futStart = 1797915600, futEnd = 1798002000;
+      const futMeta2 = {
+        isCMEFuture: true,
+        instrumentType: "FUTURE",
+        currentTradingPeriod: { regular: { start: futStart, end: futEnd } },
+      };
+      const futBars = [
+        { t: futStart - 300, c: 6010 },
+        { t: futStart + 21600, c: 6025 },
+        { t: futStart + 43200, c: 6040 }, // 50% of 24h futures window
+      ];
+      const futLive = intradaySparkOf(futBars, futMeta2, {
+        price: 6042.5, previousClose: 6018.25, state: "futures", kind: "future",
+      });
+      t.eq("intradaySparkOf keeps all 23H futures bars and computes mid-session progress",
+        [futLive.spark, futLive.sparkRef, futLive.sparkProgress],
+        [[6010, 6025, 6040, 6042.5], 6018.25, 0.5]);
+
+      // Downsampling > 60 points preserves exact length 60 and exact first & last values
+      const manyBars = Array.from({ length: 120 }, (_, i) => ({ t: regStart + i * 180, c: 100 + i }));
+      const ds = intradaySparkOf(manyBars, eqMeta, {
+        price: 219, previousClose: 99, state: "closed", kind: "etf",
+      });
+      t.eq("intradaySparkOf downsamples > 60 points to 60 preserving exact first & last points",
+        [ds.spark.length, ds.spark[0], ds.spark[59]], [60, 100, 219]);
+
+      // Fewer than 2 points -> spark is null
+      const tooFew = intradaySparkOf([{ t: regStart, c: 100 }], eqMeta, {
+        price: 100, previousClose: 99, state: "regular", kind: "etf",
+      });
+      t.eq("intradaySparkOf returns null spark when fewer than 2 points exist", tooFew.spark, null);
+
+      // End-to-end /api/us-market fetches ONE 5m/1d URL per symbol (4 total, no interval=1d) & attaches spark/sparkRef/sparkProgress
+      const seenUrls = [];
+      const res = await call("/api/us-market", {
+        nowSec: regStart + 11700,
+        fetchImpl: async url => {
+          seenUrls.push(url);
+          const sym = decodeURIComponent(url.split("/chart/")[1].split("?")[0]);
+          const isFut = sym.endsWith("=F");
+          return mockRes(yahooPayload({
+            symbol: sym,
+            isCMEFuture: isFut,
+            instrumentType: isFut ? "FUTURE" : "ETF",
+            regularMarketPrice: 231.5,
+            previousClose: 227,
+            regularMarketTime: regStart + 11700,
+            currentTradingPeriod: eqMeta.currentTradingPeriod,
+            timestamps: eqBars.map(b => b.t),
+            opens: eqBars.map(b => b.c),
+            highs: eqBars.map(b => b.c),
+            lows: eqBars.map(b => b.c),
+            closes: eqBars.map(b => b.c),
+            volumes: [100, 200, 300, 400],
+          }));
+        },
+      });
+      const body = await res.json();
+      t.eq("/api/us-market makes 1 Yahoo 5m/1d call per symbol (4 total, zero interval=1d calls)",
+        [seenUrls.length, seenUrls.every(u => u.includes("interval=5m&range=1d&includePrePost=true")),
+         seenUrls.some(u => u.includes("interval=1d"))],
+        [4, true, false]);
+      t.eq("/api/us-market attaches intraday spark, sparkRef and sparkProgress on quotes",
+        [body.quotes[2].spark, body.quotes[2].sparkRef, body.quotes[2].sparkProgress],
+        [[228, 229.5, 231, 231.5], 227, 0.5]);
     }
 
     // All symbols failing returns 502

@@ -488,21 +488,34 @@
   dLatest.addEventListener('click', ()=>go(newest));
   window.TWF.staleNote(rows[rows.length-1].date);
 
-  // Quick range buttons: keep pressed state in sync with initial view and clear
-  // when the user picks a custom window by dragging or via the start-date box.
-  // Opens on the last six months: recent enough to read the day's bars,
-  // long enough to see the trend they sit in. A phone gets three, so the
-  // candles stay wide enough to read; a sideways swipe pans back from there.
-  let months = window.TWF.isNarrow() ? 3 : 6;
-  const setRangeBtn = m => document.querySelectorAll('#seg-range button').forEach(b =>
+  // Quick range buttons: dynamic 3-preset list per K-line period
+  // (D: 3M/6M/1Y default 3M; W: 1Y/3Y/5Y default 1Y; M: 3Y/5Y/全部 default 5Y).
+  // Clears pressed state when the user drags/zooms manually or sets 起始日.
+  const RANGE_PRESETS = {
+    D: [{ v: 3, label: '3M' }, { v: 6, label: '6M' }, { v: 12, label: '1Y' }],
+    W: [{ v: 12, label: '1Y' }, { v: 36, label: '3Y' }, { v: 60, label: '5Y' }],
+    M: [{ v: 36, label: '3Y' }, { v: 60, label: '5Y' }, { v: 0, label: '全部' }]
+  };
+  let months = 3;
+  const rangeSeg = document.getElementById('seg-range');
+  const setRangeBtn = m => rangeSeg.querySelectorAll('button').forEach(b =>
     b.setAttribute('aria-pressed', String(m !== null && +b.dataset.v === m)));
+  function renderRangeBtns(p, active){
+    const list = RANGE_PRESETS[p] || RANGE_PRESETS.D;
+    rangeSeg.innerHTML = list.map(o =>
+      `<button data-v="${o.v}" aria-pressed="${active !== null && o.v === active}">${o.label}</button>`).join('');
+  }
   const setMonths = () => mc.setView(months > 0 ? mc.latest(months) : null);
   segHandler('seg-range', v => { months = +v; if(mc) setMonths(); }, () => { if(mc) mc.render(); });
-  setRangeBtn(months);
+  renderRangeBtns('D', months);
 
   window.TWF.whenCharts(()=>{
     mc = window.MarketChart.create({
       el: document.getElementById('chart'), rows, futures: true, ma: true, periods: true,
+      onPeriodChange: (p, defaultMonths) => {
+        months = defaultMonths;
+        renderRangeBtns(p, months);
+      },
       onPick: i => {
         show(Math.min(newest, i));
         // Bring the tiles back into view only when they have scrolled off.

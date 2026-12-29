@@ -109,14 +109,55 @@
     } catch { return ''; }
   }
 
-  // The last 20 closes as a line: red when they end above where they began.
-  function sparkHtml(closes){
-    if(!Array.isArray(closes) || closes.length < 2) return '<span class="us-spark"></span>';
-    const lo = Math.min(...closes), span = Math.max(...closes) - lo || 1;
-    const pts = closes.map((v, i) =>
-      `${(i / (closes.length - 1) * 100).toFixed(1)},${(30 - (v - lo) / span * 28).toFixed(1)}`).join(' ');
-    return `<svg class="us-spark ${cls(closes[closes.length - 1] - closes[0])}" viewBox="0 0 100 32" ` +
-      `preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+  // Yahoo Finance style intraday sparkline: dotted previousClose baseline across
+  // the full width, split-color curve + soft gradient fill above/below baseline
+  // (Taiwan RED = up, GREEN = down), partial x-progress mid-session, and end-dot.
+  function sparkHtml(q, idx){
+    const vals = q && q.spark;
+    if(!Array.isArray(vals) || vals.length < 2) return '<span class="us-spark"></span>';
+    const ref = has(q.sparkRef) ? q.sparkRef : (has(q.previousClose) ? q.previousClose : vals[0]);
+    const prog = has(q.sparkProgress) ? Math.max(0.08, Math.min(1, q.sparkProgress)) : 1;
+    let lo = ref, hi = ref;
+    for(const v of vals){
+      if(v < lo) lo = v;
+      if(v > hi) hi = v;
+    }
+    let span = hi - lo;
+    if(span === 0){ lo -= 1; hi += 1; span = 2; }
+    const xOf = i => 2 + (i / (vals.length - 1)) * 94 * prog;
+    const yOf = v => 29 - ((v - lo) / span) * 26;
+    const refY = yOf(ref);
+    const pts = vals.map((v, i) => [xOf(i), yOf(v)]);
+    const lineD = 'M' + pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L');
+    const [firstX] = pts[0];
+    const [lastX, lastY] = pts[pts.length - 1];
+    const areaD = `${lineD}L${lastX.toFixed(1)},${refY.toFixed(1)}L${firstX.toFixed(1)},${refY.toFixed(1)}Z`;
+    const up = vals[vals.length - 1] >= ref;
+    const cu = `us-up-${idx}`, cd = `us-dn-${idx}`;
+    const gu = `us-gu-${idx}`, gd = `us-gd-${idx}`;
+    const upH = Math.min(32, refY + 0.25).toFixed(2);
+    const dnY = Math.max(0, refY - 0.25).toFixed(2);
+    const dnH = Math.max(0, 32 - Math.max(0, refY - 0.25)).toFixed(2);
+    return (
+      `<svg class="us-spark ${up ? 'pos' : 'neg'}" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">` +
+        `<defs>` +
+          `<clipPath id="${cu}"><rect x="0" y="0" width="100" height="${upH}"/></clipPath>` +
+          `<clipPath id="${cd}"><rect x="0" y="${dnY}" width="100" height="${dnH}"/></clipPath>` +
+          `<linearGradient id="${gu}" x1="0" y1="0" x2="0" y2="1">` +
+            `<stop offset="0%" stop-color="var(--c-up)" stop-opacity="0.30"/>` +
+            `<stop offset="100%" stop-color="var(--c-up)" stop-opacity="0.02"/>` +
+          `</linearGradient>` +
+          `<linearGradient id="${gd}" x1="0" y1="0" x2="0" y2="1">` +
+            `<stop offset="0%" stop-color="var(--c-down)" stop-opacity="0.02"/>` +
+            `<stop offset="100%" stop-color="var(--c-down)" stop-opacity="0.30"/>` +
+          `</linearGradient>` +
+        `</defs>` +
+        `<line class="us-spark-ref" x1="2" y1="${refY.toFixed(1)}" x2="98" y2="${refY.toFixed(1)}"/>` +
+        `<g clip-path="url(#${cu})"><path d="${areaD}" fill="url(#${gu})"/><path class="us-spark-line pos" d="${lineD}"/></g>` +
+        `<g clip-path="url(#${cd})"><path d="${areaD}" fill="url(#${gd})"/><path class="us-spark-line neg" d="${lineD}"/></g>` +
+        `<circle class="us-spark-dot ${up ? 'pos' : 'neg'}" cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.2"/>` +
+      `</svg>`
+    );
   }
 
   function quoteSubline(q){
@@ -132,17 +173,17 @@
     return esc(q.currency || 'USD');
   }
 
-  function cardInnerHtml(q, active){
+  function cardInnerHtml(q, active, idx){
     const c = cls(q.change);
     // A closed market needs only its date; a live one says what it is doing.
     const when = [sessionDay(q), q.state === 'closed' && has(q.time) ? '' : stateText(q)].filter(Boolean).join(' · ');
     return (
       `<span class="k us-name">${esc(q.name)}</span>` +
       `<span class="us-when num">${when}</span>` +
-      `<span class="v num ${c}">${has(q.price) ? nf(q.price, 2) : '—'}</span>` +
+      `<span class="v num">${has(q.price) ? nf(q.price, 2) : '—'}</span>` +
       `<span class="n num ${c}">${has(q.change) && has(q.changePct)
-        ? `<span>${sgn(q.change, 2)}</span> <span>${sgn(q.changePct, 2)}%</span>` : '暫無報價'}</span>` +
-      sparkHtml(q.spark) +
+        ? `<span class="us-chg-abs">${sgn(q.change, 2)}</span> <span class="us-chg-pct">${sgn(q.changePct, 2)}%</span>` : '暫無報價'}</span>` +
+      sparkHtml(q, idx) +
       `<span class="sr-only">${active ? '收合' : '展開'} K 線</span>`
     );
   }
@@ -157,15 +198,15 @@
         const btn = existing[i];
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-expanded', String(active));
-        btn.innerHTML = cardInnerHtml(q, active);
+        btn.innerHTML = cardInnerHtml(q, active, i);
       });
     } else {
-      cardsEl.innerHTML = quotes.map(q => {
+      cardsEl.innerHTML = quotes.map((q, i) => {
         const active = activeSymbol === q.symbol;
         return (
           `<button type="button" class="us-card${active ? ' active' : ''}" ` +
           `data-symbol="${esc(q.symbol)}" aria-expanded="${active}" aria-controls="us-chart-panel">` +
-            cardInnerHtml(q, active) +
+            cardInnerHtml(q, active, i) +
           `</button>`
         );
       }).join('');
@@ -174,7 +215,7 @@
     if(metaEl){
       const latestTime = quotes.reduce((m, q) => has(q.time) && q.time > m ? q.time : m, 0);
       const clk = fmtClockTpe(latestTime || fetchedAt);
-      metaEl.textContent = [quotes.some(q => q.spark) && '走勢：近 20 日', clk && `更新於 ${clk}`].filter(Boolean).join(' · ');
+      metaEl.textContent = [quotes.some(q => q.spark) && '走勢：日內', clk && `更新於 ${clk}`].filter(Boolean).join(' · ');
     }
   }
 

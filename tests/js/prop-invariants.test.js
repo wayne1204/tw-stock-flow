@@ -232,6 +232,49 @@ module.exports = suite("invariants — proofs and counterexamples, JavaScript si
       });
     });
 
+  P.holds("monthly bars: flows add up, levels are the month's last, no gap becomes a zero",
+    [fc.array(fc.tuple(px, px, opt(cent), opt(cent), opt(cent), opt(cent), fc.nat(8)), { minLength: 1, maxLength: 60 })], v => {
+      let at = 0;
+      const rows = v.map(([a, b, flow, level, extraFlow, extraLevel, skip], idx) => ({
+        date: DATES[at += 1 + skip % 5], open: a, close: b, high: Math.max(a, b), low: Math.min(a, b),
+        foreignNetYi: flow,
+        dealerPropNetYi: extraFlow,
+        dealerHedgeNetYi: idx % 2 ? extraFlow : null,
+        tpexTurnoverYi: extraFlow === null ? null : Math.abs(extraFlow),
+        tpexForeignNetYi: extraFlow,
+        tpexTrustNetYi: flow,
+        tpexDealerNetYi: extraFlow,
+        sblShortSellLots: extraFlow === null ? null : Math.round(Math.abs(extraFlow) * 10),
+        marginBalanceYi: level,
+        shortBalanceLots: extraLevel === null ? null : Math.round(Math.abs(extraLevel) * 10),
+        sblShortBalanceLots: level === null ? null : Math.round(Math.abs(level) * 10),
+        dayTradePct: extraLevel === null ? null : Math.min(100, Math.abs(extraLevel)),
+        trustTxNetOI: extraLevel === null ? null : Math.round(extraLevel),
+        dealerTxNetOI: level === null ? null : Math.round(level),
+        foreignTxLongOI: extraLevel === null ? null : Math.round(Math.abs(extraLevel)),
+        foreignTxShortOI: extraLevel === null ? null : Math.round(Math.abs(extraLevel)),
+        tpexClose: extraLevel === null ? null : Math.max(1, Math.abs(extraLevel)),
+        tpexMarginBalanceYi: level === null ? null : Math.abs(level),
+        tpexDayTradePct: extraLevel === null ? null : Math.min(100, Math.abs(extraLevel))
+      })).filter(r => r.date);
+      const mo = win.MarketChart.toMonthly(rows);
+      return mo.reduce((n, m) => n + m.last - m.first + 1, 0) === rows.length && mo.every((m, k) => {
+        const r = rows.slice(m.first, m.last + 1);
+        const ym = r[0].date.slice(0, 7);
+        const sameMonth = r.every(x => x.date.slice(0, 7) === ym) && (!k || mo[k - 1].date.slice(0, 7) < ym);
+        const sumOk = sumFields.every(f => {
+          const vals = r.map(x => x[f]).filter(x => x !== null);
+          return vals.length ? Math.abs(m[f] - vals.reduce((x, y) => x + y, 0)) < 0.02 : m[f] === null;
+        });
+        const lastOk = lastFields.every(f => {
+          const vals = r.map(x => x[f]).filter(x => x !== null);
+          return m[f] === (vals.length ? vals[vals.length - 1] : null);
+        });
+        return sameMonth && (!k || m.first === mo[k - 1].last + 1) && m.from === r[0].date && m.date === r[r.length - 1].date && m.open === r[0].open && m.close === r[r.length - 1].close &&
+          m.high === Math.max(...r.map(x => x.high)) && m.low === Math.min(...r.map(x => x.low)) && sumOk && lastOk;
+      });
+    });
+
   // ── Packing ─────────────────────────────────────────────
   const digits = fc.oneof(fc.tuple(fc.integer({ min: -999999999, max: 999999999 }), fc.integer({ min: 0, max: 6 })).map(([n, d]) => n / 10 ** d),
     fc.double({ noNaN: true, noDefaultInfinity: true }), fc.tuple(fc.integer({ min: 1e10, max: 9e10 }), fc.integer({ min: 0, max: 99999 })).map(([a, b]) => +`${a}.${b}`));

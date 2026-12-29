@@ -134,14 +134,18 @@
     cursor:pointer;transition:background .12s,border-color .12s}
   button.us-card:hover{background:var(--row-hover);border-color:var(--ink-4)}
   button.us-card.active{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
-  .us-card .k{grid-area:k;color:var(--ink-2);font-size:13px;line-height:1.5}
-  .us-card .v{grid-area:v;font-size:20px;font-weight:600;line-height:1.3;letter-spacing:-.01em}
-  .us-card .n{grid-area:n;font-size:13px;line-height:1.45;white-space:nowrap}
+  .us-card .k{grid-area:k;color:var(--ink-2);font-size:13px;font-weight:500;line-height:1.45}
+  .us-card .v{grid-area:v;color:var(--ink);font-size:20px;font-weight:700;line-height:1.3;letter-spacing:-.01em}
+  .us-card .n{grid-area:n;font-size:13px;font-weight:500;line-height:1.45;white-space:nowrap}
   .us-card .n span + span{margin-left:5px}
   .us-when{grid-area:when;justify-self:end;color:var(--ink-3);font-size:12px;line-height:1.65;white-space:nowrap}
-  .us-spark{grid-area:spark;place-self:end;width:96px;height:32px;margin-bottom:3px;overflow:visible}
-  .us-spark polyline{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;
-    vector-effect:non-scaling-stroke}
+  .us-spark{grid-area:spark;place-self:end;width:96px;height:32px;margin-bottom:2px;overflow:visible}
+  .us-spark-ref{stroke:var(--ink-4);stroke-width:1;stroke-dasharray:1.8 2.4;vector-effect:non-scaling-stroke}
+  .us-spark-line{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+  .us-spark-line.pos{stroke:var(--c-up)}
+  .us-spark-line.neg{stroke:var(--c-down)}
+  .us-spark-dot.pos{fill:var(--c-up)}
+  .us-spark-dot.neg{fill:var(--c-down)}
   .us-skel{pointer-events:none}
   .us-card.us-skel .k,.us-card.us-skel .v,.us-card.us-skel .n{border-radius:var(--r-s);
     background:linear-gradient(90deg,var(--surface-2) 25%,var(--line-2) 50%,var(--surface-2) 75%);
@@ -242,9 +246,8 @@
     #breadth-chart{height:260px}
     .panel-head h2{width:100%}
     .panel-tools{gap:8px;width:100%;flex-wrap:wrap;align-items:center}
-    .panel-tools #seg-range{flex:1 1 0;min-width:0;display:flex;width:auto}
-    .panel-tools #seg-range button{flex:1 1 0;text-align:center;padding:4px 3px;min-height:36px}
-    .zoom-date-toggle{gap:4px;padding:4px 9px;font-size:12.5px}
+    .panel-tools #seg-range{display:none}
+    .zoom-date-toggle{gap:4px;padding:4px 9px;font-size:12.5px;margin-left:auto}
     .zoom-date-toggle[aria-expanded="true"]{border-color:var(--ink-3)}
     .zoom-date-wrap{order:4;width:100%}
     .zoom-date-wrap.m-open{display:flex}
@@ -253,13 +256,20 @@
     .panel-tools .seg{flex:0 0 auto}
     .panel-tools .seg button{padding:4px 9px;min-height:36px}
     .focus-grid{grid-template-columns:1fr}
-    /* Two to a row: the day moves under the name, the line beside the price */
-    .us-cards{gap:8px}
-    .us-card{min-height:109px;padding:9px 12px;column-gap:8px;grid-template-columns:auto minmax(0,1fr);
-      grid-template-areas:"k k" "when when" "v spark" "n n"}
-    .us-card .v{font-size:18px}
-    .us-when{justify-self:start}
-    .us-spark{width:100%;max-width:58px;height:24px;margin-bottom:1px}
+    /* Yahoo Finance mobile horizontal swipeable compact card strip */
+    .us-cards{display:flex;overflow-x:auto;gap:8px;scroll-snap-type:x proximity;
+      scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+    .us-cards::-webkit-scrollbar{display:none}
+    .us-card{flex:0 0 132px;width:132px;scroll-snap-align:start;min-height:108px;padding:9px 10px;
+      display:flex;flex-direction:column;gap:4px}
+    .us-card .k{order:1;font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.3;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    .us-when{display:none}
+    .us-spark{order:2;width:100%;max-width:none;height:28px;margin:2px 0;align-self:stretch}
+    .us-card .v{order:3;font-size:16px;font-weight:700;line-height:1.25}
+    .us-card .n{order:4;font-size:12.5px;font-weight:600;line-height:1.3}
+    .us-card .n .us-chg-abs{display:none}
+    .us-card .n span + span{margin-left:0}
     .us-chart-panel{padding:8px 6px 6px}
     #us-chart{height:320px}
     .legend{gap:6px 12px;font-size:12px;padding:6px 8px 10px}
@@ -361,20 +371,19 @@
       <div class="panel-head">
         <h2>加權指數與籌碼</h2>
         <div class="panel-tools">
+          <div class="seg" id="seg-period" role="group" aria-label="K 線週期">
+            <button data-v="D" aria-pressed="true" title="日線（預設近 3 個月）">日<span class="period-long">線</span></button>
+            <button data-v="W" title="週線（預設近 1 年）">週<span class="period-long">線</span></button>
+            <button data-v="M" title="月線（預設近 5 年）">月<span class="period-long">線</span></button>
+          </div>
           <div class="seg" id="seg-range" role="group" aria-label="圖表區間">
-            <button data-v="3">3M</button>
-            <button data-v="6" aria-pressed="true">6M</button>
+            <button data-v="3" aria-pressed="true">3M</button>
+            <button data-v="6">6M</button>
             <button data-v="12">1Y</button>
-            <button data-v="36">3Y</button>
-            <button data-v="0">全部</button>
           </div>
           <div class="m-collapse zoom-date-wrap" id="zoom-start-wrap">
             <label class="date-pick">起始日
               <input type="date" id="zoom-start" aria-label="圖表起始日"></label>
-          </div>
-          <div class="seg" id="seg-period" role="group" aria-label="K 線週期">
-            <button data-v="D" aria-pressed="true">日</button>
-            <button data-v="W">週</button>
           </div>
           <button type="button" class="m-toggle m-toggle-inline zoom-date-toggle" id="btn-zoom-date" aria-expanded="false" aria-controls="zoom-start-wrap">
             <span>起始</span><span class="m-chev" aria-hidden="true">▾</span>

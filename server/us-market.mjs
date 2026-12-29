@@ -7,7 +7,7 @@
  *
  * Endpoints (GET only):
  *   /api/us-market                          Summary quotes for all allowlisted symbols,
- *                                           each with its last 20 daily closes (spark)
+ *                                           each with its intraday 5m sparkline (spark, sparkRef, sparkProgress)
  *   /api/us-market?symbol=ES=F&interval=1d  Daily K-bars (1y window) + quote
  *   /api/us-market?symbol=ES=F&interval=1h  Hourly K-bars (1mo window, pre/post incl.) + quote
  *
@@ -29,13 +29,9 @@ export const INTERVALS = Object.freeze({
   "1h": Object.freeze({ yahooInterval: "1h", range: "1mo", includePrePost: true,  cacheTtl: 10  }),
 });
 
-const QUOTE_SPEC = Object.freeze({ yahooInterval: "1h", range: "5d", includePrePost: true, cacheTtl: 10 });
-
-// The cards' trend lines: daily closes move once a day, so they are cached far
-// longer than the quotes, and a slow answer never holds the quotes up.
-const SPARK_SPEC = Object.freeze({ yahooInterval: "1d", range: "3mo", includePrePost: false, cacheTtl: 900 });
+const QUOTE_SPEC = Object.freeze({ yahooInterval: "5m", range: "1d", includePrePost: true, cacheTtl: 10 });
+const INTRADAY_SPARK_MAX = 60;
 const SPARK_DAYS = 20;
-const SPARK_WAIT_MS = 2500;
 
 const YAHOO_HOSTS = [
   "https://query1.finance.yahoo.com",
@@ -186,9 +182,12 @@ export function parseChartPayload(payload, { symbol, interval = "1h", nowSec = M
   const lastClose = bars.length ? bars[bars.length - 1].c : null;
   const price = fulldayPrice ?? regularPrice ?? lastClose;
 
-  // Never fall back to chartPreviousClose for daily % change: chartPreviousClose
-  // is the close before the start of the chart's range (5d / 1mo / 1y ago).
+  // Never fall back to chartPreviousClose for multi-day ranges (5d / 1mo / 1y):
+  // for 5m / range=1d intraday responses, chartPreviousClose IS yesterday's close.
   let previousClose = isNum(meta.previousClose) ? round(meta.previousClose, 4) : null;
+  if (previousClose === null && interval === "5m" && isNum(meta.chartPreviousClose)) {
+    previousClose = round(meta.chartPreviousClose, 4);
+  }
   if (previousClose === null && interval === "1d" && bars.length >= 1) {
     const lastBarT = bars[bars.length - 1].t;
     if (isNum(meta.regularMarketTime)) {
@@ -300,34 +299,8 @@ async function fetchYahooChart(symbol, spec, fetchImpl) {
   throw lastErr || new Error(`upstream fetch failed for ${symbol}`);
 }
 
-// Bars and quote are matched by date: one clock for both, whatever Yahoo names
+// Kept for backward-compatible unit/property tests (tests/js/prop-invariants.test.js).
 const SPARK_TZ = "America/New_York";
-
-/** Daily [session date, close] pairs for a symbol, or null when unavailable. */
-async function dailyCloses(symbol, { cache, cacheBase, fetchImpl, nowSec, ctx }) {
-  const key = new Request(`${cacheBase}?spark=${encodeURIComponent(symbol)}`, { method: "GET" });
-  if (cache) {
-    try {
-      const hit = await cache.match(key);
-      if (hit) return await hit.json();
-    } catch {}
-  }
-  let days;
-  try {
-    const raw = await fetchYahooChart(symbol, SPARK_SPEC, fetchImpl);
-    days = parseChartPayload(raw, { symbol, interval: "1d", nowSec }).bars
-      .slice(-SPARK_DAYS - 1)
-      .map(b => [sessionDate(b.t, SPARK_TZ), b.c]);
-  } catch {
-    return null;
-  }
-  if (cache && days.length) {
-    const put = cache.put(key, json(days, 200, { "Cache-Control": `s-maxage=${SPARK_SPEC.cacheTtl}` })).catch(() => {});
-    if (typeof ctx.waitUntil === "function") ctx.waitUntil(put);
-    else await put;
-  }
-  return days;
-}
 
 /** The last 20 daily closes, ending on the quote's own price. */
 export function sparkOf(days, quote) {
@@ -337,11 +310,75 @@ export function sparkOf(days, quote) {
   return closes.concat(quote.price).slice(-SPARK_DAYS);
 }
 
-const within = (promise, ms) => {
-  let timer;
-  return Promise.race([promise, new Promise(r => { timer = setTimeout(r, ms, null); })])
-    .finally(() => clearTimeout(timer));
-};
+/**
+ * Derive an intraday sparkline from 5-minute 1d bars:
+ *  - spark: <= 60 price points (first & last preserved), or null if < 2 points
+ *  - sparkRef: previousClose baseline for the dotted reference line
+ *  - sparkProgress: (0, 1] fraction of the active session elapsed
+ */
+export function intradaySparkOf(bars, meta, quote) {
+  const sparkRef = quote && isNum(quote.previousClose) ? quote.previousClose : null;
+  const validBars = Array.isArray(bars) ? bars.filter(b => b && isNum(b.t) && isNum(b.c)) : [];
+  const ctp = (meta && meta.currentTradingPeriod) || {};
+  const reg = ctp.regular;
+  const hasRegWindow = !!(reg && isNum(reg.start) && isNum(reg.end) && reg.end > reg.start);
+  const isFuture =
+    !!(meta && (meta.isCMEFuture === true || meta.instrumentType === "FUTURE")) ||
+    !!(quote && quote.kind === "future");
+
+  let selected = validBars;
+  let usingRegBars = false;
+  if (!isFuture && hasRegWindow) {
+    const regBars = validBars.filter(b => b.t >= reg.start && b.t <= reg.end);
+    if (regBars.length >= 2) {
+      selected = regBars;
+      usingRegBars = true;
+    }
+  }
+
+  const pts = selected.map(b => b.c);
+  if (quote && isNum(quote.price)) {
+    const state = quote.state;
+    const appendLive =
+      state === "regular" ||
+      state === "futures" ||
+      !usingRegBars ||
+      !isNum(quote.regularPrice) ||
+      quote.price === quote.regularPrice;
+    if (appendLive && (!pts.length || pts[pts.length - 1] !== quote.price)) {
+      pts.push(quote.price);
+    }
+  }
+
+  let spark = null;
+  if (pts.length >= 2) {
+    if (pts.length <= INTRADAY_SPARK_MAX) {
+      spark = pts.map(p => round(p, 4));
+    } else {
+      const out = [];
+      const lastIdx = pts.length - 1;
+      for (let i = 0; i < INTRADAY_SPARK_MAX; i++) {
+        const idx = Math.round((i * lastIdx) / (INTRADAY_SPARK_MAX - 1));
+        out.push(round(pts[idx], 4));
+      }
+      spark = out;
+    }
+  }
+
+  let sparkProgress = 1;
+  if (
+    quote &&
+    (quote.state === "regular" || quote.state === "futures") &&
+    hasRegWindow &&
+    selected.length
+  ) {
+    const lastBarT = selected[selected.length - 1].t;
+    const rawProg = (lastBarT - reg.start) / (reg.end - reg.start);
+    sparkProgress = round(Math.max(0.08, Math.min(1, rawProg)), 4);
+  }
+
+  return { spark, sparkRef, sparkProgress };
+}
 
 /**
  * Cloudflare Pages Function handler for /api/us-market.
@@ -392,13 +429,11 @@ export async function handleUsMarket(ctx, opts = {}) {
   if (mode === "quotes") {
     const settled = await Promise.allSettled(
       SYMBOLS.map(async s => {
-        const closes = dailyCloses(s.symbol, { cache, cacheBase: url.origin + url.pathname, fetchImpl, nowSec, ctx });
-        // Late for this answer, it still reaches the cache for the next one
-        if (typeof ctx.waitUntil === "function") ctx.waitUntil(closes);
-        const daily = within(closes, SPARK_WAIT_MS);
         const raw = await fetchYahooChart(s.symbol, QUOTE_SPEC, fetchImpl);
-        const quote = parseChartPayload(raw, { symbol: s.symbol, interval: "1h", nowSec }).quote;
-        return { ...quote, spark: sparkOf(await daily, quote) };
+        const meta = raw?.chart?.result?.[0]?.meta;
+        const parsed = parseChartPayload(raw, { symbol: s.symbol, interval: QUOTE_SPEC.yahooInterval, nowSec });
+        const { spark, sparkRef, sparkProgress } = intradaySparkOf(parsed.bars, meta, parsed.quote);
+        return { ...parsed.quote, spark, sparkRef, sparkProgress };
       })
     );
     const quotes = settled.map((res, i) => {
@@ -421,6 +456,9 @@ export async function handleUsMarket(ctx, opts = {}) {
         dayLow: null,
         time: null,
         state: "closed",
+        spark: null,
+        sparkRef: null,
+        sparkProgress: 1,
         error: true,
       };
     });
