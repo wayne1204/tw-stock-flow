@@ -7,21 +7,26 @@
 const path = require("path");
 const { pathToFileURL } = require("url");
 
-function makeYahooPayload({ symbol, price, prevClose, marketTime, regStart, regEnd }) {
+function makeYahooPayload({ symbol, price, prevClose, marketTime, regStart, regEnd, open, high, low, volume, quote }) {
+  const meta = {
+    symbol,
+    regularMarketPrice: price,
+    chartPreviousClose: prevClose,
+    regularMarketTime: marketTime,
+    currentTradingPeriod: {
+      regular: { start: regStart, end: regEnd },
+    },
+  };
+  if (open !== undefined) meta.regularMarketOpen = open;
+  if (high !== undefined) meta.regularMarketDayHigh = high;
+  if (low !== undefined) meta.regularMarketDayLow = low;
+  if (volume !== undefined) meta.regularMarketVolume = volume;
   return {
     chart: {
       result: [{
-        meta: {
-          symbol,
-          regularMarketPrice: price,
-          chartPreviousClose: prevClose,
-          regularMarketTime: marketTime,
-          currentTradingPeriod: {
-            regular: { start: regStart, end: regEnd },
-          },
-        },
+        meta,
         timestamp: [marketTime],
-        indicators: { quote: [{ close: [price] }] },
+        indicators: { quote: [quote || { close: [price] }] },
       }],
       error: null,
     },
@@ -52,14 +57,53 @@ module.exports = {
     const regEnd = tLive + 10800;  // 13:30 Taipei
     const livePayload = makeYahooPayload({
       symbol: "2330.TW", price: 1125, prevClose: 1100, marketTime: tLive, regStart, regEnd,
+      open: 1105, high: 1130, low: 1102, volume: 25432600,
+      quote: { open: [null, 1108, 1110], high: [1120, 1128], low: [1106, 1105], close: [1125], volume: [1000000, 2000000] },
     });
     const parsedLive = parseTwQuotePayload(livePayload, { symbol: "2330.TW", nowSec: tLive });
     t.eq("parseTwQuotePayload extracts price, change, changePct",
       [parsedLive.price, parsedLive.prevClose, parsedLive.change, parsedLive.changePct],
       [1125, 1100, 25, 2.27]);
+    t.eq("parseTwQuotePayload extracts stock open, high, low, volumeLots (shares/1000 -> lots)",
+      [parsedLive.open, parsedLive.high, parsedLive.low, parsedLive.volumeLots],
+      [1108, 1130, 1102, 25433]);
     t.eq("parseTwQuotePayload detects regular trading state", parsedLive.state, "regular");
     t.eq("parseTwQuotePayload formats Taipei date and HH:MM",
       [parsedLive.date, parsedLive.timeText], ["2026-12-29", "10:30"]);
+
+    // OHLC fallbacks, clamping against price/open, and index volumeLots: null
+    const indexOhlc = parseTwQuotePayload(makeYahooPayload({
+      symbol: "^TWII", price: 23500, prevClose: 23300, marketTime: tLive, regStart, regEnd,
+      open: 23320, high: 23480, low: 23350, volume: 999999999,
+      quote: { close: [23500] },
+    }), { symbol: "^TWII", nowSec: tLive });
+    t.eq("parseTwQuotePayload clamps high/low against price & open and sets index volumeLots to null",
+      [indexOhlc.open, indexOhlc.high, indexOhlc.low, indexOhlc.volumeLots],
+      [23320, 23500, 23320, null]);
+
+    const qSeriesFallback = parseTwQuotePayload(makeYahooPayload({
+      symbol: "2317.TW", price: 205, prevClose: 200, marketTime: tLive, regStart, regEnd,
+      quote: { open: [0, 201], high: [204, 207], low: [200.5, 202], close: [205], volume: [450000, 1050000] },
+    }), { symbol: "2317.TW", nowSec: tLive });
+    t.eq("parseTwQuotePayload falls back to indicators.quote[0] for OHLC and summed volumeLots",
+      [qSeriesFallback.open, qSeriesFallback.high, qSeriesFallback.low, qSeriesFallback.volumeLots],
+      [201, 207, 200.5, 1500]);
+
+    const zeroVol = parseTwQuotePayload(makeYahooPayload({
+      symbol: "2330.TW", price: 1100, prevClose: 1100, marketTime: tLive, regStart, regEnd,
+      volume: 0, quote: { close: [1100] },
+    }), { symbol: "2330.TW", nowSec: tLive });
+    t.eq("parseTwQuotePayload handles missing OHLC gracefully and preserves 0 volumeLots",
+      [zeroVol.open, zeroVol.high, zeroVol.low, zeroVol.volumeLots],
+      [null, null, null, 0]);
+
+    const missingAllOhlc = parseTwQuotePayload(makeYahooPayload({
+      symbol: "2330.TW", price: 1100, prevClose: 1100, marketTime: tLive, regStart, regEnd,
+      quote: { close: [1100] },
+    }), { symbol: "2330.TW", nowSec: tLive });
+    t.eq("parseTwQuotePayload returns null OHLC and volumeLots when absent",
+      [missingAllOhlc.open, missingAllOhlc.high, missingAllOhlc.low, missingAllOhlc.volumeLots],
+      [null, null, null, null]);
 
     const parsedClosed = parseTwQuotePayload(livePayload, { symbol: "2330.TW", nowSec: regEnd + 600 });
     t.eq("parseTwQuotePayload detects closed state after regular window", parsedClosed.state, "closed");

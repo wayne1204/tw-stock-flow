@@ -33,6 +33,7 @@
   }
   setAt(N-1);
   const newest = at;
+  const staticCloseDate = latest ? latest.r.date : null;
   const cls = v => !has(v) ? '' : v>0 ? 'pos' : v<0 ? 'neg' : '';
   const lag = hit => hit && hit.r.date !== latestDate
     ? ` <span class="lag">· 資料日 ${fd(hit.r.date).slice(5)}</span>` : '';
@@ -425,6 +426,20 @@
   // Picking a session (date box, its buttons, or a click on the chart) reads
   // the tiles as of that day.
   let mc = null;                 // the chart, once ECharts is there (whenCharts)
+  function syncLiveChart(){
+    if(!mc || !liveQuotes || !liveQuotes.taiex) return;
+    const q = liveQuotes.taiex;
+    if(!has(q.price) || !q.date) return;
+    if(q.state !== 'regular' && !(staticCloseDate && q.date > staticCloseDate)) return;
+    mc.updateLiveBar({
+      date: q.date,
+      open: q.open,
+      high: q.high,
+      low: q.low,
+      close: q.price,
+      state: q.state
+    });
+  }
   function syncUrlDate(){
     if(location.protocol === 'file:') return;
     try {
@@ -471,7 +486,7 @@
     mc = window.MarketChart.create({
       el: document.getElementById('chart'), rows, futures: true, ma: true, periods: true,
       onPick: i => {
-        show(i);
+        show(Math.min(newest, i));
         // Bring the tiles back into view only when they have scrolled off.
         const g = document.querySelector('.groups'), q = document.querySelector('.quote');
         if(g.getBoundingClientRect().bottom < 0) q.scrollIntoView(window.TWF.scrollOpts());
@@ -481,6 +496,7 @@
     setMonths();
     mc.render();
     if(at !== newest){ mc.mark(at); mc.reveal(at); }
+    syncLiveChart();
     drawBreadthChart();
     requestAnimationFrame(()=>{ mc.chart.resize(); if(breadthChart) breadthChart.resize(); });
   });
@@ -516,6 +532,7 @@
           if(data && (data.taiex || data.tpex)){
             liveQuotes = { taiex: data.taiex || null, tpex: data.tpex || null };
             if(at === newest) renderTiles();
+            syncLiveChart();
           }
         })
         .catch(() => {})

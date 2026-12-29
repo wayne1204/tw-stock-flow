@@ -418,6 +418,7 @@ module.exports = {
     await kpiTearSheetFlow(t);
     await searchComboboxFlow(t);
     await mobileYAxisTickFlow(t);
+    await liveKbarFlow(t);
   }
 };
 
@@ -1538,5 +1539,275 @@ async function mobileYAxisTickFlow(t) {
     t.eq("[mobile yAxis] zero errors", errors, []);
   } finally {
     window.close();
+  }
+}
+
+async function liveKbarFlow(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const nextBizDay = iso => {
+    const dt = new Date(iso + "T00:00:00Z");
+    do { dt.setUTCDate(dt.getUTCDate() + 1); } while (dt.getUTCDay() === 0 || dt.getUTCDay() === 6);
+    return dt.toISOString().slice(0, 10);
+  };
+
+  // 1. Live append (quote.date > baseStaticEnd), 15s in-place update, MA recalc,
+  //    weekly merge, honest chip gaps, static KPI/broker preservation, zoom preservation,
+  //    historical d-prev isolation, and stock-switch isolation.
+  {
+    const errors = [];
+    const vc = new VirtualConsole();
+    vc.on("jsdomError", e => errors.push(e.message));
+    vc.on("error", (...a) => errors.push(a.join(" ")));
+    vc.on("warn", (...a) => errors.push(a.join(" ")));
+
+    const fx = fixture(80);
+    const staticLast = fx.stock.daily[fx.stock.daily.length - 1];
+    const liveDate = nextBizDay(staticLast.date);
+    let pollTick = null;
+    const quotesByCode = {
+      "9999": {
+        symbol: "9999.TW", price: staticLast.close + 15, prevClose: staticLast.close,
+        change: 15, changePct: +(15 / staticLast.close * 100).toFixed(2),
+        open: staticLast.close + 3, high: staticLast.close + 18, low: staticLast.close - 2,
+        volumeLots: 4200, state: "regular", date: liveDate, timeText: "10:15"
+      },
+      "8888": null
+    };
+
+    const dom = new JSDOM(buildHtml(fx), {
+      runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+      url: "http://localhost/stock.html",
+      beforeParse(win) {
+        const origSetTimeout = win.setTimeout.bind(win);
+        win.setTimeout = (fn, ms, ...args) => {
+          if (ms === 15000) {
+            pollTick = fn;
+            return 999992;
+          }
+          return origSetTimeout(fn, ms, ...args);
+        };
+        win.fetch = async url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname === "/api/tw-quote") {
+            const code = u.searchParams.get("code");
+            const q = quotesByCode[code];
+            if (!q) return { ok: false, status: 502, json: async () => ({ error: "no quote" }) };
+            return { ok: true, status: 200, json: async () => ({ code, exchange: "TWSE", quote: q }) };
+          }
+          return { ok: false, status: 404, json: async () => ({}) };
+        };
+      }
+    });
+    const { window } = dom, doc = window.document;
+    try {
+      await sleep(1000);
+      const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+      const seriesOf = name => chart.getOption().series.find(s => s.name === name);
+      const kv = k => [...doc.querySelectorAll("#kpis .kpi")].find(x => x.querySelector(".k").textContent.startsWith(k)).querySelector(".v").textContent;
+
+      let opt = chart.getOption();
+      const liveIdx = fx.stock.daily.length;
+      const q1 = quotesByCode["9999"];
+      t.eq("[live stock] appends one live bar without mutating STOCK_DATA.daily",
+        [seriesOf("日K").data.length, window.STOCK_DATA["9999"].daily.length, opt.xAxis[0].data[liveIdx]],
+        [liveIdx + 1, liveIdx, liveDate]);
+      t.eq("[live stock] live candle OHLC and volume match live quote",
+        [seriesOf("日K").data[liveIdx], seriesOf("成交量").data[liveIdx].value],
+        [[q1.open, q1.price, q1.low, q1.high], q1.volumeLots]);
+      const expMa5 = +((fx.stock.daily.slice(-4).reduce((a, r) => a + r.close, 0) + q1.price) / 5).toFixed(2);
+      const expMa20 = +((fx.stock.daily.slice(-19).reduce((a, r) => a + r.close, 0) + q1.price) / 20).toFixed(2);
+      t.eq("[live stock] MA5 and MA20 tail recalculate with live close",
+        [seriesOf("MA5").data[liveIdx], seriesOf("MA20").data[liveIdx]],
+        [expMa5, expMa20]);
+      t.eq("[live stock] MA legend reflects live recalculated MA5",
+        opt.legend[0].formatter("MA5"),
+        "MA5 " + expMa5.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+      // Enable PE panel too so we can verify valuation sub-panel stays '-' gap
+      doc.querySelector('#panel-toggles button[data-pg="pe"]').click();
+      await sleep(30);
+      t.eq("[live stock] chip, margin, and PE chart panels stay honest '-' gaps on live-appended bar",
+        [
+          seriesOf("外資").data[liveIdx],
+          seriesOf("投信").data[liveIdx],
+          seriesOf("自營商").data[liveIdx],
+          seriesOf("三大法人合計").data[liveIdx],
+          seriesOf("主力買賣超").data[liveIdx],
+          seriesOf("融資增減").data[liveIdx],
+          seriesOf("融資餘額").data[liveIdx],
+          seriesOf("融資維持率").data[liveIdx],
+          seriesOf("本益比").data[liveIdx]
+        ],
+        ["-", "-", "-", "-", "-", "-", "-", "-", "-"]);
+      doc.querySelector('#panel-toggles button[data-pg="pe"]').click();
+
+      // Static KPIs (PE, 外資, 融資餘額) and 1-day broker table stay visible while price hero + 成交量 show live values
+      t.ok("[live stock] price hero and 成交量 show live values while PE, 外資, 融資餘額, and 1-day brokers stay visible",
+        doc.querySelector('#kpis [data-group="price"] .kpi-hero-val').textContent.includes(q1.price.toLocaleString("en-US")) &&
+        kv("成交量") === "4,200 張" &&
+        kv("本益比 (PE)").includes("倍") &&
+        kv("外資") === ((staticLast.foreign > 0 ? "+" : "") + staticLast.foreign.toLocaleString("en-US")) &&
+        kv("融資餘額") === staticLast.marginBalance.toLocaleString("en-US") + " 張" &&
+        doc.querySelectorAll("#brokers .tbl:first-child tbody tr").length === 15);
+
+      // Repeated 15s poll updates tail in-place and preserves custom user zoom
+      doc.querySelector('#seg-range button[data-v="21"]').click();
+      await sleep(40);
+      chart.dispatchAction({ type: "dataZoom", startValue: 10, endValue: 30 });
+      await sleep(30);
+      quotesByCode["9999"] = {
+        ...q1, price: staticLast.close + 25, change: 25, high: staticLast.close + 29,
+        volumeLots: 6850, timeText: "10:30"
+      };
+      t.ok("[live stock] 15s poll timer scheduled during regular hours", typeof pollTick === "function");
+      pollTick();
+      await sleep(60);
+      opt = chart.getOption();
+      const q2 = quotesByCode["9999"];
+      t.eq("[live stock] 15s poll updates tail in-place without duplicating bars",
+        [seriesOf("日K").data.length, seriesOf("日K").data[liveIdx], seriesOf("成交量").data[liveIdx].value],
+        [liveIdx + 1, [q2.open, q2.price, q2.low, q2.high], 6850]);
+      const expMa5Tick2 = +((fx.stock.daily.slice(-4).reduce((a, r) => a + r.close, 0) + q2.price) / 5).toFixed(2);
+      t.eq("[live stock] MA5 updates on 15s poll and custom zoom window is preserved",
+        [seriesOf("MA5").data[liveIdx], opt.dataZoom[0].startValue, opt.dataZoom[0].endValue],
+        [expMa5Tick2, 10, 30]);
+
+      // Weekly K merges/appends live bar cleanly and updates weekly MA5 on live poll
+      doc.querySelector('#seg-kperiod button[data-v="W"]').click();
+      await sleep(40);
+      const wk1 = chart.getOption();
+      const wkLen = wk1.series[0].data.length;
+      const wkTail1 = wk1.series[0].data[wkLen - 1];
+      t.eq("[live stock] 週 K tail close reflects live quote", wkTail1[1], q2.price);
+      quotesByCode["9999"] = {
+        ...q2, price: staticLast.close + 32, change: 32, high: staticLast.close + 36,
+        volumeLots: 8100, timeText: "10:45"
+      };
+      pollTick();
+      await sleep(60);
+      const wk2 = chart.getOption();
+      const wkTail2 = wk2.series[0].data[wkLen - 1];
+      t.eq("[live stock] 週 K updates tail OHLC in-place on live poll without duplicating weeks",
+        [wk2.series[0].data.length, wkTail2[1], wkTail2[3]],
+        [wkLen, quotesByCode["9999"].price, Math.max(wkTail1[3], quotesByCode["9999"].high)]);
+      doc.querySelector('#seg-kperiod button[data-v="D"]').click();
+      await sleep(30);
+
+      // Historical d-prev is never disrupted by live poll
+      doc.getElementById("d-prev").click();
+      await sleep(30);
+      const pickedStaticDate = doc.getElementById("d-pick").value;
+      const pickedStaticHero = doc.querySelector('#kpis [data-group="price"] .kpi-hero-val').textContent;
+      quotesByCode["9999"] = {
+        ...quotesByCode["9999"], price: staticLast.close + 40, change: 40, high: staticLast.close + 42, timeText: "11:00"
+      };
+      pollTick();
+      await sleep(60);
+      t.eq("[live stock] viewing d-prev keeps selected date and historical KPI price across live polls",
+        [doc.getElementById("d-pick").value, doc.querySelector('#kpis [data-group="price"] .kpi-hero-val').textContent],
+        [pickedStaticDate, pickedStaticHero]);
+
+      // Switch to 8888 (no live quote): clean isolation, no leaked live bar from 9999
+      const qEl = doc.getElementById("q");
+      qEl.value = "8888";
+      qEl.dispatchEvent(new window.Event("change"));
+      await sleep(100);
+      t.eq("[live stock] switching stocks isolates live bars cleanly",
+        [doc.getElementById("title").textContent, seriesOf("日K").data.length,
+         window.STOCK_DATA["9999"].daily.length, !doc.querySelector('#kpis .live-bdg')],
+        ["8888 另一檔", fx.other.daily.length, fx.stock.daily.length, true]);
+      t.eq("[live stock] append/weekly/switch flow zero errors", errors, []);
+    } finally {
+      window.close();
+    }
+  }
+
+  // 2. Same-date regular update (in-place OHLCV, static chips preserved) vs explicit ?date=<baseStaticEnd>
+  {
+    const errors = [];
+    const vc = new VirtualConsole();
+    vc.on("jsdomError", e => errors.push(e.message));
+    vc.on("error", (...a) => errors.push(a.join(" ")));
+
+    const fx = fixture(80);
+    const staticLast = fx.stock.daily[fx.stock.daily.length - 1];
+    const sameQuote = {
+      symbol: "9999.TW", price: staticLast.close + 12, prevClose: fx.stock.daily[fx.stock.daily.length - 2].close,
+      change: 12, changePct: 2.4,
+      open: staticLast.open + 1, high: staticLast.high + 15, low: staticLast.low - 1,
+      volumeLots: 9500, state: "regular", date: staticLast.date, timeText: "11:20"
+    };
+    const dom = new JSDOM(buildHtml(fx), {
+      runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+      url: "http://localhost/stock.html",
+      beforeParse(win) {
+        const origSetTimeout = win.setTimeout.bind(win);
+        win.setTimeout = (fn, ms, ...args) => (ms === 15000 ? 999993 : origSetTimeout(fn, ms, ...args));
+        win.fetch = async url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname === "/api/tw-quote") {
+            return { ok: true, status: 200, json: async () => ({ code: "9999", exchange: "TWSE", quote: sameQuote }) };
+          }
+          return { ok: false, status: 404, json: async () => ({}) };
+        };
+      }
+    });
+    const { window } = dom, doc = window.document;
+    try {
+      await sleep(1000);
+      const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+      const seriesOf = name => chart.getOption().series.find(s => s.name === name);
+      const tailIdx = fx.stock.daily.length - 1;
+      t.eq("[live stock] same-date regular poll updates tail OHLCV in-place and preserves static chip values",
+        [seriesOf("日K").data.length, seriesOf("日K").data[tailIdx],
+         seriesOf("成交量").data[tailIdx].value, seriesOf("外資").data[tailIdx]],
+        [fx.stock.daily.length, [sameQuote.open, sameQuote.price, sameQuote.low, sameQuote.high],
+         9500, staticLast.foreign]);
+      t.eq("[live stock] same-date regular zero errors", errors, []);
+    } finally {
+      window.close();
+    }
+
+    // Explicit ?date=<baseStaticEnd> pinned URL is NOT overridden by live append for nextBizDay
+    const nextDate = nextBizDay(staticLast.date);
+    const errorsPin = [];
+    const vcPin = new VirtualConsole();
+    vcPin.on("jsdomError", e => errorsPin.push(e.message));
+    const domPin = new JSDOM(buildHtml(fx), {
+      runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vcPin,
+      url: `http://localhost/stock.html?date=${staticLast.date}#9999`,
+      beforeParse(win) {
+        const origSetTimeout = win.setTimeout.bind(win);
+        win.setTimeout = (fn, ms, ...args) => (ms === 15000 ? 999994 : origSetTimeout(fn, ms, ...args));
+        win.fetch = async url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname === "/api/tw-quote") {
+            return {
+              ok: true, status: 200, json: async () => ({
+                code: "9999", exchange: "TWSE",
+                quote: {
+                  symbol: "9999.TW", price: staticLast.close + 30, prevClose: staticLast.close,
+                  change: 30, changePct: 6.0, open: staticLast.close + 5, high: staticLast.close + 35,
+                  low: staticLast.close, volumeLots: 5000, state: "regular", date: nextDate, timeText: "10:00"
+                }
+              })
+            };
+          }
+          return { ok: false, status: 404, json: async () => ({}) };
+        };
+      }
+    });
+    const { window: winPin } = domPin, docPin = winPin.document;
+    try {
+      await sleep(1000);
+      t.eq("[live stock] explicit ?date=<baseStaticEnd> stays pinned to static date without live KPI override",
+        [docPin.getElementById("d-pick").value,
+         docPin.querySelector('#kpis [data-group="price"] .kpi-hero-val').textContent,
+         !docPin.querySelector('#kpis .live-bdg')],
+        [staticLast.date, staticLast.close.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), true]);
+      t.eq("[live stock] pinned ?date zero errors", errorsPin, []);
+    } finally {
+      winPin.close();
+    }
   }
 }

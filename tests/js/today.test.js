@@ -789,6 +789,161 @@ module.exports = {
       } finally { dom.window.close(); }
     }
 
+    // ── Live TAIEX K-bar updates (append, in-place, zoom, gaps, weekly, historical) ─
+    {
+      const nextBizDay = iso => {
+        const dt = new Date(iso + "T00:00:00Z");
+        do { dt.setUTCDate(dt.getUTCDate() + 1); } while (dt.getUTCDay() === 0 || dt.getUTCDay() === 6);
+        return dt.toISOString().slice(0, 10);
+      };
+      const liveDate = nextBizDay(last.date);
+      let liveResp = {
+        taiex: {
+          symbol: "^TWII", price: last.close + 120, prevClose: last.close,
+          change: 120, changePct: +(120 / last.close * 100).toFixed(2),
+          open: last.close + 30, high: last.close + 160, low: last.close - 20,
+          volumeLots: null, state: "regular", date: liveDate, timeText: "10:15"
+        },
+        tpex: {
+          symbol: "^TWOII", price: 270.5, prevClose: 268.0, change: 2.5, changePct: 0.93,
+          open: 268.5, high: 271.0, low: 267.8, volumeLots: null,
+          state: "regular", date: liveDate, timeText: "10:15"
+        }
+      };
+      let pollTick = null;
+      const { dom, doc, window, errors } = await boot(asJs(META, D), "", "", win => {
+        const origSetTimeout = win.setTimeout.bind(win);
+        win.setTimeout = (fn, ms, ...args) => {
+          if (ms === 15000) {
+            pollTick = fn;
+            return 999991;
+          }
+          return origSetTimeout(fn, ms, ...args);
+        };
+        win.fetch = async url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname === "/api/tw-quote" && u.searchParams.get("type") === "index") {
+            return { ok: true, status: 200, json: async () => liveResp };
+          }
+          return { ok: false, status: 404, json: async () => ({}) };
+        };
+      });
+      try {
+        const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+        let opt = chart.getOption();
+        const k0 = opt.series[0];
+        const liveIdx = D.length;
+        t.eq("[live K-bar] appends exactly one TAIEX bar without mutating window.TAIEX_DATA",
+          [k0.data.length, window.TAIEX_DATA.length, opt.xAxis[0].data[liveIdx]],
+          [D.length + 1, D.length, liveDate]);
+        t.eq("[live K-bar] live candle OHLC matches [open, close, low, high]",
+          k0.data[liveIdx], [liveResp.taiex.open, liveResp.taiex.price, liveResp.taiex.low, liveResp.taiex.high]);
+        const expectedMa5 = +((D.slice(-4).reduce((a, r) => a + r.close, 0) + liveResp.taiex.price) / 5).toFixed(2);
+        const ma5Series = opt.series.find(s => s.name === "MA5");
+        t.eq("[live K-bar] MA5 tail recalculates with live close", ma5Series.data[liveIdx], expectedMa5);
+        t.eq("[live K-bar] turnover, desk flow, margin, and futures panels stay honest '-' gaps",
+          [
+            opt.series.find(s => s.name === "成交金額").data[liveIdx],
+            opt.series.find(s => s.name === "外資買賣超").data[liveIdx],
+            opt.series.find(s => s.name === "融資增減").data[liveIdx],
+            opt.series.find(s => s.name === "融資餘額").data[liveIdx],
+            opt.series.find(s => s.name === "融資維持率").data[liveIdx],
+            opt.series.find(s => s.name === "外資台指期淨未平倉").data[liveIdx]
+          ],
+          ["-", "-", "-", "-", "-", "-"]);
+        t.eq("[live K-bar] tail-pinned zoom advances to include the appended bar",
+          opt.dataZoom[0].endValue, liveIdx);
+
+        // Pan left to a custom historical zoom window, then trigger 15s poll with updated live OHLC
+        chart.dispatchAction({ type: "dataZoom", startValue: 100, endValue: 220 });
+        await sleep(30);
+        const p2 = last.close + 210;
+        liveResp = {
+          ...liveResp,
+          taiex: {
+            ...liveResp.taiex, price: p2, change: 210, high: last.close + 235,
+            low: last.close - 25, timeText: "10:30"
+          }
+        };
+        t.ok("[live K-bar] 15s poll timer scheduled during regular hours", typeof pollTick === "function");
+        pollTick();
+        await sleep(60);
+        opt = chart.getOption();
+        t.eq("[live K-bar] repeated 15s poll updates tail in-place without duplicating bars",
+          [opt.series[0].data.length, opt.series[0].data[liveIdx]],
+          [D.length + 1, [liveResp.taiex.open, p2, liveResp.taiex.low, liveResp.taiex.high]]);
+        const expectedMa5Tick2 = +((D.slice(-4).reduce((a, r) => a + r.close, 0) + p2) / 5).toFixed(2);
+        t.eq("[live K-bar] MA5 tail updates on 15s poll",
+          opt.series.find(s => s.name === "MA5").data[liveIdx], expectedMa5Tick2);
+        t.eq("[live K-bar] custom user zoom window is preserved across 15s polls",
+          [opt.dataZoom[0].startValue, opt.dataZoom[0].endValue], [100, 220]);
+
+        // Historical date view (d-prev) is never disrupted by live polls
+        doc.getElementById("d-prev").click();
+        await sleep(30);
+        const prevDate = D[D.length - 2].date;
+        const prevCloseTxt = fmt(D[D.length - 2].close, 2);
+        liveResp = {
+          ...liveResp,
+          taiex: { ...liveResp.taiex, price: last.close + 250, change: 250, high: last.close + 260, timeText: "10:45" }
+        };
+        pollTick();
+        await sleep(60);
+        opt = chart.getOption();
+        t.eq("[live K-bar] viewing d-prev keeps historical date, tile close, and chart markLine",
+          [doc.getElementById("d-pick").value, tileText(doc, "加權指數").v,
+           opt.series[0].markLine.data[0] && opt.series[0].markLine.data[0].xAxis],
+          [prevDate, prevCloseTxt, prevDate]);
+        doc.getElementById("d-latest").click();
+        await sleep(30);
+
+        // Weekly K merges/appends live TAIEX bar cleanly and updates weekly MA5
+        doc.querySelector("#seg-period button[data-v='W']").click();
+        await sleep(30);
+        const wkBefore = chart.getOption();
+        const wkTailIdx = wkBefore.series[0].data.length - 1;
+        t.eq("[live K-bar] 週 K tail close reflects live TAIEX price",
+          wkBefore.series[0].data[wkTailIdx][1], liveResp.taiex.price);
+        liveResp = {
+          ...liveResp,
+          taiex: { ...liveResp.taiex, price: last.close + 300, change: 300, high: last.close + 315, timeText: "11:00" }
+        };
+        pollTick();
+        await sleep(60);
+        const wkAfter = chart.getOption();
+        t.eq("[live K-bar] 週 K updates tail in-place on live poll without duplicating weeks",
+          [wkAfter.series[0].data.length, wkAfter.series[0].data[wkTailIdx][1], wkAfter.series[0].data[wkTailIdx][3]],
+          [wkBefore.series[0].data.length, liveResp.taiex.price, Math.max(wkBefore.series[0].data[wkTailIdx][3], liveResp.taiex.high)]);
+        t.eq("[live K-bar] zero errors", errors, []);
+      } finally { dom.window.close(); }
+
+      // Direct mc.updateLiveBar() same-date regular vs closed behavior
+      const { dom: dom2, doc: doc2, window: win2, errors: err2 } = await boot(asJs(META, D));
+      try {
+        const el = doc2.createElement("div");
+        doc2.body.appendChild(el);
+        const mc2 = win2.MarketChart.create({ el, rows: D, futures: true, ma: true, periods: true });
+        mc2.setView(mc2.latest(6));
+        mc2.render();
+        const origTail = mc2.chart.getOption().series[0].data[D.length - 1];
+        const closedIgnored = mc2.updateLiveBar({
+          date: last.date, open: last.open + 5, high: last.high + 5, low: last.low - 5, close: last.close + 5, state: "closed"
+        });
+        t.eq("[live K-bar] same-date closed quote is ignored by mc.updateLiveBar",
+          [closedIgnored, mc2.N, mc2.chart.getOption().series[0].data[D.length - 1]],
+          [false, D.length, origTail]);
+        const sameReg = mc2.updateLiveBar({
+          date: last.date, open: last.open + 10, high: last.high + 50, low: last.low - 10, close: last.close + 40, state: "regular"
+        });
+        const sameOpt = mc2.chart.getOption();
+        t.eq("[live K-bar] same-date regular quote updates tail OHLC in-place without duplicating bars",
+          [sameReg, mc2.N, sameOpt.series[0].data[D.length - 1]],
+          [true, D.length, [last.open + 10, last.close + 40, Math.min(last.low - 10, last.open + 10, last.close + 40),
+            Math.max(last.high + 50, last.open + 10, last.close + 40)]]);
+        t.eq("[live K-bar] direct updateLiveBar zero errors", err2, []);
+      } finally { dom2.window.close(); }
+    }
+
     // ── No data: the banner, not an empty shell ──────────────────────────
     {
       const { dom, doc } = await boot(asJs({}, []));

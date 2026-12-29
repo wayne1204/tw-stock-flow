@@ -42,17 +42,110 @@
   let range = 126, period = '1', kPeriod = 'D';
   let liveQuote = null, liveQuoteCode = '', liveSeq = 0, liveTimer = null;
   const clearLiveTimer = () => { if(liveTimer){ clearTimeout(liveTimer); liveTimer = null; } };
-  const activeLiveQuote = lastDate => {
+  const activeLiveQuote = () => {
     if(!S || !isLatest() || !liveQuote || liveQuoteCode !== S.stock.code || !has(liveQuote.price)) return null;
+    const pinnedDate = stockDateFromLocation();
+    if(pinnedDate && liveQuote.date && pinnedDate < liveQuote.date) return null;
     if(liveQuote.state === 'regular') return liveQuote;
-    if(liveQuote.date && lastDate && liveQuote.date > lastDate) return liveQuote;
+    if(liveQuote.date && S.baseStaticEnd && liveQuote.date > S.baseStaticEnd) return liveQuote;
     return null;
   };
+  function applyLiveBar(quote){
+    if(!S || liveQuoteCode !== S.stock.code) return false;
+    if(!quote || !has(quote.price) || !quote.date) return false;
+    const baseEnd = S.baseStaticEnd;
+    if(!baseEnd) return false;
+    const isAppend = quote.date > baseEnd;
+    const isSameRegular = quote.date === baseEnd && quote.state === 'regular';
+    if(!isAppend && !isSameRegular) return false;
+
+    const o = has(quote.open) ? quote.open : quote.price;
+    const h = has(quote.high) ? Math.max(quote.high, o, quote.price) : Math.max(o, quote.price);
+    const l = has(quote.low) ? Math.min(quote.low, o, quote.price) : Math.min(o, quote.price);
+    const c = quote.price;
+    const v = has(quote.volumeLots) ? quote.volumeLots : null;
+
+    const prevDailyLen = S.rows.length;
+    const prevViewLen = V().rows.length;
+    const wasLatest = isLatest();
+    const pinnedDate = stockDateFromLocation();
+    const pinnedBeforeLive = !!(pinnedDate && pinnedDate < quote.date);
+
+    let prevDz = null;
+    if(chart){
+      const dz = (chart.getOption().dataZoom || [])[0];
+      if(dz){
+        let sv = dz.startValue, ev = dz.endValue;
+        if(typeof sv !== 'number' || typeof ev !== 'number'){
+          if(typeof dz.start === 'number' && typeof dz.end === 'number'){
+            sv = Math.round(dz.start / 100 * (prevViewLen - 1));
+            ev = Math.round(dz.end / 100 * (prevViewLen - 1));
+          }
+        }
+        if(typeof sv === 'number' && typeof ev === 'number'){
+          prevDz = { startValue: Math.round(sv), endValue: Math.round(ev) };
+        }
+      }
+    }
+
+    let nextRows;
+    if(isAppend){
+      const liveRow = {
+        date: quote.date,
+        open: o, high: h, low: l, close: c, volume: v,
+        foreign: null, trust: null, dealer: null, dealerProp: null, dealerHedge: null,
+        mainForce: null, marginChange: null, marginBalance: null, marginRatio: null,
+        marginQuota: null, shortBalance: null, shortChange: null, shortQuota: null,
+        sblShortSell: null, sblShortBalance: null, dayTradeLots: null, dayTradePct: null,
+        foreignHoldPct: null, pe: null, pb: null, yield: null,
+        _live: true
+      };
+      nextRows = S.baseRows.concat(liveRow);
+    } else {
+      const orig = S.baseRows[S.baseRows.length - 1];
+      const updated = {
+        ...orig,
+        open: o, high: h, low: l, close: c,
+        ...(has(v) ? { volume: v } : {}),
+        _live: true
+      };
+      if(orig.raw){
+        updated.raw = {
+          ...orig.raw,
+          open: o, high: h, low: l, close: c,
+          ...(has(v) ? { volume: v } : {})
+        };
+      }
+      nextRows = S.baseRows.slice(0, -1).concat(updated);
+    }
+
+    Object.assign(S, deriveRows(nextRows, S.stock.holders));
+    const grew = S.rows.length > prevDailyLen;
+    const advanceSel = wasLatest && grew && !pinnedBeforeLive;
+    if(advanceSel) sel = S.rows.length - 1;
+    syncDate();
+    if(isLatest()) renderKpis();
+    if(advanceSel) renderBrokers();
+    if(chart){
+      let nextDz = null;
+      if(prevDz){
+        const newViewLen = V().rows.length;
+        const delta = newViewLen - prevViewLen;
+        const endVal = prevDz.endValue >= prevViewLen - 1
+          ? Math.min(newViewLen - 1, prevDz.endValue + Math.max(0, delta))
+          : Math.min(newViewLen - 1, prevDz.endValue);
+        const startVal = Math.max(0, Math.min(endVal, prevDz.startValue));
+        nextDz = { startValue: startVal, endValue: endVal };
+      }
+      renderChart(nextDz);
+    }
+    return true;
+  }
   function startLiveQuote(stock){
     clearLiveTimer();
     liveSeq++;
     const seq = liveSeq;
-    liveQuote = null;
+    if(liveQuoteCode !== stock.code) liveQuote = null;
     liveQuoteCode = stock.code;
     if(location.protocol === 'file:' || typeof fetch !== 'function') return;
     const ex = stock.exchange === 'TPEx' ? 'TPEx' : 'TWSE';
@@ -65,7 +158,7 @@
           if(seq !== liveSeq || !S || S.stock.code !== stock.code) return;
           if(data && data.quote && has(data.quote.price)){
             liveQuote = data.quote;
-            if(isLatest()) renderKpis();
+            if(!applyLiveBar(liveQuote) && isLatest()) renderKpis();
             if(liveQuote.state === 'regular' && !document.hidden){
               clearLiveTimer();
               liveTimer = setTimeout(poll, 15000);
@@ -412,12 +505,16 @@
     });
     return { rows: out, viewOf };
   }
-  function derive(s){
-    const dailyRows = restore(s);
-    const d = buildSeries(dailyRows, s.holders, false);
+  function deriveRows(dailyRows, holders){
+    const d = buildSeries(dailyRows, holders, false);
     const wk = toWeeklyRows(dailyRows);
-    const weekly = { ...buildSeries(wk.rows, s.holders, true), viewOf: wk.viewOf };
+    const weekly = { ...buildSeries(wk.rows, holders, true), viewOf: wk.viewOf };
     return { ...d, weekly };
+  }
+  function derive(s){
+    const baseRows = restore(s).slice();
+    const baseStaticEnd = baseRows.length ? baseRows[baseRows.length - 1].date : '';
+    return { baseRows, baseStaticEnd, ...deriveRows(baseRows, s.holders) };
   }
 
   const MARGIN_CALL = 130;          // a position below this gets a margin call
@@ -551,10 +648,17 @@
   function renderKpis(){
     // Everything on the sheet is "as of" the selected session.
     const R = S.rows.slice(0, sel+1), n = R.length, last = R[n-1], prev = R[n-2] || {};
-    const lastN = (k, d) => sumOf(R.slice(-d).map(r=>r[k]));
+    // An appended live bar carries OHLCV only; read valuation, chip, credit,
+    // and foreign-holding KPIs from the latest static session so they stay visible.
+    const isLiveAppend = !!(last._live && last.date > S.baseStaticEnd && n > 1);
+    const chipR = isLiveAppend ? R.slice(0, -1) : R;
+    const chipN = chipR.length;
+    const chipLast = chipR[chipN - 1];
+    const chipSel = isLiveAppend ? sel - 1 : sel;
+    const lastN = (k, d) => sumOf(chipR.slice(-d).map(r=>r[k]));
     const chg = has(last.close) && has(prev.close) ? last.close - prev.close : null;
     const pct = has(chg) && prev.close ? chg/prev.close*100 : null;
-    const live = activeLiveQuote(last.date);
+    const live = activeLiveQuote();
     const dispClose = live ? live.price : last.close;
     const dispChg = live ? live.change : chg;
     const dispPct = live ? live.changePct : pct;
@@ -565,9 +669,9 @@
     const hd = (k) => h1 && h0 && has(h1[k]) && has(h0[k]) ? h1[k]-h0[k] : null;
     // Main force runs a day behind the TWSE data on some evenings; quote the
     // latest day it actually has (up to the selected one) rather than a blank.
-    const mfRow = [...R].reverse().find(r=>has(r.mainForce));
-    const mfIdx = mfRow ? R.indexOf(mfRow) : -1;
-    const mf5 = mfIdx >= 0 ? sumOf(R.slice(Math.max(0,mfIdx-4), mfIdx+1).map(r=>r.mainForce)) : null;
+    const mfRow = [...chipR].reverse().find(r=>has(r.mainForce));
+    const mfIdx = mfRow ? chipR.indexOf(mfRow) : -1;
+    const mf5 = mfIdx >= 0 ? sumOf(chipR.slice(Math.max(0,mfIdx-4), mfIdx+1).map(r=>r.mainForce)) : null;
 
     // The phone's quick bar repeats who and where, as of the same session
     document.getElementById('qbar-name').textContent = `${S.stock.code} ${S.stock.name}`;
@@ -577,10 +681,12 @@
     const alertBox = document.getElementById('alert-badges');
     if(alertBox){
       const d = last.date;
+      const chipD = chipLast.date;
       const pHit = pickPunish(d);
-      const nRec = (S.stock.notices || []).find(e => e.date === d);
+      const nRec = (S.stock.notices || []).find(e => e.date === d) ||
+        (isLiveAppend ? (S.stock.notices || []).find(e => e.date === chipD) : null);
       const pills = [];
-      const isFullDeliv = !!(last.fullDelivery || (d === S.stock.end && S.stock.fullDelivery) ||
+      const isFullDeliv = !!(last.fullDelivery || chipLast.fullDelivery || (chipD === S.stock.end && S.stock.fullDelivery) ||
         (pHit && /全額交割|變更交易/.test((pHit.rec.measure || '') + (pHit.rec.condition || ''))));
       if(isFullDeliv){
         pills.push('<span class="alert-bdg full-delivery" title="變更交易方法／全額交割">全額交割</span>');
@@ -609,7 +715,7 @@
           : `處置${iv}${p.end ? ` · 至 ${fd(p.end).slice(5)}` : ''}${tail}`;
         pills.push(`<span class="alert-bdg punish" title="${esc(tip)}">${esc(lbl)}</span>`);
       } else {
-        const fc = attentionForecast(d);
+        const fc = attentionForecast(isLiveAppend ? chipD : d);
         if(fc && fc.warnTomorrow && fc.triggersTomorrow.length){
           const nearTxt = fc.nearThresholds.map(x => `${x.rule} (${x.current}/${x.target})`).join('、');
           const tip = `連續注意 ${fc.consec} 日 · 近10日 ${fc.n10} 次 · 近30日 ${fc.n30} 次` + (nearTxt ? ` · ${nearTxt}` : '');
@@ -637,37 +743,37 @@
 
     // A 5/20-day sum converts at the selected day's close and average
     // volume, as 籌碼排行 does, so the two pages agree.
-    const f1 = conv(last.foreign, sel), f5 = conv(lastN('foreign', 5), sel), f20 = conv(lastN('foreign', 20), sel);
-    const t1 = conv(last.trust, sel),   t5 = conv(lastN('trust', 5), sel),   t20 = conv(lastN('trust', 20), sel);
-    const d1 = conv(last.dealer, sel);
-    const dp = conv(last.dealerProp, sel), dh = conv(last.dealerHedge, sel);
-    const d5 = conv(lastN('dealer', 5), sel), d20 = conv(lastN('dealer', 20), sel);
-    const hasDealerSplit = has(last.dealerProp) || has(last.dealerHedge);
+    const f1 = conv(chipLast.foreign, chipSel), f5 = conv(lastN('foreign', 5), chipSel), f20 = conv(lastN('foreign', 20), chipSel);
+    const t1 = conv(chipLast.trust, chipSel),   t5 = conv(lastN('trust', 5), chipSel),   t20 = conv(lastN('trust', 20), chipSel);
+    const d1 = conv(chipLast.dealer, chipSel);
+    const dp = conv(chipLast.dealerProp, chipSel), dh = conv(chipLast.dealerHedge, chipSel);
+    const d5 = conv(lastN('dealer', 5), chipSel), d20 = conv(lastN('dealer', 20), chipSel);
+    const hasDealerSplit = has(chipLast.dealerProp) || has(chipLast.dealerHedge);
     const dSub = hasDealerSplit
       ? [`自行 ${colored(dp, fsgn(dp))}`, `避險 ${colored(dh, fsgn(dh))}`]
       : [`5日 ${colored(d5, fsgn(d5))}`, `20日 ${colored(d20, fsgn(d20))}`];
     const mf1 = mfRow ? conv(mfRow.mainForce, mfIdx) : null;
     const mf5u = conv(mf5, mfIdx);
-    const instTot = conv(S.instTotal[sel], sel);
+    const instTot = conv(S.instTotal[chipSel], chipSel);
     const unitName = UNITS[unit].name;
 
     const instDriver = (() => {
-      const af = has(last.foreign) ? Math.abs(last.foreign) : -1;
-      const at = has(last.trust) ? Math.abs(last.trust) : -1;
-      if(af >= at && af > 0) return colored(last.foreign, last.foreign > 0 ? '外資主導買超' : '外資主導賣超');
-      if(at > 0) return colored(last.trust, last.trust > 0 ? '投信主導買超' : '投信主導賣超');
-      if(has(last.dealer) && last.dealer !== 0) return colored(last.dealer, last.dealer > 0 ? '自營主導買超' : '自營主導賣超');
+      const af = has(chipLast.foreign) ? Math.abs(chipLast.foreign) : -1;
+      const at = has(chipLast.trust) ? Math.abs(chipLast.trust) : -1;
+      if(af >= at && af > 0) return colored(chipLast.foreign, chipLast.foreign > 0 ? '外資主導買超' : '外資主導賣超');
+      if(at > 0) return colored(chipLast.trust, chipLast.trust > 0 ? '投信主導買超' : '投信主導賣超');
+      if(has(chipLast.dealer) && chipLast.dealer !== 0) return colored(chipLast.dealer, chipLast.dealer > 0 ? '自營主導買超' : '自營主導賣超');
       return '';
     })();
 
-    const smRatio = has(last.shortBalance) && has(last.marginBalance) && last.marginBalance > 0
-      ? +(last.shortBalance / last.marginBalance * 100).toFixed(2) : null;
-    const mUtil = has(last.marginBalance) && has(last.marginQuota) && last.marginQuota > 0
-      ? +(last.marginBalance / last.marginQuota * 100).toFixed(2) : null;
-    const fh5Row = n > 5 ? R[n - 6] : null;
-    const fh5Chg = has(last.foreignHoldPct) && fh5Row && has(fh5Row.foreignHoldPct)
-      ? +(last.foreignHoldPct - fh5Row.foreignHoldPct).toFixed(2) : null;
-    const ratioLow = has(last.marginRatio) && last.marginRatio < MARGIN_CALL;
+    const smRatio = has(chipLast.shortBalance) && has(chipLast.marginBalance) && chipLast.marginBalance > 0
+      ? +(chipLast.shortBalance / chipLast.marginBalance * 100).toFixed(2) : null;
+    const mUtil = has(chipLast.marginBalance) && has(chipLast.marginQuota) && chipLast.marginQuota > 0
+      ? +(chipLast.marginBalance / chipLast.marginQuota * 100).toFixed(2) : null;
+    const fh5Row = chipN > 5 ? chipR[chipN - 6] : null;
+    const fh5Chg = has(chipLast.foreignHoldPct) && fh5Row && has(fh5Row.foreignHoldPct)
+      ? +(chipLast.foreignHoldPct - fh5Row.foreignHoldPct).toFixed(2) : null;
+    const ratioLow = has(chipLast.marginRatio) && chipLast.marginRatio < MARGIN_CALL;
     const mUtilHigh = has(mUtil) && mUtil >= MARGIN_UTIL_WARN;
     const m5 = lastN('marginChange', 5);
 
@@ -675,7 +781,7 @@
       { k: '外資買賣超', v: f1, subs: [`5日 ${colored(f5, fsgn(f5))}`, `20日 ${colored(f20, fsgn(f20))}`] },
       { k: '投信買賣超', v: t1, subs: [`5日 ${colored(t5, fsgn(t5))}`, `20日 ${colored(t20, fsgn(t20))}`] },
       { k: '自營買賣超', v: d1, subs: dSub },
-      { k: `主力買賣超${mfRow && mfRow !== last ? ' · ' + fd(mfRow.date).slice(5) : ''}`, v: mf1, subs: [`5日 ${colored(mf5u, fsgn(mf5u))}`] }
+      { k: `主力買賣超${mfRow && mfRow !== chipLast ? ' · ' + fd(mfRow.date).slice(5) : ''}`, v: mf1, subs: [`5日 ${colored(mf5u, fsgn(mf5u))}`] }
     ];
 
     const spans = arr => arr.filter(Boolean).map(s => `<span>${s}</span>`).join('');
@@ -692,12 +798,12 @@
 
     const creditTopMeta = ratioLow
       ? `<span class="kpi-warn">${WARN_SVG}低於 ${MARGIN_CALL}% 追繳線</span>`
-      : `<span class="kpi-col-meta">${has(last.marginRatio) ? `追繳線 ${MARGIN_CALL}%` : '張 / %'}</span>`;
-    const creditHero = has(last.marginRatio)
-      ? `<span class="kpi-hero-val${ratioLow ? ' alert-val' : ''}">${nf(last.marginRatio, 1)}%</span><span class="kpi-hero-note">融資維持率</span>`
-      : has(last.marginBalance)
-        ? `<span class="kpi-hero-val">${nf(last.marginBalance)}</span><span class="kpi-hero-note">融資張數</span>`
-        : `<span class="kpi-hero-val">${has(last.dayTradePct) ? nf(last.dayTradePct, 1) + '%' : '—'}</span><span class="kpi-hero-note">當沖比</span>`;
+      : `<span class="kpi-col-meta">${has(chipLast.marginRatio) ? `追繳線 ${MARGIN_CALL}%` : '張 / %'}</span>`;
+    const creditHero = has(chipLast.marginRatio)
+      ? `<span class="kpi-hero-val${ratioLow ? ' alert-val' : ''}">${nf(chipLast.marginRatio, 1)}%</span><span class="kpi-hero-note">融資維持率</span>`
+      : has(chipLast.marginBalance)
+        ? `<span class="kpi-hero-val">${nf(chipLast.marginBalance)}</span><span class="kpi-hero-note">融資張數</span>`
+        : `<span class="kpi-hero-val">${has(chipLast.dayTradePct) ? nf(chipLast.dayTradePct, 1) + '%' : '—'}</span><span class="kpi-hero-note">當沖比</span>`;
 
     const col = (id, title, metaHtml, heroHtml, rowsHtml, extraCls = '') =>
       `<section class="kpi-group kpi-col${extraCls ? ' ' + extraCls : ''}" data-group="${id}" aria-labelledby="kg-${id}">` +
@@ -719,9 +825,9 @@
           [
             ledgerRow('成交量', has(last.volume) ? `${nf(last.volume)} 張` : '—',
               has(avgV) && avgV > 0 ? [`20日均 ${nf(Math.round(avgV))} 張`, has(volRatio) ? `量比 ${volRatio.toFixed(2)}x` : ''] : ['—']),
-            ledgerRow('本益比 (PE)', has(last.pe) ? `${nf(last.pe, 1)} 倍` : '—'),
-            ledgerRow('淨值比 (PB)', has(last.pb) ? `${nf(last.pb, 2)} 倍` : '—'),
-            ledgerRow('殖利率', has(last.yield) ? `${nf(last.yield, 1)}%` : '—')
+            ledgerRow('本益比 (PE)', has(chipLast.pe) ? `${nf(chipLast.pe, 1)} 倍` : '—'),
+            ledgerRow('淨值比 (PB)', has(chipLast.pb) ? `${nf(chipLast.pb, 2)} 倍` : '—'),
+            ledgerRow('殖利率', has(chipLast.yield) ? `${nf(chipLast.yield, 1)}%` : '—')
           ].join('')) +
         col('inst', '法人與主力',
           `<span class="pulse-tag">單位：${unitName}</span>`,
@@ -732,18 +838,18 @@
           creditTopMeta,
           creditHero,
           [
-            ledgerRow('融資餘額', has(last.marginBalance) ? `${nf(last.marginBalance)} 張` : '—',
+            ledgerRow('融資餘額', has(chipLast.marginBalance) ? `${nf(chipLast.marginBalance)} 張` : '—',
               [
-                `增減 ${colored(last.marginChange, sgn(last.marginChange))}`,
+                `增減 ${colored(chipLast.marginChange, sgn(chipLast.marginChange))}`,
                 `5日 ${colored(m5, sgn(m5))}`,
                 mUtilHigh ? `<span class="kpi-warn">${WARN_SVG}使用率 ${nf(mUtil, 1)}%</span>` : ''
               ]),
-            ledgerRow('融券餘額', has(last.shortBalance) ? `${nf(last.shortBalance)} 張` : '—',
-              [`增減 ${colored(last.shortChange, sgn(last.shortChange))}`, `券資比 ${has(smRatio) ? nf(smRatio, 1) + '%' : '—'}`]),
-            ledgerRow('借券賣出', has(last.sblShortBalance) ? `${nf(last.sblShortBalance)} 張` : '—',
-              [`當日賣 ${has(last.sblShortSell) ? nf(last.sblShortSell) + ' 張' : '—'}`]),
-            ledgerRow('當沖比', has(last.dayTradePct) ? `${nf(last.dayTradePct, 1)}%` : '—',
-              [`當沖量 ${has(last.dayTradeLots) ? nf(last.dayTradeLots) + ' 張' : '—'}`])
+            ledgerRow('融券餘額', has(chipLast.shortBalance) ? `${nf(chipLast.shortBalance)} 張` : '—',
+              [`增減 ${colored(chipLast.shortChange, sgn(chipLast.shortChange))}`, `券資比 ${has(smRatio) ? nf(smRatio, 1) + '%' : '—'}`]),
+            ledgerRow('借券賣出', has(chipLast.sblShortBalance) ? `${nf(chipLast.sblShortBalance)} 張` : '—',
+              [`當日賣 ${has(chipLast.sblShortSell) ? nf(chipLast.sblShortSell) + ' 張' : '—'}`]),
+            ledgerRow('當沖比', has(chipLast.dayTradePct) ? `${nf(chipLast.dayTradePct, 1)}%` : '—',
+              [`當沖量 ${has(chipLast.dayTradeLots) ? nf(chipLast.dayTradeLots) + ' 張' : '—'}`])
           ].join(''),
           ratioLow ? 'is-alert' : '') +
         col('holders', '持股結構',
@@ -756,7 +862,7 @@
               [`較前週 ${colored(bigCntChg, sgn(bigCntChg))}`]),
             ledgerRow('股東人數（散戶）', has(h1 && h1.holders) ? `${nf(h1.holders)} 人` : '—',
               [`較前週 ${colored(holdChg, sgn(holdChg))}`]),
-            ledgerRow('外資持股比率', has(last.foreignHoldPct) ? `${nf(last.foreignHoldPct, 2)}%` : '—',
+            ledgerRow('外資持股比率', has(chipLast.foreignHoldPct) ? `${nf(chipLast.foreignHoldPct, 2)}%` : '—',
               [has(fh5Chg) ? `5日 ${colored(fh5Chg, sgn(fh5Chg, 2) + ' pp')}` : '—'])
           ].join('')) +
       `</div>` +
@@ -986,13 +1092,14 @@
   };
   const mainTitle = () => S.stock.tracked ? `主力買賣超（${UNITS[unit].name}）` : '主力買賣超 · 此股未提供';
 
-  function renderChart(){
+  function renderChart(zoomOverride){
     L = layout();
     const el = document.getElementById('chart');
     // The height is set even without the chart, so nothing below it jumps later
     if(parseInt(el.style.height,10) !== L.totalH){ el.style.height = L.totalH+'px'; if(chart) chart.resize(); }
     if(!chart) return;
     const view = V(), R = view.rows, dates = view.dates, idx = L.idxOf;
+    const zOpt = zoomOverride || zoomOpt();
     const lastIdx = L.grids.length - 1;
     const weekly = k => view.weekAt.map(h => h && has(h[k]) ? h[k] : '-');
     const all = L.grids.map((_,i)=>i);
@@ -1084,8 +1191,8 @@
       legend: {...maLegend(), selected:((chart.getOption() || {}).legend || [{}])[0].selected},
       tooltip: chartTooltip({trigger:'axis', axisPointer:{type:'cross'}, formatter:tooltipFormatter}),
       dataZoom:[
-        {type:'inside', xAxisIndex:all, ...zoomOpt(), moveOnMouseMove:!L.narrow, preventDefaultMouseMove:!L.narrow},
-        {type:'slider', xAxisIndex:all, height:L.narrow?26:20, bottom:10, ...zoomOpt(),
+        {type:'inside', xAxisIndex:all, ...zOpt, moveOnMouseMove:!L.narrow, preventDefaultMouseMove:!L.narrow},
+        {type:'slider', xAxisIndex:all, height:L.narrow?26:20, bottom:10, ...zOpt,
          backgroundColor:COLORS.surface, borderColor:COLORS.line, fillerColor:alpha(COLORS.foreign,.16),
          handleStyle:{color:COLORS.zoomTrackOn, borderColor:COLORS.ink3}, moveHandleStyle:{color:COLORS.zoomTrackOn},
          dataBackground:{lineStyle:{color:COLORS.zoomTrack}, areaStyle:{color:COLORS.line2}},
@@ -1108,8 +1215,13 @@
   const isLatest = () => sel === S.rows.length - 1;
   function brokersFor(){
     if(period !== '1') return isLatest() ? (S.stock.brokers || {})[period] : null;
-    const d = S.dates[sel];
-    const c = (S.stock.brokerDaily || {})[d];
+    const daily = S.stock.brokerDaily || {};
+    let d = S.dates[sel];
+    let c = daily[d];
+    if(!c && S.rows[sel] && S.rows[sel]._live && S.baseStaticEnd && S.baseStaticEnd !== d){
+      d = S.baseStaticEnd;
+      c = daily[d];
+    }
     if(!c) return null;
     const obj = x => ({name:x[0], buy:x[1], sell:x[2], net:x[3], pct:x[4]});
     return {updated:d, buy:c.buy.map(obj), sell:c.sell.map(obj)};
@@ -1206,7 +1318,12 @@
     const buySum = sumOf(b.buy.map(x=>x.net)), sellSum = sumOf(b.sell.map(x=>x.net));
     const net = has(buySum) && has(sellSum) ? buySum - sellSum : null;
     const winN = +period || 1;
-    const volSum = sumOf(S.rows.slice(Math.max(0, sel - winN + 1), sel + 1).map(r => (r.raw || r).volume));
+    let volEnd = sel;
+    if(b.updated && S.dates[sel] !== b.updated){
+      const bi = S.dates.indexOf(b.updated);
+      if(bi >= 0) volEnd = bi;
+    }
+    const volSum = sumOf(S.rows.slice(Math.max(0, volEnd - winN + 1), volEnd + 1).map(r => (r.raw || r).volume));
     const conc = has(net) && volSum > 0 ? net / volSum * 100 : null;
     const hasDaily = !!(S.stock.brokerDaily && Object.keys(S.stock.brokerDaily).length);
     sum.innerHTML = [

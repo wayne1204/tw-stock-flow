@@ -212,17 +212,61 @@ export function parseTwQuotePayload(payload, { symbol, nowSec = Math.floor(Date.
   const changePct = isNum(change) && isNum(prevClose) && prevClose !== 0
     ? round((change / prevClose) * 100, 2) : null;
 
+  const sym = symbol || meta.symbol || "";
+  const q0 = result.indicators?.quote?.[0] || {};
+  const isPosNum = v => isNum(v) && v > 0;
+
+  const openArr = Array.isArray(q0.open) ? q0.open : [];
+  const firstOpen = openArr.find(isPosNum);
+  const rawOpen = isPosNum(firstOpen)
+    ? firstOpen
+    : (isPosNum(meta.regularMarketOpen) ? meta.regularMarketOpen : null);
+  const open = round(rawOpen, 2);
+
+  const highArr = Array.isArray(q0.high) ? q0.high.filter(isPosNum) : [];
+  const rawHigh = isPosNum(meta.regularMarketDayHigh)
+    ? meta.regularMarketDayHigh
+    : (highArr.length ? Math.max(...highArr) : null);
+  const high = isNum(rawHigh)
+    ? round(Math.max(rawHigh, price, ...(isNum(open) ? [open] : [])), 2)
+    : null;
+
+  const lowArr = Array.isArray(q0.low) ? q0.low.filter(isPosNum) : [];
+  const rawLow = isPosNum(meta.regularMarketDayLow)
+    ? meta.regularMarketDayLow
+    : (lowArr.length ? Math.min(...lowArr) : null);
+  const low = isNum(rawLow)
+    ? round(Math.min(rawLow, price, ...(isNum(open) ? [open] : [])), 2)
+    : null;
+
+  let volumeLots = null;
+  if (!sym.startsWith("^")) {
+    let rawVol = null;
+    if (isPosNum(meta.regularMarketVolume)) {
+      rawVol = meta.regularMarketVolume;
+    } else if (Array.isArray(q0.volume)) {
+      const vols = q0.volume.filter(v => isNum(v) && v >= 0);
+      if (vols.length) rawVol = vols.reduce((a, b) => a + b, 0);
+    }
+    if (rawVol === null && meta.regularMarketVolume === 0) rawVol = 0;
+    if (isNum(rawVol)) volumeLots = Math.round(rawVol / 1000);
+  }
+
   const reg = meta.currentTradingPeriod?.regular;
   const inRegular = !!(reg && isNum(reg.start) && isNum(reg.end) && reg.end > reg.start && nowSec >= reg.start && nowSec <= reg.end);
   const time = isNum(meta.regularMarketTime) ? meta.regularMarketTime : null;
   const { date, timeText } = formatTaipei(time);
 
   return {
-    symbol: symbol || meta.symbol || "",
+    symbol: sym,
     price,
     prevClose,
     change,
     changePct,
+    open,
+    high,
+    low,
+    volumeLots,
     state: inRegular ? "regular" : "closed",
     time,
     date,

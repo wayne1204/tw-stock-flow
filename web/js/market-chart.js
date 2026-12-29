@@ -74,7 +74,10 @@
   }
 
   function create(opts){
-    const daily = opts.rows;
+    const baseDaily = opts.rows.slice();
+    const baseDailyLen = baseDaily.length;
+    const baseLastDate = baseDailyLen ? baseDaily[baseDailyLen - 1].date : '';
+    let daily = baseDaily.slice();
     const ids = Object.assign({desk:'seg-desk', etf:'seg-etf', futDesk:'seg-fut-desk',
                                period:'seg-period', start:'zoom-start'},
                               opts.ids || {});
@@ -753,8 +756,53 @@
       chart.dispatchAction({type:'dataZoom', startValue:e-w, endValue:e});
     }
 
+    // Append or update today's live OHLC K-bar without mutating opts.rows,
+    // fabricating chip/turnover/margin/futures data, or resetting the user's zoom.
+    function updateLiveBar(bar){
+      if(!bar || !bar.date || !has(bar.close) || !baseLastDate) return false;
+      const isAppend = bar.date > baseLastDate;
+      const isSameRegular = bar.date === baseLastDate && bar.state === 'regular';
+      if(!isAppend && !isSameRegular) return false;
+
+      const c = bar.close;
+      const o = has(bar.open) ? bar.open : c;
+      const h = has(bar.high) ? Math.max(bar.high, o, c) : Math.max(o, c);
+      const l = has(bar.low)  ? Math.min(bar.low,  o, c) : Math.min(o, c);
+
+      clearTimeout(cumTimer);
+      const prevN = N;
+      const prevZoom = zoomRange ? { s: zoomRange.s, e: zoomRange.e } : null;
+      const prevMarkedDaily = marked === null ? null : lastDaily(marked);
+
+      if(isAppend){
+        const liveRow = { date: bar.date, open: o, high: h, low: l, close: c, _live: true };
+        for(const f of WEEK_SUM.concat(WEEK_LAST)) liveRow[f] = null;
+        daily = baseDaily.concat(liveRow);
+      } else {
+        const last = baseDaily[baseDailyLen - 1];
+        daily = baseDaily.slice(0, -1).concat({ ...last, open: o, high: h, low: l, close: c, _live: true });
+      }
+
+      derive();
+      if(startInput && daily.length) startInput.max = daily[daily.length - 1].date;
+      marked = prevMarkedDaily === null ? null : viewOf[Math.min(prevMarkedDaily, daily.length - 1)];
+
+      let nextZoom = prevZoom;
+      if(prevZoom){
+        const delta = N - prevN;
+        const e = prevZoom.e >= prevN - 1
+          ? Math.min(N - 1, prevZoom.e + Math.max(0, delta))
+          : Math.min(N - 1, prevZoom.e);
+        const s = Math.max(0, Math.min(e, prevZoom.s));
+        nextZoom = (s <= 0 && e >= N - 1) ? null : { s, e };
+      }
+      setView(nextZoom);
+      render();
+      return true;
+    }
+
     return {
-      chart, render, setView, latest, mark, reveal,
+      chart, render, setView, latest, mark, reveal, updateLiveBar,
       get rows(){ return rows; }, get dates(){ return dates; }, get N(){ return N; },
       period: () => period,
       view: () => zoomRange,
