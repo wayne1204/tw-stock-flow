@@ -266,6 +266,12 @@ module.exports = {
         t.ok("#heatmap switching color metric to volRatio updates legend & chart",
           doc.getElementById("heat-legend").textContent.includes("量比"));
         doc.querySelector('#seg-heat-color [data-v="chgPct"]').click();
+        const headerFor = v => {
+          doc.querySelector(`#seg-heat-color [data-v="${v}"]`).click();
+          return chartOf("heatmap-chart").getOption().series[0].data.find(d => d.name === "半導體業").metricTxt;
+        };
+        t.eq("#heatmap sector header follows the selected metric (mean of its stocks)",
+          ["ret5", "ret20", "volRatio", "chgPct"].map(headerFor), ["+5.35%", "+13.75%", "1.89x", "+1.85%"]);
         const hs = doc.getElementById("heat-sector");
         hs.value = "航運業";
         hs.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -276,6 +282,38 @@ module.exports = {
         t.eq("#heatmap back button returns to all sectors",
           [hs.value, doc.getElementById("btn-heat-back").hidden, chartOf("heatmap-chart").getOption().series[0].data.length],
           ["all", true, 2]);
+
+        // Unreadably small stocks fold into one tile per sector; opening the sector shows them all
+        const heatEl = doc.getElementById("heatmap-chart");
+        const semi = () => chartOf("heatmap-chart").getOption().series[0].data.find(d => d.name === "半導體業").children;
+        const setSize = (w, h) => {
+          Object.defineProperty(heatEl, "clientWidth", { value: w, configurable: true });
+          Object.defineProperty(heatEl, "clientHeight", { value: h, configurable: true });
+        };
+        const oldSize = [heatEl.clientWidth, heatEl.clientHeight];
+        const semiCodes = window.MARKET_PULSE.sectors[0].codes, codesBefore = [...semiCodes];
+        const redraw = () => doc.querySelector('#seg-heat-size [data-v="cap"]').click();
+        semiCodes.splice(0, semiCodes.length, ...window.SCREENER.rows.map(r => String(r[0])));
+        setSize(4000, 4000);
+        doc.querySelector('#seg-heat-size [data-v="value"]').click();
+        redraw();
+        const everyStock = semi().length;
+        setSize(40, 40);
+        doc.querySelector('#seg-heat-size [data-v="value"]').click();
+        redraw();
+        const folded = semi();
+        const foldTile = folded[folded.length - 1];
+        t.ok("#heatmap folds tiny stocks into one 其他 tile that accounts for every hidden stock",
+          everyStock > 2 && folded.length < everyStock &&
+          folded.length - 1 + foldTile.foldedCount === everyStock &&
+          foldTile.value <= folded[0].value && !foldTile.code,
+          `${everyStock} stocks -> ${folded.length} tiles, ${foldTile.name}`);
+        hs.value = "半導體業";
+        hs.dispatchEvent(new window.Event("change", { bubbles: true }));
+        t.eq("#heatmap single-sector view never folds", semi().length, everyStock);
+        semiCodes.splice(0, semiCodes.length, ...codesBefore);
+        setSize(...oldSize);
+        doc.getElementById("btn-heat-back").click();
 
         // #sectors tab
         doc.getElementById("tab-sectors").click();

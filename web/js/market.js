@@ -709,6 +709,80 @@
     });
   }
 
+  const HEAT_MIN_TILE = 1500;    // px²: enough for a 4-digit code
+  const HEAT_HEADER_LOSS = 0.8;  // share of the chart left after headers and gaps
+
+  // Full-market view: fold stocks whose tile would be unreadable into one
+  // "其他 N 檔" tile per sector. Mutates `tree`; opening the sector shows them all.
+  function foldHeatTail(tree, px) {
+    if (!(px > 0)) return;
+    const areas = tree.flatMap(sec => sec.children.map(c => c.value)).sort((a, b) => b - a);
+    let sum = 0, cut = Infinity;
+    for (const a of areas) {
+      sum += a;
+      if (a / sum * px * HEAT_HEADER_LOSS < HEAT_MIN_TILE) break;
+      cut = a;
+    }
+    for (const sec of tree) {
+      const sorted = [...sec.children].sort((a, b) => b.value - a.value);
+      const kept = sorted.filter((c, i) => i === 0 || c.value >= cut);
+      const rest = sorted.slice(kept.length);
+      if (rest.length < 2) continue;
+      const vals = rest.map(c => c.metricVal).filter(has);
+      const avg = vals.length ? vals.reduce((x, y) => x + y, 0) / vals.length : null;
+      const { bg, fg } = heatColorOf(avg, state.heatColor);
+      kept.push({
+        name: `其他 ${rest.length} 檔`,
+        sector: sec.sector,
+        foldedCount: rest.length,
+        metricTxt: heatMetricText(avg, state.heatColor),
+        // A doorway, not a measurement: never larger than the smallest stock shown.
+        value: Math.min(kept[kept.length - 1].value, rest.reduce((x, c) => x + c.value, 0)),
+        itemStyle: { ...rest[0].itemStyle, color: bg },
+        label: { color: fg }
+      });
+      sec.children = kept;
+    }
+  }
+
+  // The sector's figure for the metric on show: a plain mean of its stocks, as the
+  // pipeline computes avgChgPct (the only one it stores).
+  function sectorHeatMetric(sec, mode) {
+    if (mode === "chgPct") return sec.avgChgPct;
+    const vals = sectorStocksOf(sec).map(r => r[mode]).filter(has);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  }
+
+  function heatMetricText(v, mode) {
+    return !has(v) ? "—" : mode === "volRatio" ? nf(v, 2) + "x" : sgn(v, 2) + "%";
+  }
+
+  // Whole lines only: a clipped "23…" or "+5…" reads as a wrong code or number.
+  const HEAT_LABEL_SIZE = 11, HEAT_LABEL_LINE = 14;
+  function heatTextWidth(text, size) {
+    let w = 0;
+    for (const ch of text) w += ch.charCodeAt(0) > 0x2e7f ? size : size * 0.6;
+    return w;
+  }
+  function heatTileLabel(d, w, h) {
+    const code = d.code || "", name = d.name || "", metric = d.metricTxt || "";
+    const options = d.foldedCount
+      ? [[name, metric], [name], [`+${d.foldedCount}`]]
+      : [[code, name, metric], [code, metric], [code, name], [code]];
+    const fit = options.find(lines => lines.length * HEAT_LABEL_LINE <= h - 2 &&
+      lines.every(t => heatTextWidth(t, HEAT_LABEL_SIZE) <= w - 2));
+    return fit ? fit.join("\n") : "";
+  }
+  // Laid-out size of a node; the treemap lays out before it asks for labels, so
+  // this is current on every zoom step too.
+  function heatNodeSize(chart, dataIndex) {
+    try {
+      const node = chart.getModel().getSeriesByIndex(0).getData().tree.getNodeByDataIndex(dataIndex);
+      const { width, height } = node.getLayout();
+      return width > 0 && height > 0 ? [width, height] : [0, 0];
+    } catch { return [0, 0]; }
+  }
+
   let liveHeatmap = null;
   function activeLiveHeatmap() {
     if (!liveHeatmap || !liveHeatmap.quotes) return null;
@@ -773,8 +847,7 @@
           const chgPctVal = lq && has(lq[1]) ? lq[1] : r.chgPct;
           const cv = colorKey === "chgPct" ? chgPctVal : r[colorKey];
           const { bg, fg } = heatColorOf(cv, colorKey);
-          const metricTxt = !has(cv) ? "—"
-            : colorKey === "volRatio" ? nf(cv, 2) + "x" : sgn(cv, 2) + "%";
+          const metricTxt = heatMetricText(cv, colorKey);
           children.push({
             name: r.name || r.code,
             code: r.code,
@@ -796,17 +869,22 @@
         }
         if (children.length) {
           stockCount += children.length;
+          const secMetric = sectorHeatMetric(sec, colorKey);
           tree.push({
             name: sec.sector || "未分類",
             sector: sec.sector || "未分類",
-            avgChgPct: sec.avgChgPct,
+            metricVal: secMetric,
+            metricTxt: heatMetricText(secMetric, colorKey),
             turnoverYi: sec.turnoverYi,
             count: children.length,
             children,
-            itemStyle: { borderColor: grpBorder, borderWidth: 2, gapWidth: 2 }
+            // The fill shows only when the sector is too small to draw its stocks.
+            itemStyle: { color: heatColorOf(secMetric, colorKey).bg, borderColor: grpBorder, borderWidth: 2, gapWidth: 2 }
           });
         }
       }
+      const el = document.getElementById("heatmap-chart");
+      if (state.heatSector === "all" && el) foldHeatTail(tree, el.clientWidth * el.clientHeight);
     } else {
       for (const sec of sectorsToUse) {
         if (state.wlCodes && Array.isArray(sec.codes) && !sec.codes.some(c => state.wlCodes.has(String(c)))) continue;
@@ -816,7 +894,6 @@
         tree.push({
           name: sec.sector || "未分類",
           sector: sec.sector || "未分類",
-          avgChgPct: sec.avgChgPct,
           turnoverYi: sec.turnoverYi,
           count: sec.count,
           value: area,
@@ -873,8 +950,11 @@
               (has(d.volRatio) ? `<div>量比：${nf(d.volRatio, 2)} 倍</div>` : "") +
               `</div>`;
           }
+          if (d.foldedCount) {
+            return `<div><b>${esc(d.sector)} · ${esc(d.name)}</b><br>平均：${esc(d.metricTxt)}<br>點擊展開該產業全部個股</div>`;
+          }
           return `<div><b>${esc(d.name)}</b>（${nf(d.count || 0, 0)} 檔）<br>` +
-            `平均漲跌：${has(d.avgChgPct) ? sgn(d.avgChgPct, 2) + "%" : "—"}<br>` +
+            `平均${isSingleLevel ? "今日漲跌" : colorLabel}：${esc(d.metricTxt)}<br>` +
             `成交值：${has(d.turnoverYi) ? yi(d.turnoverYi, 1) : "—"}</div>`;
         }
       },
@@ -916,8 +996,10 @@
             overflow: "truncate",
             formatter: p => {
               const d = p.data || {};
-              const chg = has(d.avgChgPct) ? "  " + sgn(d.avgChgPct, 2) + "%" : "";
-              return `${d.name || ""}${chg}`;
+              const name = d.name || "";
+              const full = has(d.metricVal) ? `${name}  ${d.metricTxt}` : name;
+              const [w] = heatNodeSize(chart, p.dataIndex);
+              return heatTextWidth(full, 12) <= w - 20 ? full : name;
             }
           },
           emphasis: {
@@ -931,13 +1013,11 @@
           label: {
             show: true,
             position: "inside",
-            overflow: "truncate",
-            formatter: p => {
-              const d = p.data || {};
-              return `${d.code || ""}\n${d.name || ""}\n${d.metricTxt || ""}`;
-            },
-            fontSize: st.narrow ? 11.5 : 12,
-            lineHeight: 15,
+            overflow: "none",  // heatTileLabel only returns lines that fit
+            padding: 0,
+            formatter: p => heatTileLabel(p.data || {}, ...heatNodeSize(chart, p.dataIndex)),
+            fontSize: HEAT_LABEL_SIZE,
+            lineHeight: HEAT_LABEL_LINE,
             fontWeight: 600
           }
         }]
