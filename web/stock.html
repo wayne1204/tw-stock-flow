@@ -43,16 +43,14 @@
        both pages: blue = foreign, amber = investment trust, purple = margin. */
     --c-foreign:#60a5fa;
     --c-trust:#e8a838;
-    --c-dealer:#9aa8be;     /* dealers: the smallest desk, kept neutral */
+    --c-dealer:#99a0ab;     /* dealers: the smallest desk, kept neutral */
     --c-margin:#a79bfa;
-    --c-holders:#d2dbe8;
+    --c-holders:#d4d8df;
     --c-big:#e8a838;
-    --gc-red:#f87b7b;--gc-amber:#f0b443;--gc-green:#3ad195;--gc-teal:#45cdc4;--gc-blue:#6cb2ff;--gc-purple:#b79cff;--gc-pink:#f088c0;
   }
   :root[data-theme="light"]{
     --c-foreign:#2468c4; --c-trust:#915800; --c-dealer:#65645b; --c-margin:#6a5bd6;
     --c-holders:#34332d; --c-big:#915800;
-    --gc-red:#b82929;--gc-amber:#804d00;--gc-green:#097049;--gc-teal:#0a6b66;--gc-blue:#245ec0;--gc-purple:#6d3fd0;--gc-pink:#ad346d;
   }
 
   /* hidden must win over any display rule (.acct, .chips are flex) */
@@ -67,23 +65,21 @@
   .search-msg{position:absolute;left:0;top:100%;margin-top:4px;font-size:12px;color:var(--c-up);
     white-space:nowrap;z-index:3}
   .search-pop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;
-    background:var(--tooltip-bg);border:1px solid var(--ink-4);border-radius:8px;padding:4px;
+    background:var(--tooltip-bg);border:1px solid var(--ink-4);border-radius:var(--r);padding:4px;
     max-height:280px;overflow-y:auto;box-shadow:0 10px 28px rgba(0,0,0,.45)}
   .search-opt{display:flex;align-items:center;gap:8px;width:100%;appearance:none;border:0;
-    background:transparent;color:var(--ink-2);padding:6px 8px;border-radius:5px;
+    background:transparent;color:var(--ink-2);padding:6px 8px;border-radius:var(--r-s);
     font:inherit;font-size:13px;text-align:left;cursor:pointer}
   .search-opt:hover{background:color-mix(in srgb, var(--ink) 8%, var(--tooltip-bg));color:var(--ink)}
   .search-opt[aria-selected="true"]{background:color-mix(in srgb, var(--focus-ring) 18%, var(--tooltip-bg));
     color:var(--ink);box-shadow:inset 3px 0 0 var(--focus-ring)}
   .search-opt .code{color:var(--ink-3);min-width:3.4em;font-variant-numeric:tabular-nums}
   .search-opt .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .search-opt .bdg{font-size:12px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink-3)}
+  .search-opt .bdg{font-size:12px;padding:0 5px;border-radius:var(--r-s);border:1px solid var(--line);color:var(--ink-3)}
   .search-opt:hover .code,.search-opt:hover .bdg,.search-opt[aria-selected="true"] .bdg{color:var(--ink-2)}
   .search-opt[aria-selected="true"] .code{color:var(--ink)}
   .panel-tools{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
-  .head-opts-fold,.head-opts{display:contents}
-  .mob-toggle{display:none}
-  .ctrl-chev{display:inline-block;transition:transform .15s ease}
+  .head-opts-fold{display:contents}
   .panel-chips{display:inline-flex;flex-wrap:wrap;gap:5px;align-items:center}
   .pchip{appearance:none;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);
     border-radius:999px;min-height:24px;padding:3px 10px;font:inherit;font-size:12.5px;font-weight:500;cursor:pointer}
@@ -103,7 +99,7 @@
   .fav-head h2{margin:0;gap:6px}
   .fav-acts{display:inline-flex;align-items:center;gap:2px}
   .icon-btn{appearance:none;border:0;background:transparent;color:var(--ink-3);
-    width:24px;height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;
+    width:24px;height:24px;border-radius:var(--r-s);display:inline-flex;align-items:center;justify-content:center;
     font:inherit;font-size:12px;cursor:pointer;padding:0}
   .icon-btn:hover:not(:disabled){color:var(--ink);background:var(--surface-2)}
   .icon-btn:disabled{opacity:.48;cursor:default}
@@ -112,7 +108,7 @@
   .fav-edit-row,.fav-confirm{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--ink-2)}
   .fav-confirm{margin:0 4px 8px}
   .fav-edit input{flex:1;min-width:0;background:var(--bg);color:var(--ink);border:1px solid var(--line);
-    border-radius:6px;padding:3px 7px;font:inherit;font-size:12px}
+    border-radius:var(--r-s);padding:3px 7px;font:inherit;font-size:12px}
   .fav-edit input:focus{border-color:var(--ink-3)}
   .fav-colors{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:1px 0}
   .fav-colors button{appearance:none;width:24px;height:24px;border:0;border-radius:50%;padding:0;cursor:pointer;
@@ -141,7 +137,7 @@
   .favs{display:flex;flex-direction:column;gap:6px}
   .fav-grp + .fav-grp{border-top:1px solid var(--line);padding-top:6px}
   .favs .grp-hd{appearance:none;border:0;background:transparent;color:var(--ink-3);width:100%;
-    display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;
+    display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:var(--r-s);
     font:inherit;font-size:12px;letter-spacing:.04em;text-align:left;cursor:pointer;
     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .favs .grp-hd:hover{color:var(--ink);background:var(--surface-2)}
@@ -156,13 +152,13 @@
   .grp-list[hidden]{display:none}
   .grp-list .muted{padding:2px 8px}
   .favs button[data-code]{appearance:none;border:0;background:transparent;color:var(--ink-2);width:100%;
-    display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:6px;
+    display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:var(--r-s);
     font:inherit;font-size:13px;text-align:left;cursor:pointer}
   .favs button[data-code]:hover{color:var(--ink);background:var(--surface-2)}
   .favs button[aria-pressed="true"]{color:var(--ink);background:var(--surface-2);box-shadow:inset 2px 0 0 var(--gc, var(--c-up))}
   /* × to drop a stock from the list: on hover, or on the open stock's chip
      where there is no hover (phones). */
-  .favs .rm{margin-left:auto;visibility:hidden;width:24px;height:24px;border-radius:4px;
+  .favs .rm{margin-left:auto;visibility:hidden;width:24px;height:24px;border-radius:var(--r-s);
     display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
     color:var(--ink-3);font-size:13px;line-height:1}
   .favs .tag + .rm{margin-left:6px}
@@ -277,7 +273,7 @@
     background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-s);font-size:13px}
   .br-sum span{white-space:nowrap}
   .br-sum b{color:var(--ink-3);font-weight:500;margin-right:5px}
-  .br-track{margin:0 10px 12px;padding:10px 12px 8px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+  .br-track{margin:0 10px 12px;padding:10px 12px 8px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r)}
   .br-track-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
   .br-track-head strong{font-size:13.5px;margin-right:8px}
   #br-track-chart{width:100%;height:190px}
@@ -292,7 +288,7 @@
   th:first-child,td:first-child{text-align:left}
   tbody tr:nth-child(even) td{background:var(--row-stripe)}
   tbody tr:last-child td{border-bottom:0}
-  .tbl{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .tbl{border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 
   .muted{color:var(--ink-3)}
   .alert-badges{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -319,7 +315,7 @@
   .mops-item > summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;
     padding:7px 10px;font-size:13px;color:var(--ink)}
   .mops-item > summary::-webkit-details-marker{display:none}
-  .mops-item > summary:hover{background:var(--surface-2);border-radius:6px}
+  .mops-item > summary:hover{background:var(--surface-2);border-radius:var(--r-s)}
   .mops-item .dt{color:var(--ink-3);font-size:12px;white-space:nowrap;flex:0 0 auto}
   .mops-item .subj{flex:1;min-width:0}
   .mops-item .detail{padding:7px 10px 9px;font-size:12.5px;color:var(--ink-2);line-height:1.6;
@@ -356,23 +352,15 @@
     .controls > div{min-width:0}
     .controls > div:has(> .search){flex:1 1 100%}
     .controls .ctrl-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-    .search input{width:100%;font-size:16px;height:38px;min-height:38px;padding:6px 10px;border-radius:8px}
+    .search input{width:100%;font-size:16px;height:38px;min-height:38px;padding:6px 10px;border-radius:var(--r-s)}
     .search-msg{position:static;margin-top:4px}
     .fav-edit input{font-size:16px;height:34px;min-height:34px}
     /* Secondary header settings (date + unit) fold behind a single compact bar on mobile */
     .head-opts-fold{display:block;flex:1 1 100%;width:100%}
-    .head-opts-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:7px 12px;
-      background:var(--surface);border:1px solid var(--line);border-radius:var(--r);color:var(--ink);
-      font:inherit;font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;box-shadow:var(--card-shadow)}
-    .head-opts-toggle:hover{border-color:var(--ink-4)}
-    .head-opts-toggle .toggle-k{color:var(--ink-3);font-size:12px;flex:0 0 auto}
-    .head-opts-toggle .toggle-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
-    .head-opts-toggle .ctrl-chev{flex:0 0 auto;color:var(--ink-3)}
-    .head-opts-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
-    .head-opts-fold:not(.open) .head-opts{display:none}
-    .head-opts-fold.open .head-opts{display:flex;flex-direction:column;gap:10px;margin-top:8px;padding:10px 12px;
+    .head-opts-toggle{border-radius:var(--r);background:var(--surface);box-shadow:var(--card-shadow)}
+    .head-opts.m-open{display:flex;flex-direction:column;gap:10px;margin-top:8px;padding:10px 12px;
       background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--card-shadow)}
-    .head-opts-fold.open .ctrl-label{position:static;width:auto;height:auto;overflow:visible;clip:auto;margin-bottom:4px}
+    .head-opts.m-open .ctrl-label{position:static;width:auto;height:auto;overflow:visible;clip:auto;margin-bottom:4px}
     #seg-unit{display:flex;width:100%}
     #seg-unit button{flex:1 1 0;min-height:36px;padding:4px 6px;font-size:12.5px}
     .title-row{gap:8px}
@@ -382,14 +370,10 @@
     #chart-panel #seg-range button{flex:1 1 0;text-align:center;padding:3px 3px;min-height:36px}
     #chart-panel #seg-kperiod{flex:0 0 auto}
     #chart-panel #seg-kperiod button{padding:3px 9px;min-height:36px}
-    #btn-panel-toggle{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;min-height:36px;padding:4px 10px;
-      background:var(--bg);border:1px solid var(--line);border-radius:var(--r-s);color:var(--ink-2);
-      font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap;touch-action:manipulation}
-    #btn-panel-toggle:hover{color:var(--ink);border-color:var(--ink-4)}
-    #btn-panel-toggle[aria-expanded="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--ink-3)}
-    #btn-panel-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
+    #btn-panel-toggle{gap:5px;padding:4px 10px;font-size:12.5px}
+    #btn-panel-toggle[aria-expanded="true"]{border-color:var(--ink-3)}
     #chart-panel #panel-toggles{display:none;order:4;width:100%;flex-wrap:wrap;gap:8px;padding-top:4px}
-    #chart-panel #panel-toggles.open{display:flex}
+    #chart-panel #panel-toggles.m-open{display:flex}
     #chart-panel #panel-toggles .pchip{flex:0 0 auto;white-space:nowrap;min-height:34px;padding:4px 12px;font-size:12.5px}
     #br .panel-head #seg-period button{padding:3px 8px;font-size:12px}
 
@@ -498,7 +482,7 @@
   <header id="stock-head">
     <div>
       <div class="title-row">
-        <h1 id="title">個股籌碼監控</h1>
+        <h1 id="title">個股籌碼</h1>
         <span class="alert-badges" id="alert-badges"></span>
         <button class="btn btn-fav" id="btn-fav" hidden aria-pressed="false">☆ 加入自選</button>
       </div>
@@ -516,12 +500,14 @@
         </div>
       </div>
       <div class="head-opts-fold" id="head-opts-fold">
-        <button type="button" class="mob-toggle head-opts-toggle" id="btn-head-opts" aria-expanded="false" aria-controls="head-opts">
-          <span class="toggle-k">日期 · 單位</span>
-          <span class="toggle-v num" id="head-opts-summary">最新 · 張</span>
-          <span class="ctrl-chev" aria-hidden="true">▾</span>
+        <button type="button" class="m-toggle head-opts-toggle" id="btn-head-opts" aria-expanded="false" aria-controls="head-opts">
+          <span class="m-toggle-main">
+            <span class="m-toggle-lbl">日期 · 單位</span>
+            <span class="m-toggle-sum num" id="head-opts-summary">最新 · 張</span>
+          </span>
+          <span class="m-chev" aria-hidden="true">▾</span>
         </button>
-        <div class="head-opts" id="head-opts">
+        <div class="m-collapse head-opts" id="head-opts">
           <div>
             <label class="ctrl-label" for="d-pick">日期</label>
             <div class="date-nav">
@@ -561,7 +547,7 @@
             <button data-v="252">1Y</button>
             <button data-v="0">全部</button>
           </div>
-          <div class="panel-chips" id="panel-toggles" role="group" aria-label="顯示副圖">
+          <div class="m-collapse panel-chips" id="panel-toggles" role="group" aria-label="顯示副圖">
             <button type="button" class="pchip" data-pg="main" aria-pressed="true">主力</button>
             <button type="button" class="pchip" data-pg="margin" aria-pressed="true" title="融資增減、餘額與維持率">融資</button>
             <button type="button" class="pchip" data-pg="holders" aria-pressed="true">集保</button>
@@ -573,9 +559,9 @@
             <button data-v="D" aria-pressed="true">日</button>
             <button data-v="W">週</button>
           </div>
-          <button type="button" class="mob-toggle" id="btn-panel-toggle" aria-expanded="false" aria-controls="panel-toggles">
+          <button type="button" class="m-toggle m-toggle-inline" id="btn-panel-toggle" aria-expanded="false" aria-controls="panel-toggles">
             <span class="num" id="panel-toggle-lbl">副圖 (3)</span>
-            <span class="ctrl-chev" aria-hidden="true">▾</span>
+            <span class="m-chev" aria-hidden="true">▾</span>
           </button>
         </div>
       </div>

@@ -35,23 +35,17 @@
   .hint{color:var(--ink-3);font-size:12.5px}
   .chart{width:100%}
 
-  table{border-collapse:separate;border-spacing:0;width:100%;font-size:13.5px}
-  th,td{padding:8px 11px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
-  th{color:var(--ink-2);font-weight:600;font-size:12.5px;background:var(--surface-2);border-bottom:1px solid var(--line)}
-  th:first-child,td:first-child{text-align:left;position:sticky;left:0;z-index:1;background:var(--surface);box-shadow:1px 0 0 var(--line)}
-  th:first-child{z-index:2;background:var(--surface-2)}
-  tbody tr:nth-child(even) td,tbody tr:nth-child(even) td:first-child{background:var(--row-stripe)}
-  tbody tr:last-child td{border-bottom:0}
-  .tbl{border:1px solid var(--line);border-radius:var(--r-s);overflow-x:auto;margin:0 10px 10px;
-    background:
-      linear-gradient(to right,var(--surface) 30%,transparent),
-      linear-gradient(to right,transparent,var(--surface) 70%) 100% 0,
-      radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent),
-      radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) 100% 0;
-    background-repeat:no-repeat;background-color:var(--surface);
-    background-size:40px 100%,40px 100%,14px 100%,14px 100%;
-    background-attachment:local,local,scroll,scroll;
-    box-shadow:var(--card-shadow)}
+  .tbl:not(.tbl-wrap){border:1px solid var(--line);border-radius:var(--r-s);overflow-x:auto;margin:0 10px 10px;
+    background:var(--surface);box-shadow:var(--card-shadow)}
+  .tbl-wrap.tbl{max-height:none;overflow-y:visible;margin:0 10px 10px}
+  .tbl:not(.tbl-wrap) table{border-collapse:separate;border-spacing:0;width:100%;font-size:13.5px}
+  .tbl:not(.tbl-wrap) th,.tbl:not(.tbl-wrap) td{padding:8px 11px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line-2)}
+  .tbl:not(.tbl-wrap) th{color:var(--ink-2);font-weight:600;font-size:12.5px;background:var(--surface-2);border-bottom:1px solid var(--line)}
+  .tbl:not(.tbl-wrap) th:first-child,.tbl:not(.tbl-wrap) td:first-child{position:sticky;left:0;z-index:1;background:var(--surface);box-shadow:1px 0 0 var(--line)}
+  .tbl:not(.tbl-wrap) th:first-child{z-index:2;background:var(--surface-2)}
+  .tbl:not(.tbl-wrap) tbody tr:nth-child(even) td,.tbl:not(.tbl-wrap) tbody tr:nth-child(even) td:first-child{background:var(--row-stripe)}
+  .tbl:not(.tbl-wrap) tbody tr:last-child td{border-bottom:0}
+  .tbl th:first-child,.tbl td:first-child{text-align:left}
 
   .muted{color:var(--ink-3)}
 
@@ -76,7 +70,7 @@
   .cond-head h3{margin:0 0 4px;font-size:15.5px;font-weight:700;color:var(--ink)}
   .cond-meta{color:var(--ink-3);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
   .cond-meta .defs{flex-basis:100%;color:var(--ink-3);font-size:12px}
-  .badge{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:0 6px;font-size:12px;color:var(--ink-2)}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:var(--r-s);padding:0 6px;font-size:12px;color:var(--ink-2)}
   .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 6px}
   .tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:11px 14px;box-shadow:var(--card-shadow)}
   .tile.dim{opacity:.72}
@@ -86,7 +80,7 @@
   .tile-base{color:var(--ink-3);font-size:12px;margin-top:2px}
   .tile-foot{border-top:1px solid var(--line-2);margin-top:8px;padding-top:6px;color:var(--ink-3);font-size:12px;line-height:1.7}
   .tile-foot b{font-weight:600}
-  .tt{display:inline-block;border-radius:4px;padding:0 5px;font-size:12px;color:var(--ink-3);border:1px solid var(--line-2)}
+  .tt{display:inline-block;border-radius:var(--r-s);padding:0 5px;font-size:12px;color:var(--ink-3);border:1px solid var(--line-2)}
   .tt.edge{color:var(--ink-2);border-color:var(--ink-4)}
   .tt.strong{color:var(--ink);border-color:var(--ink-2);font-weight:600}
   .sub-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:14px 0 6px}
@@ -94,7 +88,7 @@
   #cond .tbl{margin:0 0 6px}
   .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
   .chip.stock span{font-size:12px}
-  .chip .new{font-style:normal;font-size:12px;color:var(--c-up);border:1px solid var(--c-up);border-radius:4px;padding:0 3px}
+  .chip .new{font-style:normal;font-size:12px;color:var(--c-up);border:1px solid var(--c-up);border-radius:var(--r-s);padding:0 3px}
   table.rank tbody tr{cursor:pointer}
   table.rank th[data-rsort]{padding:0;user-select:none}
   table.rank th[data-rsort] button{appearance:none;background:transparent;border:0;color:inherit;font:inherit;
@@ -103,7 +97,7 @@
   table.rank th[aria-sort="descending"] button::after{content:" ▼";font-size:12px}
   table.rank th[aria-sort="ascending"] button::after{content:" ▲";font-size:12px}
   table.rank tbody tr:hover td,table.rank tbody tr:hover td:first-child{background:var(--row-hover)}
-  table.rank tr.cur td,table.rank tr.cur td:first-child{background:var(--row-sel)}
+  table.rank tbody tr.cur td,table.rank tbody tr.cur td:first-child{background:var(--row-sel)}
   .cond-note{color:var(--ink-3);font-size:12px;line-height:1.7;padding:4px 10px 6px;margin:0}
   .today-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 8px}
   .today-bar .seg{background:var(--bg)}
@@ -141,7 +135,7 @@
     .tile-val{font-size:21px}
     .stock-pick input{font-size:16px;height:36px;min-height:36px;padding:5px 10px;flex:1 1 0}
     .stock-pick .hint:not(:empty){flex-basis:100%}
-    th,td{padding:5px 6px;font-size:12px}
+    .tbl th,.tbl td{padding:5px 6px;font-size:12px}
     .tbl th:first-child,.tbl td:first-child{max-width:10.5em;white-space:normal}
     .tbl{margin:0 4px 8px}
     #cond .tbl{margin:0 0 6px}
@@ -163,7 +157,7 @@
   <main id="main">
   <header>
     <div>
-      <h1>全市場回測 · 籌碼條件與後續報酬</h1>
+      <h1>全市場回測</h1>
       <div class="sub num" id="meta">載入中…</div>
     </div>
     <div class="controls">
@@ -219,7 +213,7 @@
           <div class="sub-head"><h3>之後報酬分布</h3><span class="hint">箱 25–75% · 鬚 10–90% · 線為中位數 · 點為平均</span></div>
           <div class="chart" id="c-cond" style="height:260px"></div>
           <div class="sub-head"><h3>逐年</h3><span class="hint">事件少於 20 次只列次數</span></div>
-          <div class="tbl"><table id="t-cond-years" class="num"></table></div>
+          <div class="tbl-wrap tbl"><table id="t-cond-years" class="num"></table></div>
         </div>
         <div class="sub-head"><h3>最新符合的股票</h3><a class="today-link" id="cond-screener-link" hidden>在籌碼排行檢視 →</a></div>
         <div id="cond-today"></div>
@@ -228,7 +222,7 @@
       <div class="cond-rank">
         <div class="sub-head"><h3>所有條件組合 · 顯著性排行</h3><span class="hint" id="cond-rank-hint"></span></div>
         <div class="rank-bar" id="cond-rank-bar"></div>
-        <div class="tbl"><table id="t-cond-rank" class="num rank"></table></div>
+        <div class="tbl-wrap tbl"><table id="t-cond-rank" class="num rank"></table></div>
         <div class="rank-more"><button class="btn" type="button" id="btn-rank-more" hidden></button></div>
       </div>
       <p class="cond-note" id="cond-note"></p>

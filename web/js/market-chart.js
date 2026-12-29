@@ -267,15 +267,16 @@
     // bar, legend) on desktop.
     const reserve = opts.reserve ?? 150;
 
+    const hasMultiFut = !!(opts.futures && daily.some(r => has(r.trustTxNetOI) || has(r.dealerTxNetOI)));
+
     function layout(){
       const narrow = isNarrow();
       const coarse = isCoarse ? isCoarse() : false;
       const small = narrow || coarse;
-      const hasMultiFut = opts.futures && daily.some(r => has(r.trustTxNetOI) || has(r.dealerTxNetOI));
       const floatPanels = new Set([FLOW, MGN_CHG]);
       if(hasMultiFut && FUT >= 0) floatPanels.add(FUT);
-      const baseGap = small ? 36 : 34;
-      const floatGap = 56;
+      const baseGap = small ? 36 : 36;
+      const floatGap = 60;
       const top0   = narrow ? 30  : 28;
       const foot   = narrow ? 34  : 44;      // room for the zoom slider
       let mainH = 228, subH = 70;
@@ -580,18 +581,23 @@
 
       // Pin the 法人 control to the right end of the daily-flow panel's title row
       // (or cleanly above the title on narrow/coarse screens).
-      const floatOff = (L.narrow || L.coarse) ? 54 : 31;
+      const floatOff = (L.narrow || L.coarse) ? 56 : 33;
       const deskSeg = document.getElementById(ids.desk);
-      deskSeg.style.top   = (L.grids[FLOW].top - floatOff) + 'px';
-      deskSeg.style.right = L.right + 'px';
+      if(deskSeg){
+        deskSeg.style.top   = (L.grids[FLOW].top - floatOff) + 'px';
+        deskSeg.style.right = L.right + 'px';
+      }
       // ...and the ETF switch on the first margin panel's, covering all three.
       const etfSeg = document.getElementById(ids.etf);
-      etfSeg.style.top   = (L.grids[MGN_CHG].top - floatOff) + 'px';
-      etfSeg.style.right = L.right + 'px';
+      if(etfSeg){
+        etfSeg.style.top   = (L.grids[MGN_CHG].top - floatOff) + 'px';
+        etfSeg.style.right = L.right + 'px';
+      }
       const futSeg = opts.futures && document.getElementById(ids.futDesk);
       if(futSeg){
-        const hasMultiFut = daily.some(r => has(r.trustTxNetOI) || has(r.dealerTxNetOI));
         futSeg.hidden = !hasMultiFut;
+        // Guard against .seg { display: inline-flex } overriding the UA [hidden] rule.
+        futSeg.style.display = hasMultiFut ? '' : 'none';
         if(hasMultiFut){
           futSeg.style.top   = (L.grids[FUT].top - floatOff) + 'px';
           futSeg.style.right = L.right + 'px';
@@ -655,7 +661,7 @@
     const zoomDateWrap = document.getElementById('zoom-start-wrap');
     if(zoomDateBtn && zoomDateWrap){
       zoomDateBtn.addEventListener('click', ()=>{
-        const open = zoomDateWrap.classList.toggle('open');
+        const open = zoomDateWrap.classList.toggle('m-open');
         zoomDateBtn.setAttribute('aria-expanded', String(open));
       });
     }

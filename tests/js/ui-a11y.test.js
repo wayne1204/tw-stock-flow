@@ -106,27 +106,27 @@ const EXPECTED_LIGHT_TOKENS = {
 };
 
 const EXPECTED_DARK_TOKENS = {
-  "--bg": "#0b0f14",
-  "--surface": "#151c25",
-  "--surface-2": "#202a38",
-  "--tooltip-bg": "#253040",
-  "--row-stripe": "#18202b",
-  "--line": "#3c4a5e",
-  "--line-2": "#273242",
-  "--ink": "#eef2f6",
-  "--ink-2": "#cdd6e3",
-  "--ink-3": "#9aa8be",
-  "--ink-4": "#78879e",
+  "--bg": "#0d0e11",
+  "--surface": "#14161a",
+  "--surface-2": "#1d2026",
+  "--tooltip-bg": "#22262e",
+  "--row-stripe": "#16181d",
+  "--line": "#2a2e36",
+  "--line-2": "#1f2229",
+  "--ink": "#eceef2",
+  "--ink-2": "#c8cdd6",
+  "--ink-3": "#99a0ab",
+  "--ink-4": "#7c838f",
   "--c-up": "#f87b7b",
   "--c-down": "#2fd093",
   "--focus-ring": "#6cb2ff",
-  "--axis-pointer": "#8a99b0",
-  "--row-hover": "#222c3a",
-  "--row-sel": "#331f26",
-  "--zoom-track": "#4b5a70",
-  "--zoom-track-on": "#90a0b8",
-  "--zoom-fill": "#222c3a",
-  "--c-ma5": "#eef2f6",
+  "--axis-pointer": "#8c939f",
+  "--row-hover": "#1a1d23",
+  "--row-sel": "#271a1c",
+  "--zoom-track": "#444954",
+  "--zoom-track-on": "#8f96a3",
+  "--zoom-fill": "#1c1f25",
+  "--c-ma5": "#eceef2",
   "--c-ma20": "#e8a838",
   "--c-ma60": "#60a5fa",
   "--c-ma240": "#e879b9",
@@ -664,10 +664,10 @@ module.exports = {
         const darkAgain = { bg: TWF.COLORS.bg, tooltipBg: TWF.COLORS.tooltipBg, ink: TWF.COLORS.ink };
         t.eq("initTheme toggles TWF.COLORS from dark to light and calls redraw",
           [redraws, darkSnap.bg, darkSnap.tooltipBg, lightSnap.bg, lightSnap.tooltipBg, darkAgain.bg, darkAgain.tooltipBg],
-          [2, "#0b0f14", "#253040", "#eceae2", "#ffffff", "#0b0f14", "#253040"]);
+          [2, "#0d0e11", "#22262e", "#eceae2", "#ffffff", "#0d0e11", "#22262e"]);
         t.ok("chartTooltip() tracks dark/light tooltip surface and ink across theme switches",
           darkTip.backgroundColor !== lightTip.backgroundColor &&
-          darkTip.textStyle.color === "#eef2f6" && lightTip.textStyle.color === "#161613");
+          darkTip.textStyle.color === "#eceef2" && lightTip.textStyle.color === "#161613");
       } finally { dom.window.close(); }
     }
 
@@ -1048,12 +1048,24 @@ module.exports = {
         /\.m-collapse\{display:none\}/.test(commonCss) &&
         /\.m-collapse\.m-open\{display:block\}/.test(commonCss));
 
-      for (const page of ["screener.html", "backtest.html", "market.html"]) {
-        t.ok(`${page} hides decorative disclosure chevrons with aria-hidden="true"`,
+      for (const page of ["index.html", "drawdown.html", "stock.html", "screener.html", "backtest.html", "market.html"]) {
+        t.ok(`${page} uses shared .m-toggle/.m-collapse and hides decorative disclosure chevrons with aria-hidden="true"`,
+          /class="[^"]*\bm-toggle\b/.test(pageHtmls[page]) &&
+          /class="[^"]*\bm-collapse\b/.test(pageHtmls[page]) &&
           /class="m-chev"\s+aria-hidden="true"/.test(pageHtmls[page]));
       }
+      t.ok("backtest.html reuses common.css .tbl-wrap without duplicated scroll-shadow gradients",
+        /class="tbl-wrap tbl"/.test(pageHtmls["backtest.html"]) &&
+        !/radial-gradient\(farthest-side/.test(pageStyles["backtest.html"]));
+      t.ok("stock.html does not duplicate --gc-* watchlist group tokens hoisted in common.css",
+        !/--gc-(?:red|amber|green|teal|blue|purple|pink)\s*:/.test(pageStyles["stock.html"]));
+      t.ok("pages use concise h1 titles without redundant · feature-dump subtitles",
+        /<h1[^>]*>市場脈動<\/h1>/.test(pageHtmls["market.html"]) &&
+        /<h1[^>]*>籌碼排行<\/h1>/.test(pageHtmls["screener.html"]) &&
+        /<h1[^>]*>全市場回測<\/h1>/.test(pageHtmls["backtest.html"]) &&
+        /<h1[^>]*id="title"[^>]*>個股籌碼<\/h1>/.test(pageHtmls["stock.html"]));
 
-      // 10a. screener.html mobile filter disclosure & active-filter count badge
+      // 10a. screener.html mobile filter disclosure, desktop 進階 toggle & active-filter count badges
       const sDom = new JSDOM(minimalScreenerHtml(), {
         runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/screener.html"
       });
@@ -1064,24 +1076,35 @@ module.exports = {
         const badge = doc.getElementById("screener-filter-badge");
         const panel = doc.getElementById("screener-filters-panel");
         const xrow = doc.getElementById("screener-xfilters-row");
+        const xfBtn = doc.getElementById("btn-xfilters-toggle");
+        const xfBadge = doc.getElementById("xfilters-badge");
         t.eq("screener mobile disclosure: starts collapsed with hidden badge",
           [btn.getAttribute("aria-expanded"), btn.getAttribute("aria-controls"), badge.hidden,
            panel.classList.contains("m-open"), xrow.classList.contains("m-open")],
           ["false", "screener-filters-panel screener-xfilters-row", true, false, false]);
+        t.eq("screener desktop 進階 toggle: starts collapsed with hidden badge",
+          [xfBtn.getAttribute("aria-expanded"), xfBtn.getAttribute("aria-controls"), xfBadge.hidden,
+           xrow.classList.contains("d-open")],
+          ["false", "screener-xfilters-row", true, false]);
+        xfBtn.click();
+        t.eq("screener desktop 進階 toggle: click expands #screener-xfilters-row via .d-open",
+          [xfBtn.getAttribute("aria-expanded"), xrow.classList.contains("d-open")],
+          ["true", true]);
         btn.click();
         t.eq("screener mobile disclosure: click expands both filter panel and xfilters row",
           [btn.getAttribute("aria-expanded"), panel.classList.contains("m-open"), xrow.classList.contains("m-open")],
           ["true", true, true]);
         doc.querySelector('#seg-market button[data-v="twse"]').click();
         doc.querySelector('#xfilters [data-xf="f5-pos"]').click();
-        t.eq("screener mobile disclosure: active secondary filters update badge count to 2",
-          [badge.hidden, badge.textContent, btn.classList.contains("has-active")],
-          [false, "2", true]);
+        t.eq("screener disclosures: active filters update mobile badge (2) and desktop 進階 badge (1)",
+          [badge.hidden, badge.textContent, btn.classList.contains("has-active"),
+           xfBadge.hidden, xfBadge.textContent, xfBtn.classList.contains("has-active")],
+          [false, "2", true, false, "1", true]);
         doc.querySelector('#seg-market button[data-v="all"]').click();
         doc.querySelector('#xfilters [data-xf-clear]').click();
-        t.eq("screener mobile disclosure: clearing filters hides badge",
-          [badge.hidden, btn.classList.contains("has-active")],
-          [true, false]);
+        t.eq("screener disclosures: clearing filters hides both badges",
+          [badge.hidden, btn.classList.contains("has-active"), xfBadge.hidden, xfBtn.classList.contains("has-active")],
+          [true, false, true, false]);
       } finally { sDom.window.close(); }
 
       // 10b. backtest.html mobile condition disclosure & active summary/badge

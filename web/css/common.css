@@ -12,40 +12,40 @@
  * by position above/below the zero line - colour is never the sole carrier.
  */
 :root{
-  --bg:#0b0f14;
-  --surface:#151c25;
-  --surface-2:#202a38;
-  --tooltip-bg:#253040;
-  --line:#3c4a5e;
-  --line-2:#273242;
-  --ink:#eef2f6;
-  --ink-2:#cdd6e3;
-  --ink-3:#9aa8be;
-  --ink-4:#78879e;
+  --bg:#0d0e11;
+  --surface:#14161a;
+  --surface-2:#1d2026;
+  --tooltip-bg:#22262e;
+  --line:#2a2e36;
+  --line-2:#1f2229;
+  --ink:#eceef2;
+  --ink-2:#c8cdd6;
+  --ink-3:#99a0ab;
+  --ink-4:#7c838f;
   --c-up:#f87b7b;
   --c-down:#2fd093;
-  --err-bg:#341a1e;
-  --err-line:#7a343d;
+  --err-bg:#2e181b;
+  --err-line:#6e3138;
   --err-ink:#ffc4c8;
-  --card-shadow:0 2px 6px rgba(0,0,0,.32);
+  --card-shadow:0 1px 3px rgba(0,0,0,.32);
   --focus-ring:#6cb2ff;
-  --row-hover:#222c3a;
-  --row-stripe:#18202b;
-  --row-sel:#331f26;
-  --axis-pointer:#8a99b0;
-  --zoom-track:#4b5a70;
-  --zoom-track-on:#90a0b8;
-  --zoom-fill:#222c3a;
-  --c-ma5:#eef2f6;
+  --row-hover:#1a1d23;
+  --row-stripe:#16181d;
+  --row-sel:#271a1c;
+  --axis-pointer:#8c939f;
+  --zoom-track:#444954;
+  --zoom-track-on:#8f96a3;
+  --zoom-fill:#1c1f25;
+  --c-ma5:#eceef2;
   --c-ma20:#e8a838;
   --c-ma60:#60a5fa;
   --c-ma240:#e879b9;
-  --tag-bg:#352712;
+  --tag-bg:#322411;
   --tag-ink:#f5b841;
-  --tag-line:#6b4c1d;
-  --tag2-bg:#182a40;
+  --tag-line:#61451c;
+  --tag2-bg:#172638;
   --tag2-ink:#7cc0ff;
-  --tag2-line:#2d4f78;
+  --tag2-line:#2b496d;
   --notice-bg:color-mix(in srgb, #f59e0b 18%, transparent);
   --notice-ink:#fcd34d;
   --notice-line:color-mix(in srgb, #f59e0b 48%, transparent);
@@ -53,8 +53,8 @@
   --punish-ink:#fca5a5;
   --punish-line:color-mix(in srgb, #ef4444 50%, transparent);
   --gc-red:#f87b7b;--gc-amber:#f0b443;--gc-green:#3ad195;--gc-teal:#45cdc4;--gc-blue:#6cb2ff;--gc-purple:#b79cff;--gc-pink:#f088c0;
-  --r:8px;              /* panels */
-  --r-s:5px;            /* controls */
+  --r:6px;              /* panels */
+  --r-s:4px;            /* controls */
   --appbar-h:48px;
   color-scheme:dark;
 }
@@ -114,7 +114,7 @@ body{
 a,button,select,summary,[role="button"]{touch-action:manipulation}
 .skip-link{position:absolute;left:-9999px;top:0;z-index:100;
   background:var(--tooltip-bg);color:var(--ink);border:1px solid var(--line);
-  border-radius:8px;padding:10px 16px;font-size:14px;font-weight:600;text-decoration:none}
+  border-radius:var(--r);padding:10px 16px;font-size:14px;font-weight:600;text-decoration:none}
 .skip-link:focus,.skip-link:focus-visible{left:12px;top:12px}
 .num{font-variant-numeric:tabular-nums; font-feature-settings:"tnum" 1}
 .wrap{max-width:1640px;margin:0 auto;padding:0 20px 48px}
@@ -166,7 +166,7 @@ h1{font-size:20px;font-weight:700;margin:0;line-height:1.3;letter-spacing:-.015e
 .seg{display:inline-flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-s);padding:2px}
 .seg button{
   appearance:none;border:0;background:transparent;color:var(--ink-2);
-  padding:4px 11px;font-size:13px;font-weight:500;border-radius:3px;cursor:pointer;white-space:nowrap;
+  padding:4px 11px;font-size:13px;font-weight:500;border-radius:calc(var(--r-s) - 1px);cursor:pointer;white-space:nowrap;
   font-variant-numeric:tabular-nums;font-family:inherit;transition:background .12s,color .12s,box-shadow .12s;
   min-height:24px;min-width:24px}
 .seg button:hover{color:var(--ink);background:color-mix(in srgb, var(--surface-2) 55%, transparent)}
@@ -181,9 +181,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:0 0 4px;margin-bottom:12px;box-shadow:var(--card-shadow)}
 /* A panel's title bar: heading left, the controls of what it holds right */
 .panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;
-  padding:9px 14px;border-bottom:1px solid var(--line-2);margin-bottom:8px;
-  background:color-mix(in srgb, var(--surface-2) 38%, var(--surface));
-  border-radius:calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0}
+  padding:10px 14px 9px;border-bottom:1px solid var(--line-2);margin-bottom:8px;
+  background:transparent;border-radius:calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0}
 /* Filter rows (screener.html, backtest.html): what the row holds at the left,
    then aligned columns of name + buttons */
 .f-row{display:grid;grid-template-columns:84px minmax(0,1fr);align-items:start;padding:10px 14px;
@@ -210,12 +209,13 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
   font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
 .kpi .n{color:var(--ink-3);font-size:12.5px;margin-top:3px;line-height:1.45}
 .dot{width:9px;height:9px;border-radius:2px;display:inline-block}
-h2{font-size:14.5px;font-weight:600;margin:0;color:var(--ink);letter-spacing:-.005em}
+h2{font-size:14px;font-weight:600;margin:0;color:var(--ink);letter-spacing:-.005em}
+.group h2{background:transparent;letter-spacing:-.005em}
 .neg{color:var(--c-down)}
 .pos{color:var(--c-up)}
 footer{color:var(--ink-3);font-size:12.5px;margin-top:28px;line-height:1.75}
 footer .deployed:empty{display:none}
-code{background:var(--surface-2);color:var(--ink);border:1px solid var(--line-2);padding:1.5px 6px;border-radius:4px;font-size:12.5px}
+code{background:var(--surface-2);color:var(--ink);border:1px solid var(--line-2);padding:1.5px 6px;border-radius:var(--r-s);font-size:12.5px}
 .err{background:var(--err-bg);border:1px solid var(--err-line);color:var(--err-ink);padding:18px 20px;
   border-radius:var(--r);line-height:1.7}
 /* The theme button: a glyph and a word; phones keep the glyph only. */
@@ -260,7 +260,7 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
     background:color-mix(in srgb, var(--surface) 92%, transparent);
     -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
   .tabs a{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:2px;
-    height:calc(var(--tabbar-h) - 8px);padding:0 1px;border-radius:8px;
+    height:calc(var(--tabbar-h) - 8px);padding:0 1px;border-radius:var(--r);
     font-size:12px;font-weight:500;color:var(--ink-3);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.02em}
   .tabs a:hover{background:transparent}
@@ -360,7 +360,7 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
   mask-image:linear-gradient(to right,transparent,#000 18px,#000 calc(100% - 24px),transparent)}
 .subtab{appearance:none;border:0;background:transparent;color:var(--ink-2);font:inherit;font-size:14px;
   font-weight:500;padding:8px 14px;cursor:pointer;white-space:nowrap;flex:0 0 auto;position:relative;
-  border-radius:6px 6px 0 0;min-height:36px;transition:color .12s,background .12s}
+  border-radius:var(--r) var(--r) 0 0;min-height:36px;transition:color .12s,background .12s}
 .subtab:hover{color:var(--ink);background:color-mix(in srgb, var(--surface-2) 60%, transparent)}
 .subtab[aria-selected="true"],.subtab.active{color:var(--ink);font-weight:600;
   background:color-mix(in srgb, var(--surface-2) 65%, transparent)}

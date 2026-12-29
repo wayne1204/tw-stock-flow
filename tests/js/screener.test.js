@@ -405,6 +405,54 @@ module.exports = {
       click2(doc.querySelector("#t th[data-key=\"chgPct\"] button"));
       click2(doc.querySelector('#xfilters [data-xf="dt-40"]'));
       t.eq("[R2] 當沖 > 40% extra filter keeps 1101 and 6488", codes2().sort(), ["1101", "6488"]);
+
+      // Regression: revealSorted() accounts for sticky th.stk / td.stk width (+12px buffer) so sorted columns never clip
+      click2(doc.querySelector('#xfilters [data-xf-clear]'));
+      const box = doc.getElementById("t").parentElement;
+      const stkW = 160, colW = 86, viewW = 540, totalCols = doc.querySelectorAll("#t thead tr:last-child th").length;
+      const totalW = stkW + totalCols * colW;
+      let scrollX = 0;
+      Object.defineProperty(box, "clientWidth", { configurable: true, get: () => viewW });
+      Object.defineProperty(box, "scrollWidth", { configurable: true, get: () => totalW });
+      Object.defineProperty(box, "scrollLeft", {
+        configurable: true,
+        get: () => scrollX,
+        set: v => { scrollX = Math.max(0, Math.min(totalW - viewW, Number(v) || 0)); }
+      });
+      const origGbr = window.HTMLElement.prototype.getBoundingClientRect;
+      window.HTMLElement.prototype.getBoundingClientRect = function() {
+        if (this === box) return { left: 0, right: viewW, width: viewW, top: 0, bottom: 400, height: 400 };
+        if (this.matches && this.matches("#t thead th.stk")) return { left: 0, right: stkW, width: stkW, top: 0, bottom: 58, height: 58 };
+        if (this.matches && this.matches("#t tbody td.stk")) return { left: 0, right: stkW, width: stkW, top: 58, bottom: 90, height: 32 };
+        if (this.matches && this.matches("#t thead tr:last-child th")) {
+          const allTh = [...doc.querySelectorAll("#t thead tr:last-child th")];
+          const idx = allTh.indexOf(this);
+          const absL = stkW + idx * colW;
+          return { left: absL - scrollX, right: absL + colW - scrollX, width: colW, top: 29, bottom: 58, height: 29 };
+        }
+        return origGbr.call(this);
+      };
+      // Trigger sorting on a far-right column (mRatio) and verify visual left edge stays >= stkW + 12px
+      const mRatioBtn = doc.querySelector('#t th[data-key="mRatio"] button');
+      const mRatioIdx = [...doc.querySelectorAll("#t thead tr:last-child th")].findIndex(h => h.dataset.key === "mRatio");
+      const mRatioAbsL = stkW + mRatioIdx * colW;
+      click2(mRatioBtn);
+      await sleep(20);
+      const visLeftAfter = mRatioAbsL - scrollX;
+      const visRightAfter = visLeftAfter + colW;
+      t.ok("[revealSorted] sorted far column stays clear of sticky th.stk (+12px buffer) and within viewport",
+        scrollX > 0 && visLeftAfter >= stkW + 12 && visRightAfter <= viewW,
+        `scrollX=${scrollX}, visLeft=${visLeftAfter}, visRight=${visRightAfter}, safeLeft=${stkW + 12}`);
+      // Now switch back to f-buy (fStreak in 外資 group): group start (f1) must also sit clear of sticky td.stk
+      click2(doc.querySelector('[data-preset="f-buy"]'));
+      await sleep(20);
+      const f1Idx = [...doc.querySelectorAll("#t thead tr:last-child th")].findIndex(h => h.dataset.key === "f1");
+      const f1VisLeft = (stkW + f1Idx * colW) - scrollX;
+      t.ok("[revealSorted] switching to f-buy keeps group start column f1 clear of sticky td.stk (+12px buffer)",
+        f1VisLeft >= stkW + 12,
+        `scrollX=${scrollX}, f1VisLeft=${f1VisLeft}, safeLeft=${stkW + 12}`);
+      window.HTMLElement.prototype.getBoundingClientRect = origGbr;
+
       t.eq("[R1-R5] zero errors", errors, []);
     } finally { window.close(); }
   }

@@ -417,6 +417,7 @@ module.exports = {
     await p0FeaturesAndFallbackFlow(t);
     await kpiTearSheetFlow(t);
     await searchComboboxFlow(t);
+    await mobileYAxisTickFlow(t);
   }
 };
 
@@ -1490,6 +1491,51 @@ async function searchComboboxFlow(t) {
       [false, "q-opt-0", "2412 中華電"]);
 
     t.eq("[combobox] zero errors during combobox interaction", errors, []);
+  } finally {
+    window.close();
+  }
+}
+
+async function mobileYAxisTickFlow(t) {
+  const { JSDOM, VirtualConsole } = require("jsdom");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  vc.on("error", (...a) => errors.push(a.join(" ")));
+
+  const fx = fixture(80);
+  // Shift prices into the 1,060–1,140 range where naive toFixed(1)+'k' collapses 1080 and 1120 into duplicate "1.1k".
+  fx.stock.daily.forEach((r, i) => {
+    const base = 1080 + (i % 7) * 8;
+    r.open = base;
+    r.close = base + 4;
+    r.high = base + 8;
+    r.low = base - 4;
+  });
+
+  const dom = new JSDOM(buildHtml(fx), {
+    runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+    url: "http://localhost/stock.html",
+    beforeParse(win) {
+      Object.defineProperty(win, "innerWidth", { value: 390, configurable: true });
+    }
+  });
+  const { window } = dom, doc = window.document;
+  try {
+    await sleep(900);
+    const chart = window.echarts.getInstanceByDom(doc.getElementById("chart"));
+    const opt = chart.getOption();
+    const kFmt = opt.yAxis[0].axisLabel.formatter;
+    const volFmt = opt.yAxis[1].axisLabel.formatter;
+    t.eq("[mobile yAxis] K-panel formatter distinguishes 1080 vs 1120 without duplicate 1.1k",
+      [kFmt(1080), kFmt(1100), kFmt(1120)],
+      ["1,080", "1,100", "1,120"]);
+    t.ok("[mobile yAxis] K-panel ticks 1060..1140 are all distinct",
+      new Set([1060, 1080, 1100, 1120, 1140].map(v => kFmt(v))).size === 5);
+    t.eq("[mobile yAxis] non-K panel abbreviates 100-multiples cleanly without collapsing 1080 vs 1120",
+      [volFmt(1080), volFmt(1100), volFmt(1120), volFmt(2000)],
+      ["1,080", "1.1k", "1,120", "2k"]);
+    t.eq("[mobile yAxis] zero errors", errors, []);
   } finally {
     window.close();
   }

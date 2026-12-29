@@ -486,50 +486,6 @@
   });
   window.addEventListener('resize', () => { if(breadthChart) breadthChart.resize(); });
 
-  // Opening pop-up modal: dismissible via X, CTA, backdrop click or Escape (persisted).
-  (function initCover(){
-    const cover = document.getElementById('cover');
-    const closeBtn = document.getElementById('cover-close');
-    const reopenWrap = document.getElementById('cover-reopen-wrap');
-    const reopenBtn = document.getElementById('cover-reopen');
-    if(!cover || !closeBtn) return;
-    const KEY = 'atlas-cover-collapsed';
-    const apply = closed => {
-      cover.hidden = closed;
-      cover.classList.toggle('is-collapsed', closed);
-      document.documentElement.dataset.cover = closed ? 'collapsed' : '';
-      document.body.style.overflow = closed ? '' : 'hidden';
-      if(reopenWrap) reopenWrap.hidden = !closed;
-    };
-    const dismiss = () => {
-      apply(true);
-      try { localStorage.setItem(KEY, '1'); } catch { /* ignore */ }
-    };
-    let saved = false;
-    try { saved = localStorage.getItem(KEY) === '1'; } catch { /* private mode */ }
-    apply(saved);
-    closeBtn.addEventListener('click', dismiss);
-    cover.addEventListener('click', e => {
-      if(e.target === cover) dismiss();
-    });
-    cover.querySelectorAll('[data-cover-enter]').forEach(el => {
-      el.addEventListener('click', e => {
-        e.preventDefault();
-        dismiss();
-      });
-    });
-    document.addEventListener('keydown', e => {
-      if(e.key === 'Escape' && !cover.hidden) dismiss();
-    });
-    if(reopenBtn){
-      reopenBtn.addEventListener('click', () => {
-        apply(false);
-        try { localStorage.setItem(KEY, '0'); } catch { /* ignore */ }
-        closeBtn.focus();
-      });
-    }
-  })();
-
   window.TWF.initTheme(document.getElementById('btn-theme'), ()=>{
     renderTiles();
     if(mc) mc.render();

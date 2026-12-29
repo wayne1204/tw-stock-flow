@@ -1069,7 +1069,9 @@
         axisLabel:{color:COLORS.ink3, fontSize:L.narrow?11:12, formatter:v=>{
           const a = Math.abs(v);
           if(a>=10000) return (v/10000).toFixed(v%10000===0 ? 0 : v%1000===0 ? 1 : 2)+'萬';
-          if(L.narrow && a>=1000) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
+          // Keep K-line prices exact (e.g. 1,080 / 1,120) and only abbreviate non-K ticks
+          // divisible by 100 so neighbouring mobile ticks never collapse into duplicate "1.1k".
+          if(L.narrow && g.id!=='K' && a>=1000 && v%100===0) return (v/1000).toFixed(v%1000===0 ? 0 : 1)+'k';
           // 億 and % ticks on the flow panels can be fractions
           if((g.id==='INST' || g.id==='MAIN') && unit !== 'lots' && !Number.isInteger(v)) return nf(v, a<1 ? 2 : 1);
           if((g.id==='BIG' || g.id==='PE' || g.id==='CREDIT' || g.id==='QFII') && !Number.isInteger(v)) return nf(v, 1);
@@ -1374,6 +1376,7 @@
   }
 
   const headOptsFold = document.getElementById('head-opts-fold');
+  const headOpts = document.getElementById('head-opts');
   const btnHeadOpts = document.getElementById('btn-head-opts');
   const headOptsSummary = document.getElementById('head-opts-summary');
   function syncHeadOptsSummary(){
@@ -1381,9 +1384,10 @@
     const dt = !S ? '最新' : (isLatest() ? '最新' : fd(S.dates[sel]));
     headOptsSummary.textContent = `${dt} · ${UNITS[unit].name}`;
   }
-  if(btnHeadOpts && headOptsFold){
+  if(btnHeadOpts && headOptsFold && headOpts){
     btnHeadOpts.addEventListener('click', ()=>{
-      const open = headOptsFold.classList.toggle('open');
+      const open = headOpts.classList.toggle('m-open');
+      headOptsFold.classList.toggle('open', open);
       btnHeadOpts.setAttribute('aria-expanded', String(open));
     });
   }
@@ -1432,7 +1436,7 @@
     });
     if(btnPanelToggle){
       btnPanelToggle.addEventListener('click', ()=>{
-        const open = panelToggleBox.classList.toggle('open');
+        const open = panelToggleBox.classList.toggle('m-open');
         btnPanelToggle.setAttribute('aria-expanded', String(open));
       });
     }

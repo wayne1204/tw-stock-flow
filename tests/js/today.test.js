@@ -769,36 +769,23 @@ module.exports = {
       } finally { leg.dom.window.close(); }
     }
 
-    // ── Opening pop-up modal: dialog semantics, X / Escape / CTA close & persistence ───
+    // ── Direct terminal landing: zero #cover gatekeeping modal & hidden #seg-fut-desk guard ─
     {
-      const { dom, doc, window, errors } = await boot(asJs(META, D));
+      const { dom, doc, errors } = await boot(asJs(META, D));
       try {
-        const cover = doc.getElementById("cover");
-        const closeBtn = doc.getElementById("cover-close");
-        const reopenWrap = doc.getElementById("cover-reopen-wrap");
-        const reopenBtn = doc.getElementById("cover-reopen");
-        t.ok("opening modal renders visible as dialog with 4 capability links and X close button",
-          cover && !cover.hidden &&
-          cover.getAttribute("role") === "dialog" &&
-          cover.getAttribute("aria-modal") === "true" &&
-          closeBtn && closeBtn.getAttribute("aria-label") === "關閉簡介" &&
-          cover.querySelectorAll(".cover-item").length === 4 &&
-          doc.body.style.overflow === "hidden" &&
-          reopenWrap.hidden);
-        closeBtn.click();
-        t.ok("clicking X close button hides modal, unlocks body scroll, persists to localStorage",
-          cover.hidden && cover.classList.contains("is-collapsed") &&
+        t.ok("index.html has zero #cover gatekeeping modal, reopen chrome, or body scroll lock",
+          !doc.getElementById("cover") &&
+          !doc.getElementById("cover-reopen") &&
+          !doc.getElementById("cover-reopen-wrap") &&
+          !doc.querySelector(".cover-backdrop, .qspec") &&
           doc.body.style.overflow === "" &&
-          window.localStorage.getItem("atlas-cover-collapsed") === "1" &&
-          !reopenWrap.hidden);
-        reopenBtn.click();
-        t.ok("clicking reopen button restores modal and locks scroll",
-          !cover.hidden && doc.body.style.overflow === "hidden" &&
-          window.localStorage.getItem("atlas-cover-collapsed") === "0");
-        doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
-        t.ok("pressing Escape closes the modal",
-          cover.hidden && doc.body.style.overflow === "");
-        t.ok("no errors interacting with opening modal", errors.length === 0, errors.join(" || ") || "clean");
+          !doc.getElementById("app").hidden);
+        const futSeg = doc.getElementById("seg-fut-desk");
+        const hasMultiFut = D.some(r => r.trustTxNetOI != null || r.dealerTxNetOI != null);
+        t.eq("#seg-fut-desk inline display mirrors hasMultiFut so it never overlaps .legend",
+          [futSeg.hidden, futSeg.style.display],
+          [!hasMultiFut, hasMultiFut ? "" : "none"]);
+        t.ok("no errors on clean landing", errors.length === 0, errors.join(" || ") || "clean");
       } finally { dom.window.close(); }
     }
 

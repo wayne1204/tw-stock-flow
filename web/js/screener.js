@@ -195,19 +195,16 @@
   const DEFAULT_PRESET = 'f-buy';
 
   const presetBox = document.getElementById('presets');
-  // Wide screens show every group in aligned columns, 估值 and 量 sharing a cell
-  // (two short ones). Narrower ones show one group at a time, picked from a row
-  // of group tabs (.preset-tabs).
+  // Category tab strip (.preset-tabs) paired with only the active category's
+  // preset buttons (.preset-grp.on) on every viewport width.
   const grpHtml = g =>
     `<div class="f preset-grp" data-group="${g.group}"><span>${g.group}</span><div class="seg" role="group" aria-label="${g.group}排行">` +
     g.items.map(p => `<button data-preset="${p.id}" aria-pressed="false">${p.label}</button>`).join('') +
     '</div></div>';
-  const paired = PRESETS.filter(g => g.group === '估值' || g.group === '量');
   presetBox.innerHTML =
     '<div class="preset-tabs" role="group" aria-label="排行類別">' +
     PRESETS.map(g => `<button type="button" data-tab data-group="${g.group}">${g.group}</button>`).join('') + '</div>' +
-    PRESETS.filter(g => !paired.includes(g)).map(grpHtml).join('') +
-    `<div class="f-pair">${paired.map(grpHtml).join('')}</div>`;
+    PRESETS.map(grpHtml).join('');
   const groupOf = id => PRESETS.find(g => g.items.some(p => p.id === id)).group;
   let shownGroup = null;
   function showGroup(name){
@@ -295,6 +292,19 @@
   const mFilterBadge = document.getElementById('screener-filter-badge');
   const mFilterPanel = document.getElementById('screener-filters-panel');
   const mXfiltersRow = document.getElementById('screener-xfilters-row');
+  const xfToggleBtn = document.getElementById('btn-xfilters-toggle');
+  const xfBadge = document.getElementById('xfilters-badge');
+
+  function setDesktopXfiltersOpen(open){
+    if(!xfToggleBtn || !mXfiltersRow) return;
+    xfToggleBtn.setAttribute('aria-expanded', String(open));
+    mXfiltersRow.classList.toggle('d-open', open);
+  }
+  if(xfToggleBtn && mXfiltersRow){
+    xfToggleBtn.addEventListener('click', () => {
+      setDesktopXfiltersOpen(xfToggleBtn.getAttribute('aria-expanded') !== 'true');
+    });
+  }
 
   if(mFilterBtn && mFilterPanel){
     mFilterBtn.addEventListener('click', () => {
@@ -305,7 +315,13 @@
     });
   }
 
-  function updateMobileFilterBadge(){
+  function updateFilterBadges(){
+    const xfActive = state.extras.size + (state.codes ? 1 : 0);
+    if(xfToggleBtn && xfBadge){
+      xfBadge.textContent = String(xfActive);
+      xfBadge.hidden = xfActive === 0;
+      xfToggleBtn.classList.toggle('has-active', xfActive > 0);
+    }
     if(!mFilterBtn || !mFilterBadge) return;
     const active =
       (state.market !== 'all' ? 1 : 0) +
@@ -313,8 +329,7 @@
       (state.size !== 'all' ? 1 : 0) +
       (savedMinValue === null && state.minValue !== 0.5 ? 1 : 0) +
       (state.sector !== 'all' ? 1 : 0) +
-      state.extras.size +
-      (state.codes ? 1 : 0);
+      xfActive;
     mFilterBadge.textContent = String(active);
     mFilterBadge.hidden = active === 0;
     mFilterBtn.classList.toggle('has-active', active > 0);
@@ -338,7 +353,7 @@
 
   function render(){
     renderExtraFilters();
-    updateMobileFilterBadge();
+    updateFilterBadges();
     renderHead();
     const rows = visibleRows();
     const shown = rows.slice(0, state.shown);
@@ -446,18 +461,43 @@
 
   // On a narrow screen the ranked column can sit off to the right of the
   // sticky stock column; bring it alongside so the ranking is what shows.
-  // Start from its group's first column when the whole run up to it fits,
-  // so the group heading (外資, 投信 …) is on screen too.
+  // Measure the pinned sticky column width and keep a 12px buffer so the
+  // sorted column's left edge never tucks behind td.stk.
   function revealSorted(){
     const box = table.parentElement, th = thead.querySelector('th[aria-sort]');
     if(!th || box.scrollWidth <= box.clientWidth) return;
-    const pinned = thead.querySelector('th.stk').offsetWidth;
+    const stk = thead.querySelector('th.stk');
+    const tdStk = tbody.querySelector('td.stk');
+    const stkW = stk ? (stk.getBoundingClientRect().width || stk.offsetWidth) : 0;
+    const tdStkW = tdStk ? (tdStk.getBoundingClientRect().width || tdStk.offsetWidth) : 0;
+    const pinW = Math.ceil(Math.max(stkW, tdStkW));
+    const pad = 12;
+    const safeLeft = pinW + pad;
+    const boxRect = box.getBoundingClientRect();
+    const boxLeft = boxRect.left + (box.clientLeft || 0);
+    const colLeft = el => {
+      const r = el.getBoundingClientRect();
+      return (r.width || r.left || boxRect.width || boxRect.left)
+        ? (r.left - boxLeft + box.scrollLeft)
+        : el.offsetLeft;
+    };
+    const colWidth = el => {
+      const r = el.getBoundingClientRect();
+      return r.width || el.offsetWidth;
+    };
     let first = th;
     while(!first.classList.contains('edge') && first.previousElementSibling) first = first.previousElementSibling;
-    const room = box.clientWidth - pinned;
-    const from = th.offsetLeft + th.offsetWidth - first.offsetLeft <= room ? first : th;
-    const left = th.offsetLeft - box.scrollLeft, right = left + th.offsetWidth;
-    if(left < pinned || right > box.clientWidth || from !== th) box.scrollLeft = Math.max(0, from.offsetLeft - pinned);
+    const room = Math.max(0, box.clientWidth - safeLeft);
+    const thL = colLeft(th), thW = colWidth(th);
+    const firstL = colLeft(first);
+    const from = (thL + thW - firstL <= room) ? first : th;
+    const fromL = from === first ? firstL : thL;
+    const visLeft = thL - box.scrollLeft, visRight = visLeft + thW;
+    if(visLeft < safeLeft || visRight > box.clientWidth){
+      let target = Math.max(0, Math.floor(fromL - safeLeft));
+      if(thL + thW - target > box.clientWidth) target = Math.max(0, Math.floor(thL - safeLeft));
+      box.scrollLeft = target;
+    }
   }
 
   // ── Wiring ────────────────────────────────────────────────
@@ -479,6 +519,7 @@
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     press('seg-market', 'all'); press('seg-type', 'all'); press('seg-size', 'all'); press('seg-value', '0');
+    setDesktopXfiltersOpen(true);
     render();
     return true;
   }
@@ -630,4 +671,7 @@
 
   const want = location.hash.slice(1);
   if(!applyHash(want)) applyPreset(DEFAULT_PRESET, false);
+  if(document.fonts && document.fonts.ready){
+    document.fonts.ready.then(() => { if(table.parentElement.scrollLeft > 0) revealSorted(); });
+  }
 })();

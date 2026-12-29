@@ -474,7 +474,7 @@
     refocus(`#thead th[data-k="${k}"] button`);
   });
 
-  const ctrlFold = document.getElementById('ctrl-fold');
+  const ctrlPanel = document.getElementById('drawdown-controls');
   const btnCtrlToggle = document.getElementById('btn-ctrl-toggle');
   const ctrlSummary = document.getElementById('ctrl-summary');
   function updateCtrlSummary(){
@@ -484,9 +484,9 @@
     const r = recoverTol === 0 ? '嚴格' : `容差 ${(recoverTol * 100).toFixed(0)}%`;
     ctrlSummary.textContent = `${t} · ${m} · ${r}`;
   }
-  if(btnCtrlToggle && ctrlFold){
+  if(btnCtrlToggle && ctrlPanel){
     btnCtrlToggle.addEventListener('click', ()=>{
-      const open = ctrlFold.classList.toggle('open');
+      const open = ctrlPanel.classList.toggle('m-open');
       btnCtrlToggle.setAttribute('aria-expanded', String(open));
     });
   }

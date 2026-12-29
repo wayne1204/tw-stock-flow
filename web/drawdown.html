@@ -34,7 +34,7 @@
     /* Chart colors — validated against this dark surface with the dataviz
        validator: lightness band / chroma floor / CVD separation /
        normal-vision floor / contrast all PASS. */
-    --c-index:#d2dbe8;      /* The index in the tooltip: neutral ink */
+    --c-index:#d4d8df;      /* The index in the tooltip: neutral ink */
     --c-turnover:#60a5fa;   /* Picked episode, zoom slider */
     --c-cum:#e8a838;        /* Cumulative foreign net */
     --c-margin:#a79bfa;     /* Margin balance */
@@ -53,8 +53,6 @@
   .back-link{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12.5px;margin-bottom:4px}
   .back-link:hover{color:var(--ink);text-decoration:underline}
   .ctrl-fold{display:contents}
-  .ctrl-toggle{display:none}
-  .ctrl-chev{display:inline-block;transition:transform .15s ease}
 
   .kpis{grid-template-columns:repeat(auto-fit,minmax(178px,1fr))}
 
@@ -134,10 +132,10 @@
   tbody tr:last-child td{border-bottom:0}
      /* Taiwan convention: green = down / net sell / decrease */
        /* Taiwan convention: red = up / net buy / increase */
-  .tag{display:inline-block;padding:1px 7px;border-radius:99px;font-size:12px;
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;
     background:var(--tag-bg);color:var(--tag-ink);border:1px solid var(--tag-line)}
   .tag.alt{background:var(--tag2-bg);color:var(--tag2-ink);border-color:var(--tag2-line)}
-  .ratio{border-radius:5px;padding:2px 8px;display:inline-block;min-width:52px}
+  .ratio{border-radius:var(--r-s);padding:2px 8px;display:inline-block;min-width:52px}
   .pending{color:var(--ink-3);font-size:12px}
 
   /* Sort control — only needed where the sticky headers are hidden */
@@ -154,23 +152,14 @@
   @media (max-width: 720px){
     .back-link{min-height:32px;display:inline-flex;align-items:center}
     .ctrl-fold{display:block;width:100%}
-    .ctrl-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px 12px;
-      background:var(--surface);border:1px solid var(--line);border-radius:var(--r);color:var(--ink);
-      font:inherit;font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;box-shadow:var(--card-shadow)}
-    .ctrl-toggle:hover{border-color:var(--ink-4)}
-    .ctrl-toggle-k{color:var(--ink-3);font-size:12px;flex:0 0 auto}
-    .ctrl-toggle-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
-    .ctrl-toggle .ctrl-chev{flex:0 0 auto;color:var(--ink-3)}
-    .ctrl-toggle[aria-expanded="true"] .ctrl-chev{transform:rotate(180deg)}
-    .ctrl-fold:not(.open) .controls{display:none}
-    .ctrl-fold.open .controls{display:flex;flex-direction:column;align-items:stretch;gap:10px;
+    #drawdown-controls.m-open .controls{display:flex;flex-direction:column;align-items:stretch;gap:10px;
       margin-top:8px;padding:12px;background:var(--surface);border:1px solid var(--line);
       border-radius:var(--r);box-shadow:var(--card-shadow)}
-    .ctrl-fold.open .controls > div{width:100%}
-    .ctrl-fold.open .controls .seg{display:flex;width:100%}
-    .ctrl-fold.open .controls .seg button{flex:1 1 0;min-height:36px;text-align:center}
-    .ctrl-fold.open .controls > div:last-child .ctrl-label{display:none}
-    .ctrl-fold.open #btn-csv{width:100%;min-height:40px}
+    #drawdown-controls.m-open .controls > div{width:100%}
+    #drawdown-controls.m-open .controls .seg{display:flex;width:100%}
+    #drawdown-controls.m-open .controls .seg button{flex:1 1 0;min-height:36px;text-align:center}
+    #drawdown-controls.m-open .controls > div:last-child .ctrl-label{display:none}
+    #drawdown-controls.m-open #btn-csv{width:100%;min-height:40px}
 
     .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 
@@ -234,12 +223,15 @@
       <div class="sub" id="meta">載入中…</div>
     </div>
     <div class="ctrl-fold" id="ctrl-fold">
-      <button type="button" class="ctrl-toggle" id="btn-ctrl-toggle" aria-expanded="false" aria-controls="drawdown-controls">
-        <span class="ctrl-toggle-k">條件</span>
-        <span class="ctrl-toggle-v num" id="ctrl-summary">7% · 收盤價 · 嚴格</span>
-        <span class="ctrl-chev" aria-hidden="true">▾</span>
+      <button type="button" class="m-toggle" id="btn-ctrl-toggle" aria-expanded="false" aria-controls="drawdown-controls">
+        <span class="m-toggle-main">
+          <span class="m-toggle-lbl">條件</span>
+          <span class="m-toggle-sum num" id="ctrl-summary">7% · 收盤價 · 嚴格</span>
+        </span>
+        <span class="m-chev" aria-hidden="true">▾</span>
       </button>
-      <div class="controls" id="drawdown-controls">
+      <div class="m-collapse" id="drawdown-controls">
+        <div class="controls">
         <div>
           <span class="ctrl-label">修正門檻</span>
           <div class="seg" id="seg-threshold" role="group" aria-label="修正門檻">
@@ -268,6 +260,7 @@
         <div>
           <span class="ctrl-label">&nbsp;</span>
           <button class="btn" id="btn-csv">匯出 CSV</button>
+        </div>
         </div>
       </div>
     </div>
