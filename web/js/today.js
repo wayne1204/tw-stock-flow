@@ -83,11 +83,26 @@
   // A secondary figure in a tile's value, in brackets and muted.
   const paren = v => ` <span class="paren">(${v})</span>`;
 
+  let liveQuotes = null;
+  const liveFor = (q, staticDate) => {
+    if(at !== newest || !q || !has(q.price)) return null;
+    if(q.state === 'regular') return q;
+    if(q.date && staticDate && q.date > staticDate) return q;
+    return null;
+  };
+  const liveBadge = q => q
+    ? `<span class="live-bdg${q.state === 'regular' ? '' : ' closed'}">${q.state === 'regular' ? '盤中即時' : '今日'}${q.timeText ? ' ' + esc(q.timeText) : ''}</span>`
+    : '';
+
   function renderTiles(){
     // ── 指數與量能
     const c = latest, pc = prev(c, r=>r.close);
     const chg = c && pc!==null ? c.v - pc : null;
     const chgPct = chg!==null ? chg / pc * 100 : null;
+    const liveTaiex = liveFor(liveQuotes && liveQuotes.taiex, c && c.r.date);
+    const dispClose = liveTaiex ? liveTaiex.price : (c ? c.v : null);
+    const dispChg = liveTaiex ? liveTaiex.change : chg;
+    const dispChgPct = liveTaiex ? liveTaiex.changePct : chgPct;
     const t = lastOf('turnoverYi');
     const avg5 = t && t.i >= 5 ? meanBack(r=>r.turnoverYi, t.i-1, 5) : null;
     let peak = -Infinity, peakAt = null;
@@ -97,19 +112,23 @@
     const tp = lastOf('tpexClose'), ptp = prev(tp, r=>r.tpexClose);
     const tpChg = tp && ptp !== null ? tp.v - ptp : null;
     const tpChgPct = tpChg !== null && ptp ? tpChg / ptp * 100 : null;
+    const liveTpex = liveFor(liveQuotes && liveQuotes.tpex, tp && tp.r.date);
+    const dispTp = liveTpex ? liveTpex.price : (tp ? tp.v : null);
+    const dispTpChg = liveTpex ? liveTpex.change : tpChg;
+    const dispTpChgPct = liveTpex ? liveTpex.changePct : tpChgPct;
     const tpTurn = lastOf('tpexTurnoverYi');
     const tpTile = tp ? (() => {
       const tpTurnLag = tpTurn && tpTurn.r.date !== tp.r.date ? ` (${fd(tpTurn.r.date).slice(5)})` : '';
-      const tpVal = nf(tp.v, 2) + (tpChg !== null
-        ? `<span class="sub-chg ${cls(tpChg)}">${sgn(tpChg, 2)} (${sgn(tpChgPct, 2)}%)</span>` : '');
+      const tpVal = nf(dispTp, 2) + (dispTpChg !== null
+        ? `<span class="sub-chg ${cls(dispTpChg)}">${sgn(dispTpChg, 2)} (${sgn(dispTpChgPct, 2)}%)</span>` : '');
       const tpSub = (tpTurn ? `成交 ${yi(tpTurn.v, 0)}${tpTurnLag} · ` : '') +
-        `<a href="tpex.html">詳細 →</a>` + lag(tp);
-      return tile('櫃買指數 · TPEx', tpVal, tpSub, '', 'kpi-tpex');
+        `<a href="tpex.html">詳細 →</a>` + (liveTpex ? '' : lag(tp));
+      return tile('櫃買指數 · TPEx' + liveBadge(liveTpex), tpVal, tpSub, '', 'kpi-tpex');
     })() : null;
 
     document.getElementById('t-index').innerHTML = [
-      tile('加權指數', c ? nf(c.v,2) : '—',
-        chg===null ? '' : `<span class="${cls(chg)}">${sgn(chg,2)}（${sgn(chgPct,2)}%）</span>`),
+      tile('加權指數' + liveBadge(liveTaiex), has(dispClose) ? nf(dispClose,2) : '—',
+        dispChg===null ? '' : `<span class="${cls(dispChg)}">${sgn(dispChg,2)}（${sgn(dispChgPct,2)}%）</span>`),
       ...(tpTile ? [tpTile] : []),
       tile('成交金額', t ? yi(t.v,0) : '—',
         (avg5 ? `前 5 日均 ${nf(avg5,0)} 億 · <span class="${cls(t.v-avg5)}">${sgn((t.v/avg5-1)*100,1)}%</span>` : '') + lag(t)),
@@ -517,4 +536,39 @@
     drawBreadthChart();
     if(window.USMarket) window.USMarket.redraw();
   });
+
+  // Live price-only polling for TAIEX & TPEx during Taiwan market hours.
+  (function initLiveIndexQuotes(){
+    if(location.protocol === 'file:' || typeof fetch !== 'function') return;
+    let timer = null;
+    let inFlight = false;
+    const clearTimer = () => { if(timer){ clearTimeout(timer); timer = null; } };
+    const schedule = () => {
+      clearTimer();
+      const anyLive = !!(liveQuotes &&
+        ((liveQuotes.taiex && liveQuotes.taiex.state === 'regular') ||
+         (liveQuotes.tpex && liveQuotes.tpex.state === 'regular')));
+      if(!anyLive || document.hidden) return;
+      timer = setTimeout(poll, 15000);
+    };
+    const poll = () => {
+      if(inFlight || document.hidden) return;
+      inFlight = true;
+      fetch('/api/tw-quote?type=index', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if(data && (data.taiex || data.tpex)){
+            liveQuotes = { taiex: data.taiex || null, tpex: data.tpex || null };
+            if(at === newest) renderTiles();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight = false; schedule(); });
+    };
+    document.addEventListener('visibilitychange', () => {
+      if(document.hidden) clearTimer();
+      else poll();
+    });
+    poll();
+  })();
 })();

@@ -785,7 +785,9 @@ module.exports = {
         runScripts: "dangerously", pretendToBeVisual: true,
         url: "http://localhost:3001/index.html",
         beforeParse(win) {
-          win.fetch = () => new Promise(r => { resolveFetch = r; });
+          win.fetch = url => String(url).includes("/api/us-market")
+            ? new Promise(r => { resolveFetch = r; })
+            : Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
         }
       });
       try {

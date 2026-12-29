@@ -40,6 +40,46 @@
   let S = null;                 // the stock in view
   let sel = 0;                  // index of the session being viewed (daily)
   let range = 126, period = '1', kPeriod = 'D';
+  let liveQuote = null, liveQuoteCode = '', liveSeq = 0, liveTimer = null;
+  const clearLiveTimer = () => { if(liveTimer){ clearTimeout(liveTimer); liveTimer = null; } };
+  const activeLiveQuote = lastDate => {
+    if(!S || !isLatest() || !liveQuote || liveQuoteCode !== S.stock.code || !has(liveQuote.price)) return null;
+    if(liveQuote.state === 'regular') return liveQuote;
+    if(liveQuote.date && lastDate && liveQuote.date > lastDate) return liveQuote;
+    return null;
+  };
+  function startLiveQuote(stock){
+    clearLiveTimer();
+    liveSeq++;
+    const seq = liveSeq;
+    liveQuote = null;
+    liveQuoteCode = stock.code;
+    if(location.protocol === 'file:' || typeof fetch !== 'function') return;
+    const ex = stock.exchange === 'TPEx' ? 'TPEx' : 'TWSE';
+    const url = `/api/tw-quote?code=${encodeURIComponent(stock.code)}&exchange=${encodeURIComponent(ex)}`;
+    const poll = () => {
+      if(seq !== liveSeq || document.hidden) return;
+      fetch(url, { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if(seq !== liveSeq || !S || S.stock.code !== stock.code) return;
+          if(data && data.quote && has(data.quote.price)){
+            liveQuote = data.quote;
+            if(isLatest()) renderKpis();
+            if(liveQuote.state === 'regular' && !document.hidden){
+              clearLiveTimer();
+              liveTimer = setTimeout(poll, 15000);
+            }
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden) clearLiveTimer();
+    else if(S && liveQuote && liveQuote.state === 'regular') startLiveQuote(S.stock);
+  });
   // Which 法人 series the flow panel draws. Independent toggles; at least one
   // stays on.
   const instOn = {foreign:true, trust:true, dealer:true, total:true};
@@ -514,6 +554,13 @@
     const lastN = (k, d) => sumOf(R.slice(-d).map(r=>r[k]));
     const chg = has(last.close) && has(prev.close) ? last.close - prev.close : null;
     const pct = has(chg) && prev.close ? chg/prev.close*100 : null;
+    const live = activeLiveQuote(last.date);
+    const dispClose = live ? live.price : last.close;
+    const dispChg = live ? live.change : chg;
+    const dispPct = live ? live.changePct : pct;
+    const liveMeta = live
+      ? `<span class="live-bdg${live.state === 'regular' ? '' : ' closed'}">${live.state === 'regular' ? '盤中即時' : '今日'}${live.timeText ? ' ' + esc(live.timeText) : ''}</span>`
+      : `<span class="kpi-col-meta">${fd(last.date)}</span>`;
     const H = (S.stock.holders||[]).filter(h => h.date <= last.date), h1 = H[H.length-1], h0 = H[H.length-2];
     const hd = (k) => h1 && h0 && has(h1[k]) && has(h0[k]) ? h1[k]-h0[k] : null;
     // Main force runs a day behind the TWSE data on some evenings; quote the
@@ -524,8 +571,8 @@
 
     // The phone's quick bar repeats who and where, as of the same session
     document.getElementById('qbar-name').textContent = `${S.stock.code} ${S.stock.name}`;
-    document.getElementById('qbar-px').innerHTML = `${nf(last.close,2)} ` +
-      `<span class="${cls(chg)}">${sgn(chg,2)} (${sgn(pct,2)}%)</span> · ${fd(last.date).slice(5)}`;
+    document.getElementById('qbar-px').innerHTML = `${nf(dispClose,2)} ` +
+      `<span class="${cls(dispChg)}">${sgn(dispChg,2)} (${sgn(dispPct,2)}%)</span> · ${live ? (live.state === 'regular' ? '即時' : fd(live.date).slice(5)) : fd(last.date).slice(5)}`;
 
     const alertBox = document.getElementById('alert-badges');
     if(alertBox){
@@ -666,9 +713,9 @@
       `<h2 class="sr-only" id="kpis-heading">個股籌碼概況</h2>` +
       `<div class="kpi-grid" id="kpi-ledger">` +
         col('price', '價量與估值',
-          `<span class="kpi-col-meta">${fd(last.date)}</span>`,
-          `<span class="kpi-hero-val price ${cls(chg)}">${nf(last.close, 2)}</span>` +
-          (has(chg) ? `<span class="kpi-hero-delta ${cls(chg)}">${sgn(chg, 2)} (${sgn(pct, 2)}%)</span>` : ''),
+          liveMeta,
+          `<span class="kpi-hero-val price ${cls(dispChg)}">${nf(dispClose, 2)}</span>` +
+          (has(dispChg) ? `<span class="kpi-hero-delta ${cls(dispChg)}">${sgn(dispChg, 2)} (${sgn(dispPct, 2)}%)</span>` : ''),
           [
             ledgerRow('成交量', has(last.volume) ? `${nf(last.volume)} 張` : '—',
               has(avgV) && avgV > 0 ? [`20日均 ${nf(Math.round(avgV))} 張`, has(volRatio) ? `量比 ${volRatio.toFixed(2)}x` : ''] : ['—']),
@@ -1308,6 +1355,7 @@
       trackedBroker = null;
       syncDate();
       renderKpis(); renderChart(); renderBrokers(); renderMops();
+      startLiveQuote(stock);
       if(stock.hasBrokerDaily && !stock.brokerDaily)
         loadBrokers(stock).then(()=>{ if(S && S.stock === stock) renderBrokers(); });
       if(stock.mops === undefined)

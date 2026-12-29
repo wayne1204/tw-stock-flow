@@ -710,6 +710,15 @@
     });
   }
 
+  let liveHeatmap = null;
+  function activeLiveHeatmap() {
+    if (!liveHeatmap || !liveHeatmap.quotes) return null;
+    if (liveHeatmap.state === "regular") return liveHeatmap;
+    const baseDate = (pulse && pulse.date) || "";
+    if (liveHeatmap.date && baseDate && liveHeatmap.date > baseDate) return liveHeatmap;
+    return null;
+  }
+
   function renderHeatmap() {
     const rawSectors = (pulse && Array.isArray(pulse.sectors)) ? pulse.sectors : [];
     const selEl = document.getElementById("heat-sector");
@@ -769,6 +778,8 @@
     const tree = [];
     let stockCount = 0;
     const hasStockLookup = STOCK_MAP.size > 0;
+    const liveH = activeLiveHeatmap();
+    const liveQuotes = liveH ? liveH.quotes : null;
     if (hasStockLookup) {
       for (const sec of sectorsToUse) {
         let stocks = sectorStocksOf(sec);
@@ -782,7 +793,10 @@
             : sizeKey === "value" ? (has(r.value) && r.value > 0 ? r.value : 0)
             : (has(r.cap) && r.cap > 0 ? r.cap : (has(r.value) && r.value > 0 ? r.value : 0));
           if (area <= 0) continue;
-          const cv = r[colorKey];
+          const lq = liveQuotes && liveQuotes[r.code];
+          const closeVal = lq && has(lq[0]) ? lq[0] : r.close;
+          const chgPctVal = lq && has(lq[1]) ? lq[1] : r.chgPct;
+          const cv = colorKey === "chgPct" ? chgPctVal : r[colorKey];
           const { bg, fg } = heatColorOf(cv, colorKey);
           const metricTxt = !has(cv) ? "—"
             : colorKey === "volRatio" ? nf(cv, 2) + "x" : sgn(cv, 2) + "%";
@@ -791,8 +805,8 @@
             code: r.code,
             sector: sec.sector,
             otc: r.otc,
-            close: r.close,
-            chgPct: r.chgPct,
+            close: closeVal,
+            chgPct: chgPctVal,
             ret5: r.ret5,
             ret20: r.ret20,
             volRatio: r.volRatio,
@@ -842,10 +856,14 @@
     const sizeLabel = { cap: "市值", value: "成交值", equal: "等權" }[sizeKey] || "市值";
     const colorLabel = { chgPct: "今日漲跌", ret5: "近 5 日漲跌", ret20: "近 20 日漲跌", volRatio: "量比" }[colorKey] || "今日漲跌";
     if (hintEl) {
-      hintEl.textContent = hasStockLookup
+      const baseHint = hasStockLookup
         ? `面積＝${sizeLabel} · 顏色＝${colorLabel} · ${nf(tree.length)} 產業 / ${nf(stockCount)} 檔` +
           (state.wlCodes ? "（自選篩選中）" : "")
         : `面積＝${sizeLabel} · 顏色＝產業平均漲跌 · ${nf(tree.length)} 產業`;
+      const liveBdg = (liveH && hasStockLookup && colorKey === "chgPct")
+        ? `<span class="live-bdg${liveH.state === "regular" ? "" : " closed"}">${liveH.state === "regular" ? "盤中即時" : "今日"}${liveH.timeText ? " " + esc(liveH.timeText) : ""} · 前 ${nf(liveH.count, 0)} 檔</span>`
+        : "";
+      hintEl.innerHTML = esc(baseHint) + liveBdg;
     }
 
     if (!tree.length) {
@@ -1787,4 +1805,36 @@
     readExtraColors();
     renderActiveTab();
   });
+
+  // 1-minute live batch snapshot for the top market-cap stocks in the heatmap.
+  (function initLiveHeatmapSnapshot() {
+    if (location.protocol === "file:" || typeof fetch !== "function" || STOCK_MAP.size === 0) return;
+    let timer = null;
+    let inFlight = false;
+    const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const schedule = () => {
+      clearTimer();
+      if (!liveHeatmap || liveHeatmap.state !== "regular" || document.hidden) return;
+      timer = setTimeout(poll, 60000);
+    };
+    const poll = () => {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
+      fetch("/api/tw-quote?type=heatmap", { cache: "no-store" })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data && data.quotes && data.count > 0) {
+            liveHeatmap = data;
+            if (state.tab === "heatmap") renderHeatmap();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight = false; schedule(); });
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) clearTimer();
+      else if (liveHeatmap && liveHeatmap.state === "regular") poll();
+    });
+    poll();
+  })();
 })();

@@ -386,6 +386,11 @@ a.pulse-item:hover{border-color:var(--ink-4);background:var(--row-hover)}
 .status-bdg.warn-dispose,.status-bdg.notice{background:var(--notice-bg);color:var(--notice-ink);border-color:var(--notice-line)}
 .status-bdg.exit-soon{background:var(--tag2-bg);color:var(--tag2-ink);border-color:var(--tag2-line)}
 .status-bdg.pre-collect{background:var(--tag-bg);color:var(--tag-ink);border-color:var(--tag-line)}
+.live-bdg{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;padding:0 6px;
+  border-radius:999px;line-height:1.4;white-space:nowrap;margin-left:6px;vertical-align:middle;
+  background:var(--tag2-bg);color:var(--tag2-ink);border:1px solid var(--tag2-line)}
+.live-bdg::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--tag2-ink);flex:0 0 auto}
+.live-bdg.closed::before{display:none}
 .kpi .v.warn-val{color:var(--notice-ink)}
 .kpi .v.punish-val{color:var(--punish-ink)}
 
