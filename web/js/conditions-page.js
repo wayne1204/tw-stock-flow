@@ -32,6 +32,30 @@
   }
 
   const { COLORS, CHART_FONT, chartTooltip, has, nf, sgn, pct, cls, esc, fd, updatedAt, initTheme, staleNote, scrollOpts, stockUrl } = window.TWF;
+  const TIER_KEYS = ['all', 'large', 'mid', 'small', 'micro'];
+  const tierIdxToKey = idx => (window.TWF && typeof window.TWF.tierIdxToKey === 'function')
+    ? window.TWF.tierIdxToKey(idx) : (TIER_KEYS[idx] || 'all');
+  const buildScreenerBridgeHash = opts => (window.TWF && typeof window.TWF.buildScreenerBridgeHash === 'function')
+    ? window.TWF.buildScreenerBridgeHash(opts)
+    : ('codes=' + (opts.codes || []).map(c => encodeURIComponent(c)).join(',') + '&from=bt' +
+       (opts.states ? '&c=' + opts.states.join('.') : '') +
+       (opts.label ? '&label=' + encodeURIComponent(opts.label) : '') +
+       (opts.size && opts.size !== 'all' ? '&size=' + encodeURIComponent(opts.size) : '') +
+       (opts.onlyNew ? '&onlyNew=1' : ''));
+  const parseBacktestBridgeHash = raw => (window.TWF && typeof window.TWF.parseBacktestBridgeHash === 'function')
+    ? window.TWF.parseBacktestBridgeHash(raw)
+    : (() => {
+        const h = String(raw || '').replace(/^#/, '');
+        if(!/(?:^|&)from=sc(?:&|$)/.test(h)) return null;
+        const get = k => {
+          const m = new RegExp(`(?:^|&)${k}=([^&]*)`).exec(h);
+          if(!m) return '';
+          try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+        };
+        return { from: 'sc', label: get('label'), back: get('back') };
+      })();
+  const ARROW_RIGHT_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg>';
+  const ARROW_LEFT_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8h-9M7.5 4l-4 4 4 4"/></svg>';
   // The table in use: one look-back window's cells and baselines. Ranges
   // without inline cells (the built page) come from their own file.
   const RANGES = D.ranges && D.ranges.length ? D.ranges
@@ -97,6 +121,7 @@
 
   // ── state & URL (#c=1.1.0.0.0&r=5y, shareable) ─────────
   let st = null;
+  let inboundRecipe = parseBacktestBridgeHash(location.hash);
   const todayOpt = { onlyNew: false, sort: 'new' };
   const rankOpt = { h: HS.includes(20) ? 20 : HS[0], side: 'all', showAll: false, sort: 't', dir: -1 };
   const fromHash = () => {
@@ -208,6 +233,10 @@
   const mCondBtn = document.getElementById('btn-cond-ctl');
   const mCondSum = document.getElementById('cond-ctl-summary');
   const mCondBadge = document.getElementById('cond-ctl-badge');
+  const drawerBtn = document.getElementById('btn-cond-drawer');
+  const drawerBadge = document.getElementById('cond-drawer-badge');
+  const drawerRow = document.getElementById('cond-drawer-row');
+  const recipeBar = document.getElementById('cond-recipe-bar');
   if(mCondBtn && ctl){
     mCondBtn.addEventListener('click', () => {
       const open = mCondBtn.getAttribute('aria-expanded') !== 'true';
@@ -215,7 +244,58 @@
       ctl.classList.toggle('m-open', open);
     });
   }
+  function setDesktopDrawerOpen(open){
+    if(!drawerBtn || !drawerRow) return;
+    drawerBtn.setAttribute('aria-expanded', String(open));
+    drawerRow.classList.toggle('d-open', open);
+  }
+  if(drawerBtn && drawerRow){
+    drawerBtn.addEventListener('click', () => {
+      setDesktopDrawerOpen(drawerBtn.getAttribute('aria-expanded') !== 'true');
+    });
+    drawerRow.addEventListener('keydown', ev => {
+      if(ev.key === 'Escape' && drawerBtn.getAttribute('aria-expanded') === 'true'){
+        setDesktopDrawerOpen(false);
+        drawerBtn.focus({ preventScroll: true });
+      }
+    });
+  }
+  function updateDrawerBadge(){
+    if(!drawerBtn || !drawerBadge) return;
+    const chipCount = st.filter((s, d) => d !== SZ && s > 0).length;
+    drawerBadge.textContent = String(chipCount);
+    drawerBadge.hidden = chipCount === 0;
+    drawerBtn.classList.toggle('has-active', chipCount > 0);
+  }
+  function drawRecipeBar(){
+    if(!recipeBar) return;
+    if(!inboundRecipe){
+      recipeBar.hidden = true;
+      recipeBar.innerHTML = '';
+      return;
+    }
+    const lbl = inboundRecipe.label || chipLabel(st) || labelOf(st);
+    const backHref = 'screener.html' + (inboundRecipe.back ? '#' + encodeURIComponent(inboundRecipe.back).replace(/%3D/gi, '=').replace(/%26/gi, '&').replace(/%2C/gi, ',') : '');
+    recipeBar.hidden = false;
+    recipeBar.innerHTML =
+      '<span class="recipe-tag">來自籌碼排行</span>' +
+      `<span class="recipe-label">已套用「${esc(lbl)}」</span>` +
+      '<span class="recipe-note">已對應至回測標準門檻</span>' +
+      '<span class="recipe-actions">' +
+        `<a class="recipe-link" href="${esc(backHref)}">${ARROW_LEFT_SVG}<span>返回籌碼排行</span></a>` +
+        '<button type="button" class="recipe-clear" data-recipe-dismiss="1">關閉</button>' +
+      '</span>';
+  }
+  if(recipeBar){
+    recipeBar.addEventListener('click', ev => {
+      if(!ev.target.closest('[data-recipe-dismiss]')) return;
+      inboundRecipe = null;
+      drawRecipeBar();
+      (drawerBtn || mCondBtn || document.querySelector('#cond-presets button'))?.focus({ preventScroll: true });
+    });
+  }
   function updateMobileCondSummary(){
+    updateDrawerBadge();
     if(!mCondBtn) return;
     const count = st.filter(s => s > 0).length + (stock.code ? 1 : 0);
     if(mCondSum){
@@ -236,12 +316,14 @@
       `</div></div>`;
   };
   const dimsOf = weekly => DIMS.map((_, i) => i).filter(i => i !== SZ && DIMS[i].weekly === weekly).map(dimHtml).join('');
-  if(SZ >= 0) ctl.querySelector('.f-set').insertAdjacentHTML('beforeend', dimHtml(SZ));
+  const scopeBox = document.getElementById('cond-scope') || ctl.querySelector('.f-set');
+  if(SZ >= 0 && scopeBox) scopeBox.insertAdjacentHTML('afterbegin', dimHtml(SZ));
   document.getElementById('cond-daily').innerHTML = dimsOf(false);
   document.getElementById('cond-weekly').innerHTML = dimsOf(true);
   ctl.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if(!b) return;
     const g = b.closest('[data-dim]'); if(!g) return;   // the stock and preset buttons have their own
+    inboundRecipe = null;
     st[+g.dataset.dim] = +b.dataset.v;
     apply();
   });
@@ -250,6 +332,7 @@
     '<button type="button" class="chip ghost" data-i="clear">清除條件</button>';
   pre.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if(!b) return;
+    inboundRecipe = null;
     st = fromObj(b.dataset.i === 'clear' ? {} : PRESETS[+b.dataset.i][1]);
     apply();
   });
@@ -445,6 +528,7 @@
   let shown = null;                      // [cell, base] on screen, for a chart that comes later
   function render(){
     updateMobileCondSummary();
+    drawRecipeBar();
     const seq = ++renderSeq;
     const bodyEl = document.getElementById('cond-body'), emptyEl = document.getElementById('cond-empty');
     if(!ready()){
@@ -609,7 +693,17 @@
     });
     if(scLink){
       scLink.hidden = !hits.length;
-      if(hits.length) scLink.href = 'screener.html#codes=' + hits.map(r => encodeURIComponent(r.code)).join(',');
+      if(hits.length){
+        const bridgeHash = buildScreenerBridgeHash({
+          codes: hits.map(r => r.code),
+          states: st,
+          label: chipLabel(st) || labelOf(st),
+          size: tierIdxToKey(tierOf(st)),
+          onlyNew: todayOpt.onlyNew
+        });
+        scLink.href = 'screener.html#' + bridgeHash;
+        scLink.innerHTML = `<span>帶條件在籌碼排行檢視（${nf(hits.length)} 檔）</span>${ARROW_RIGHT_SVG}`;
+      }
     }
     const SHOW = 80;
     const bar = allHits.length
@@ -728,6 +822,7 @@
     const th = ev.target.closest('th[data-rsort]');
     if(th){ rankSort(th); return; }
     const tr = ev.target.closest('tr[data-id]'); if(!tr) return;
+    inboundRecipe = null;
     st = statesOf(+tr.dataset.id);
     apply();
     document.getElementById('cond').scrollIntoView(scrollOpts({block:'start'}));
@@ -752,10 +847,13 @@
 
   window.addEventListener('hashchange', () => {
     const s = fromHash(), r = rangeFromHash() || RANGES[0].key, code = stockFromHash();
+    const nextRecipe = parseBacktestBridgeHash(location.hash);
+    if(nextRecipe) inboundRecipe = nextRecipe;
+    else if(s) inboundRecipe = null;
     if(s) st = s;
     if(code !== stock.code) setStock(code);
     if(r !== range || rangeBusy) setRange(r);
-    if(r === range && s) apply();
+    if(r === range && (s || nextRecipe)) apply();
   });
   window.addEventListener('resize', () => { if(chart) chart.resize(); });
   initTheme(document.getElementById('btn-theme'), () => { if(!document.getElementById('cond-body').hidden) render(); });

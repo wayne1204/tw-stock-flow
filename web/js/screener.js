@@ -17,7 +17,10 @@
     return;
   }
 
-  const { has, nf, sgn, cls, fd, updatedAt, esc, segHandler, initTheme, staleNote, stockUrl, TIERS, capRanks } = window.TWF;
+  const { has, nf, sgn, cls, fd, updatedAt, esc, segHandler, initTheme, staleNote, stockUrl, TIERS, capRanks,
+          parseScreenerBridgeHash, screenerToBacktest } = window.TWF;
+  const ARROW_R_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg>';
+  const ARROW_L_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8h-9M7.5 4l-4 4 4 4"/></svg>';
 
   // Rows arrive as arrays under a shared header; name the fields once.
   const ROWS = D.rows.map(a => {
@@ -47,7 +50,7 @@
 
   const UNIT_KEY = 'atlas-screener-unit';
   const state = { unit: 'lots', market: 'all', type: 'stock', size: 'all', sector: 'all', minValue: 0.5, q: '',
-                  preset: null, key: null, dir: -1, shown: 100, extras: new Set(), codes: null, watchlistCodes: null };
+                  preset: null, key: null, dir: -1, shown: 100, extras: new Set(), codes: null, recipe: null, watchlistCodes: null };
   let savedMinValue = null;
   const PAGE = 100;
 
@@ -219,10 +222,13 @@
   // ── Filter + sort ─────────────────────────────────────────
   const query = () => state.q.trim().toUpperCase();
   const xfilterBox = document.getElementById('xfilters');
+  const recipeBar = document.getElementById('recipe-bar');
+  const bridgeLink = document.getElementById('bt-bridge-link');
   function renderExtraFilters(){
-    const hasAny = state.extras.size > 0 || !!state.codes || state.sector !== 'all';
+    const showCodesChip = !!state.codes && !state.recipe;
+    const hasAny = state.extras.size > 0 || showCodesChip || state.sector !== 'all';
     xfilterBox.innerHTML =
-      (state.codes ? `<button type="button" class="chip codes" data-clear-codes="1">限定名單 ${nf(state.codes.size)} 檔 ✕</button>` : '') +
+      (showCodesChip ? `<button type="button" class="chip codes" data-clear-codes="1">限定名單 ${nf(state.codes.size)} 檔 ✕</button>` : '') +
       EXTRA_FILTERS.map(f =>
         `<button type="button" class="chip" data-xf="${f.id}" aria-pressed="${state.extras.has(f.id)}">${f.label}</button>`).join('') +
       (hasAny ? '<button type="button" class="chip ghost" data-xf-clear="1">清除進階</button>' : '');
@@ -237,20 +243,43 @@
     }
     if(e.target.closest('[data-clear-codes]')){
       state.codes = null;
+      state.recipe = null;
       history.replaceState(null, '', state.preset ? '#' + state.preset : location.pathname + location.search);
       refilter();
       return;
     }
     if(e.target.closest('[data-xf-clear]')){
       state.extras.clear();
-      state.codes = null;
+      if(!state.recipe) state.codes = null;
       state.sector = 'all';
       const secEl = document.getElementById('f-sector');
       if(secEl) secEl.value = 'all';
-      history.replaceState(null, '', state.preset ? '#' + state.preset : location.pathname + location.search);
+      if(!state.recipe){
+        history.replaceState(null, '', state.preset ? '#' + state.preset : location.pathname + location.search);
+      }
       refilter();
     }
   });
+  function clearRecipe(){
+    state.codes = null;
+    state.recipe = null;
+    state.extras.clear();
+    savedMinValue = null;
+    Object.assign(state, { market: 'all', type: 'stock', size: 'all', sector: 'all', minValue: 0.5, shown: PAGE });
+    const secEl = document.getElementById('f-sector');
+    if(secEl) secEl.value = 'all';
+    const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    press('seg-market', 'all'); press('seg-type', 'stock'); press('seg-size', 'all'); press('seg-value', '0.5');
+    history.replaceState(null, '', location.pathname + location.search);
+    applyPreset(DEFAULT_PRESET, false);
+    (document.querySelector('#presets button[data-preset][aria-pressed="true"]') || document.getElementById('q'))?.focus({ preventScroll: true });
+  }
+  if(recipeBar){
+    recipeBar.addEventListener('click', e => {
+      if(e.target.closest('[data-clear-recipe]')) clearRecipe();
+    });
+  }
 
   // A typed code or name is looked up across stocks and ETFs alike: the 類型
   // switch would otherwise hide 0050 behind its default of 股票. A match with
@@ -304,6 +333,13 @@
     xfToggleBtn.addEventListener('click', () => {
       setDesktopXfiltersOpen(xfToggleBtn.getAttribute('aria-expanded') !== 'true');
     });
+    mXfiltersRow.addEventListener('keydown', e => {
+      if(e.key === 'Escape' && mXfiltersRow.classList.contains('d-open')){
+        e.preventDefault();
+        setDesktopXfiltersOpen(false);
+        xfToggleBtn.focus({ preventScroll: true });
+      }
+    });
   }
 
   if(mFilterBtn && mFilterPanel){
@@ -316,7 +352,7 @@
   }
 
   function updateFilterBadges(){
-    const xfActive = state.extras.size + (state.codes ? 1 : 0);
+    const xfActive = state.extras.size + (state.codes && !state.recipe ? 1 : 0);
     if(xfToggleBtn && xfBadge){
       xfBadge.textContent = String(xfActive);
       xfBadge.hidden = xfActive === 0;
@@ -351,11 +387,63 @@
     return `<td class="${k}${c.edge ? ' edge' : ''}${c.key === state.key ? ' sorted' : ''}${c.text ? ' txt' : ''}">${has(v) ? c.fmt(v, r) : '—'}</td>`;
   }
 
+  function renderRecipeBar(filteredCount){
+    if(!recipeBar) return;
+    if(!state.recipe || !state.codes){
+      recipeBar.hidden = true;
+      recipeBar.innerHTML = '';
+      return;
+    }
+    const tierObj = state.size !== 'all' ? TIERS.find(t => t.key === state.size) : null;
+    const parts = [
+      `「${esc(state.recipe.label || '回測條件')}」`,
+      state.recipe.onlyNew ? '僅新符合' : '',
+      tierObj ? esc(tierObj.label) : ''
+    ].filter(Boolean);
+    const backHref = 'backtest.html' + (state.recipe.c ? '#c=' + encodeURIComponent(state.recipe.c) : '');
+    recipeBar.innerHTML =
+      '<span class="recipe-tag">來自全市場回測</span>' +
+      `<span class="recipe-label">${parts.join(' · ')}</span>` +
+      `<span class="recipe-note num">原 ${nf(state.recipe.totalCodes)} 檔，目前篩選後 ${nf(filteredCount)} 檔</span>` +
+      '<span class="recipe-actions">' +
+        `<a class="recipe-link" href="${backHref}">${ARROW_L_SVG}<span>返回回測</span></a>` +
+        '<button type="button" class="recipe-clear" data-clear-recipe="1">清除條件配方</button>' +
+      '</span>';
+    recipeBar.hidden = false;
+  }
+
+  function renderBridgeLink(){
+    if(!bridgeLink) return;
+    if(state.recipe || typeof screenerToBacktest !== 'function'){
+      bridgeLink.hidden = true;
+      bridgeLink.removeAttribute('href');
+      return;
+    }
+    const m = screenerToBacktest({
+      preset: state.preset,
+      extras: state.extras,
+      size: state.size,
+      type: state.type,
+      backHash: state.preset || ''
+    });
+    if(!m){
+      bridgeLink.hidden = true;
+      bridgeLink.removeAttribute('href');
+      return;
+    }
+    bridgeLink.href = 'backtest.html#' + m.hash;
+    bridgeLink.title = '前往全市場回測檢視此條件組合的 5/20/60 日歷史勝率與超額報酬（依回測標準門檻計算）';
+    bridgeLink.innerHTML = `<span>查看「${esc(m.label)}」歷史回測</span>${ARROW_R_SVG}`;
+    bridgeLink.hidden = false;
+  }
+
   function render(){
     renderExtraFilters();
     updateFilterBadges();
     renderHead();
     const rows = visibleRows();
+    renderRecipeBar(rows.length);
+    renderBridgeLink();
     const shown = rows.slice(0, state.shown);
     tbody.innerHTML = shown.length ? shown.map((r, i) => {
       const noticeTxt = has(r.notice) ? '注意' + (Number(r.notice) > 1 ? '×' + nf(Number(r.notice)) : '') : '';
@@ -435,6 +523,7 @@
   function revealMatches(){
     state.extras.clear();
     state.codes = null;
+    state.recipe = null;
     savedMinValue = null;
     if(state.watchlistCodes) clearWatchlistFilter();
     Object.assign(state, { preset: null, market: 'all', size: 'all', sector: 'all', minValue: 0, shown: PAGE });
@@ -509,17 +598,27 @@
     if(persist){ try { localStorage.setItem(UNIT_KEY, u); } catch {} }
   }
   function applyCodes(raw){
-    const list = raw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    const parsed = typeof parseScreenerBridgeHash === 'function'
+      ? parseScreenerBridgeHash(raw.startsWith('codes=') ? raw : 'codes=' + raw)
+      : null;
+    const list = parsed ? parsed.codes : raw.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
     if(!list.length) return false;
     state.codes = new Set(list);
     savedMinValue = null;
-    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: 'all', size: 'all', sector: 'all', minValue: 0, shown: PAGE });
+    const isBt = !!(parsed && parsed.from === 'bt');
+    const nextSize = isBt ? (parsed.size || 'all') : 'all';
+    const nextType = isBt ? 'stock' : 'all';
+    state.recipe = isBt
+      ? { from: 'bt', c: parsed.c, label: parsed.label, size: nextSize, onlyNew: parsed.onlyNew, totalCodes: list.length }
+      : null;
+    if(isBt) state.extras.clear();
+    Object.assign(state, { preset: null, key: 'chgPct', dir: -1, market: 'all', type: nextType, size: nextSize, sector: 'all', minValue: 0, shown: PAGE });
     const secEl = document.getElementById('f-sector');
     if(secEl) secEl.value = 'all';
     const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.v === v)));
-    press('seg-market', 'all'); press('seg-type', 'all'); press('seg-size', 'all'); press('seg-value', '0');
-    setDesktopXfiltersOpen(true);
+    press('seg-market', 'all'); press('seg-type', nextType); press('seg-size', nextSize); press('seg-value', '0');
+    setDesktopXfiltersOpen(!isBt);
     render();
     return true;
   }
@@ -539,7 +638,7 @@
         b.setAttribute('aria-pressed', String(+b.dataset.v === state.minValue)));
     }
     // The choice goes in the URL so a ranking can be bookmarked or shared.
-    if(remember) history.replaceState(null, '', '#' + id);
+    if(remember && !state.recipe) history.replaceState(null, '', '#' + id);
     render();
     revealSorted();
   }
@@ -557,7 +656,7 @@
     if(state.key === key && !state.preset) state.dir = -state.dir;
     else Object.assign(state, { key, dir: -1 });
     state.preset = null; state.shown = PAGE;
-    history.replaceState(null, '', location.pathname + location.search);
+    if(!state.recipe) history.replaceState(null, '', location.pathname + location.search);
     render();
     revealSorted();
     if(wasInHead) thead.querySelector(`th[data-key="${key}"] button`)?.focus({ preventScroll: true });
@@ -630,6 +729,7 @@
     sectorSel.value = name;
     state.preset = null;
     state.codes = null;
+    state.recipe = null;
     state.key = 'chgPct'; state.dir = -1;
     state.minValue = 0; state.shown = PAGE;
     document.querySelectorAll('#seg-value button').forEach(b =>
@@ -640,14 +740,14 @@
   }
 
   function applyHash(raw){
-    if(raw.startsWith('codes=')) return applyCodes(raw.slice(6));
+    if(raw.startsWith('codes=')) return applyCodes(raw);
     if(raw.startsWith('sector=')) return applySector(raw.slice(7));
     if(PRESET[raw]){ applyPreset(raw, false); return true; }
     return false;
   }
   window.addEventListener('hashchange', () => {
     const h = location.hash.slice(1);
-    if(h.startsWith('codes=')) applyCodes(h.slice(6));
+    if(h.startsWith('codes=')) applyCodes(h);
     else if(h.startsWith('sector=')) applySector(h.slice(7));
     else if(PRESET[h] && h !== state.preset) applyPreset(h, false);
   });

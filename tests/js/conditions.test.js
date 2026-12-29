@@ -260,5 +260,181 @@ module.exports = {
       const SUSP = { ...DL, delisted: false };
       t.eq("explicit delisted=false prevents premature delisting settlement", Core.prepare(SUSP, calIx, null).fwd[1][60], null);
     }
+
+    // ── A1 desktop drawer & B3 outbound/inbound bridge on backtest.html ──
+    let hasJsdom = false;
+    try { require.resolve("jsdom"); require.resolve("echarts/dist/echarts.min.js"); hasJsdom = true; }
+    catch { hasJsdom = false; }
+    if (hasJsdom) {
+      const { JSDOM, VirtualConsole } = require("jsdom");
+      const { read, inlinePage } = require("./page.js");
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const sizes = DIMS.map(d => d.states.length);
+      const total = sizes.reduce((a, b) => a * b, 1);
+      const stat = (n, up, mean, ex, tVal) => ({
+        n, up, mean, ex, t: tVal, exUp: 0.55,
+        q: [-0.04, -0.01, 0.01, 0.03, 0.07],
+        years: [["2024", n, up, ex]]
+      });
+      const mkCell = (events, up, ex, tVal) => ({
+        events,
+        span: ["2024-01-02", "2024-12-20"],
+        h: [stat(events, up, ex + 0.005, ex, tVal), stat(events, up, ex + 0.01, ex, tVal), stat(events, up, ex + 0.015, ex, tVal)]
+      });
+      const cells = new Array(total).fill(null);
+      for (let sz = 0; sz < 5; sz++) cells[cellId([0, 0, 0, 0, 0, 0, sz])] = mkCell(1000, 0.48, 0, null);
+      cells[cellId([1, 1, 0, 0, 0, 0, 0])] = mkCell(420, 0.56, 0.018, 3.4);
+      cells[cellId([1, 1, 0, 0, 0, 0, 1])] = mkCell(120, 0.58, 0.021, 3.1);
+      cells[cellId([4, 0, 0, 0, 0, 0, 2])] = mkCell(180, 0.57, 0.019, 3.2);
+      const weeklyBase = mkCell(400, 0.49, 0, null);
+      const btData = {
+        generatedAt: "2026-12-20T20:00:00",
+        stocks: 40,
+        span: ["2024-01-02", "2024-12-20"],
+        conditions: {
+          dims: DIMS.map(d => ({ key: d.key, label: d.label, weekly: !!d.weekly,
+            states: d.states.map(s => ({ label: s.label, def: s.def })) })),
+          horizons: [5, 20, 60],
+          span: ["2024-01-02", "2024-12-20"],
+          ranges: [{ key: "all", label: "全部", span: ["2024-01-02", "2024-12-20"] }],
+          rules: { minTurnover: 2e7, minPrice: 10, sizeTiers: [50, 150, 450] },
+          cells,
+          weeklyBase,
+          weeklyBases: [weeklyBase, weeklyBase, weeklyBase, weeklyBase, weeklyBase],
+          lastWeek: "2024-12-20",
+          today: [
+            { code: "2330", name: "台積電", close: 1065, ret5: 0.044, m: [1 << 1, 1 << 1, 0, 0, 1 << 1], pm: [0, 0, 0, 0, 1 << 1], w: null, wm: null, pw: null, pwm: null },
+            { code: "2317", name: "鴻海", close: 198.5, ret5: 0.056, m: [1 << 1, 1 << 1, 0, 0, 1 << 1], pm: [1 << 1, 1 << 1, 0, 0, 1 << 1], w: null, wm: null, pw: null, pwm: null },
+            { code: "3017", name: "奇鋐", close: 648, ret5: 0.089, m: [1 << 4, 0, 0, 0, 1 << 2], pm: [0, 0, 0, 0, 1 << 2], w: null, wm: null, pw: null, pwm: null }
+          ]
+        }
+      };
+      const STUB = `<script>
+        HTMLCanvasElement.prototype.getContext = function(){
+          const noop = function(){ return this; };
+          return new Proxy({ measureText: s => ({ width: String(s).length * 6.6 }),
+            canvas:{width:300,height:150} }, { get:(o,k)=> k in o ? o[k] : noop });
+        };
+        ['clientWidth','offsetWidth'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return 1200;}}));
+        ['clientHeight','offsetHeight'].forEach(k=>Object.defineProperty(HTMLElement.prototype,k,{get(){return 400;}}));
+        Element.prototype.scrollIntoView = function(){};
+      </script>`;
+      const buildBtHtml = () => inlinePage(read("backtest.html").replace("<title>", STUB + "<title>"),
+        { "data/market-backtest.js": `window.MARKET_BACKTEST=${JSON.stringify(btData)};` });
+
+      // 1) A1 collapsible desktop drawer + B3 outbound bridge link
+      const vc1 = new VirtualConsole();
+      const dom1 = new JSDOM(buildBtHtml(), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc1,
+        url: "http://localhost/backtest.html"
+      });
+      try {
+        await sleep(100);
+        const doc = dom1.window.document;
+        const dBtn = doc.getElementById("btn-cond-drawer");
+        const dBadge = doc.getElementById("cond-drawer-badge");
+        const dRow = doc.getElementById("cond-drawer-row");
+        t.eq("A1 backtest drawer: starts collapsed with 2 active chip conditions on badge",
+          [dBtn.getAttribute("aria-expanded"), dBtn.getAttribute("aria-controls"),
+           dRow.classList.contains("d-open"), dBadge.hidden, dBadge.textContent, dBtn.classList.contains("has-active")],
+          ["false", "cond-drawer-row", false, false, "2", true]);
+
+        dBtn.click();
+        t.eq("A1 backtest drawer: clicking toggle expands #cond-drawer-row via .d-open",
+          [dBtn.getAttribute("aria-expanded"), dRow.classList.contains("d-open")],
+          ["true", true]);
+
+        const insideBtn = dRow.querySelector("button");
+        insideBtn.focus();
+        dRow.dispatchEvent(new dom1.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        t.eq("A1 backtest drawer: Escape collapses drawer and restores focus to #btn-cond-drawer",
+          [dBtn.getAttribute("aria-expanded"), dRow.classList.contains("d-open"), doc.activeElement === dBtn],
+          ["false", false, true]);
+
+        // B3 Outbound link: includes codes, from=bt, c, label, and size when tier selected
+        const scLink = doc.getElementById("cond-screener-link");
+        const hrefAll = scLink.getAttribute("href");
+        t.ok("B3 outbound: #cond-screener-link uses .bridge-link and starts with screener.html#codes=",
+          !scLink.hidden && scLink.classList.contains("bridge-link") &&
+          hrefAll.startsWith("screener.html#codes=2330,2317") &&
+          hrefAll.includes("&from=bt") && hrefAll.includes("&c=1.1.0.0.0.0.0") && hrefAll.includes("&label="),
+          hrefAll);
+        t.ok("B3 outbound: link text names matched stock count", scLink.textContent.includes("2 檔"), scLink.textContent);
+
+        // Select large tier + toggle onlyNew -> bridge link reflects size=large & onlyNew=1 & 1 stock
+        doc.querySelector('#cond-ctl [data-dim="6"] button[data-v="1"]').click();
+        doc.querySelector("#cond-today [data-only-new]").click();
+        const hrefNew = scLink.getAttribute("href");
+        t.ok("B3 outbound: carries size=large and onlyNew=1 when tier and 新符合 are active",
+          hrefNew.startsWith("screener.html#codes=2330&") &&
+          hrefNew.includes("&size=large") && hrefNew.includes("&onlyNew=1"),
+          hrefNew);
+
+        // Clearing chip conditions hides drawer badge even while size tier remains set
+        doc.querySelector('#cond-presets button[data-i="clear"]').click();
+        t.eq("A1 backtest drawer: clearing chip conditions hides drawer badge (size tier is scope)",
+          [dBadge.hidden, dBtn.classList.contains("has-active")],
+          [true, false]);
+      } finally { dom1.window.close(); }
+
+      // 2) B3 Inbound (Screener -> Backtest) recipe bar
+      const vc2 = new VirtualConsole();
+      const dom2 = new JSDOM(buildBtHtml(), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc2,
+        url: "http://localhost/backtest.html#c=4.0.0.0.0.0.2&from=sc&label=%E6%8A%95%E4%BF%A1%E9%80%A3%E8%B2%B7&back=t-buy"
+      });
+      try {
+        await sleep(100);
+        const doc = dom2.window.document;
+        const bar = doc.getElementById("cond-recipe-bar");
+        const backLink = bar.querySelector(".recipe-link");
+        t.ok("B3 inbound: #cond-recipe-bar shows applied screener label, threshold note, and return link",
+          !bar.hidden && bar.textContent.includes("來自籌碼排行") &&
+          bar.textContent.includes("投信連買") && bar.textContent.includes("回測標準門檻") &&
+          backLink && backLink.getAttribute("href") === "screener.html#t-buy",
+          bar.innerHTML);
+        t.eq("B3 inbound: backtest title applies transferred condition + size tier",
+          doc.getElementById("cond-title").textContent, "中型股 · 投信連買 ≥ 5 日");
+
+        bar.querySelector("[data-recipe-dismiss]").click();
+        t.eq("B3 inbound: clicking dismiss hides #cond-recipe-bar", bar.hidden, true);
+      } finally { dom2.window.close(); }
+
+      // 3) Regression: stale B3 recipe banner clears on preset / dim / rank-row changes, stays on range switch
+      const vc3 = new VirtualConsole();
+      const btData2 = JSON.parse(JSON.stringify(btData));
+      btData2.conditions.ranges = [
+        { key: "all", label: "全部", span: ["2024-01-02", "2024-12-20"], cells, weeklyBase, weeklyBases: btData.conditions.weeklyBases },
+        { key: "3y", label: "近 3 年", span: ["2024-01-02", "2024-12-20"], cells, weeklyBase, weeklyBases: btData.conditions.weeklyBases }
+      ];
+      const buildBtHtml2 = () => inlinePage(read("backtest.html").replace("<title>", STUB + "<title>"),
+        { "data/market-backtest.js": `window.MARKET_BACKTEST=${JSON.stringify(btData2)};` });
+      const inboundUrl = "http://localhost/backtest.html#c=4.0.0.0.0.0.2&from=sc&label=%E6%8A%95%E4%BF%A1%E9%80%A3%E8%B2%B7&back=t-buy";
+
+      const dom3 = new JSDOM(buildBtHtml2(), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc3, url: inboundUrl
+      });
+      try {
+        await sleep(100);
+        const doc = dom3.window.document;
+        const bar = doc.getElementById("cond-recipe-bar");
+        t.eq("B3 inbound regression: recipe bar starts visible", bar.hidden, false);
+        doc.querySelector('#range-seg button[data-range="3y"]').click();
+        t.eq("B3 inbound regression: switching look-back range preserves #cond-recipe-bar", bar.hidden, false);
+        doc.querySelector('#cond-presets button[data-i="0"]').click();
+        t.eq("B3 inbound regression: clicking another preset clears stale #cond-recipe-bar", bar.hidden, true);
+      } finally { dom3.window.close(); }
+
+      const dom4 = new JSDOM(buildBtHtml2(), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: new VirtualConsole(), url: inboundUrl
+      });
+      try {
+        await sleep(100);
+        const doc = dom4.window.document;
+        const bar = doc.getElementById("cond-recipe-bar");
+        doc.querySelector('#cond-ctl [data-dim="1"] button[data-v="1"]').click();
+        t.eq("B3 inbound regression: clicking a condition dimension clears stale #cond-recipe-bar", bar.hidden, true);
+      } finally { dom4.window.close(); }
+    }
   }
 };

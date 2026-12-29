@@ -455,5 +455,153 @@ module.exports = {
 
       t.eq("[R1-R5] zero errors", errors, []);
     } finally { window.close(); }
+
+    // ── B3: Condition Recipe Bar (Backtest → Screener) & Bridge Link (Screener → Backtest) ──
+    const B3_COLS = [...COLS, "cap", "sector"];
+    const b3Row = over => {
+      const base = {
+        code: "1000", name: "股", otc: 0, tracked: 0, close: 100, chgPct: 1, volume: 10000, avgVol20: 10000,
+        ret5: 0, ret20: 0, ma20Pct: 0, f1: 10, f5: 100, f20: 200, fStreak: 2, t1: 10, t5: 80, t20: 160, tStreak: 6,
+        d1: 0, d5: 0, m1: 0, m5: 0, mBal: 500, mChg5Pct: -6, mRatio: 160, mf1: null, mf5: null,
+        hDate: "2026-11-13", hChgPct: -2, big400Pct: 50, big400Chg: 0.5, totalLots: 100000,
+        pe: 18, pb: 2, yield: 3, notice: null, punish: null, punishEnd: null, cap: 500, sector: "半導體業",
+        ...over
+      };
+      return B3_COLS.map(c => base[c]);
+    };
+    // 55 stocks so capRanks assigns 1..50 => 'large', 51..55 => 'mid'
+    const b3Rows = [
+      ...Array.from({ length: 50 }, (_, i) => b3Row({
+        code: String(3001 + i), name: `大型${i + 1}`, cap: 10000 - i * 100,
+        sector: i % 2 === 0 ? "半導體業" : "電腦及週邊",
+        pe: i < 2 ? 12 : 22,
+        punish: i === 1 ? 5 : null,
+        otc: i === 2 ? 1 : 0
+      })),
+      b3Row({ code: "4001", name: "中型甲", cap: 400, sector: "半導體業", pe: 11, punish: null, otc: 0 }),
+      b3Row({ code: "4002", name: "中型乙", cap: 350, sector: "航運業",   pe: 13, punish: 5,    otc: 0 }),
+      b3Row({ code: "4003", name: "中型丙", cap: 300, sector: "半導體業", pe: 25, punish: null, otc: 1 }),
+      b3Row({ code: "0050", name: "元大50", cap: 5000, sector: "ETF", pe: null })
+    ];
+    const B3_DATA = { generatedAt: "2026-11-16T21:30:00", date: new Date().toISOString().slice(0, 10), cols: B3_COLS, rows: b3Rows };
+    const b3Html = inlinePage(read("screener.html"), { "data/screener.js": `window.SCREENER=${JSON.stringify(B3_DATA)};` });
+
+    // B3a: Inbound from backtest (#codes=...&from=bt&c=...&label=...&size=mid&onlyNew=1)
+    const btHash = "codes=4001,4002,4003,3001&from=bt&c=1.2.0.0.0.0.2&label=" +
+      encodeURIComponent('<img src=x onerror="window.B3_XSS=1">融資減＋法人買') + "&size=mid&onlyNew=1";
+    dom = new JSDOM(b3Html, {
+      runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+      url: "http://localhost/screener.html#" + btHash
+    });
+    ({ window } = dom); doc = window.document;
+    const b3Codes = () => [...doc.querySelectorAll("#t tbody tr:not(.empty) .code")].map(x => x.textContent);
+    const b3Click = el => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    try {
+      await sleep(100);
+      const { TWF } = window;
+      // Helper unit checks on window.TWF
+      t.eq("[B3/TWF] tierKeyToIdx & tierIdxToKey roundtrip",
+        [TWF.tierKeyToIdx("all"), TWF.tierKeyToIdx("large"), TWF.tierKeyToIdx("mid"), TWF.tierKeyToIdx("small"), TWF.tierKeyToIdx("micro"), TWF.tierKeyToIdx("bad"),
+         TWF.tierIdxToKey(0), TWF.tierIdxToKey(2), TWF.tierIdxToKey(99)],
+        [0, 1, 2, 3, 4, 0, "all", "mid", "all"]);
+      const built = TWF.buildScreenerBridgeHash({ codes: ["4001", "4002"], states: [1, 2, 0, 0, 0, 0, 2], label: "融資減＋法人買", size: "mid", onlyNew: true });
+      t.ok("[B3/TWF] buildScreenerBridgeHash starts with codes= and roundtrips via parseScreenerBridgeHash",
+        built.startsWith("codes=4001,4002&from=bt") &&
+        JSON.stringify(TWF.parseScreenerBridgeHash(built)) === JSON.stringify({
+          codes: ["4001", "4002"], from: "bt", c: "1.2.0.0.0.0.2", label: "融資減＋法人買", size: "mid", onlyNew: true
+        }));
+      t.eq("[B3/TWF] parseBacktestBridgeHash extracts from=sc, label and back",
+        TWF.parseBacktestBridgeHash("#c=4.0.0.0.0.0.1&from=sc&label=%E6%8A%95%E4%BF%A1&back=t-buy"),
+        { from: "sc", label: "投信", back: "t-buy", backHash: "t-buy" });
+      t.eq("[B3/TWF] screenerToBacktest returns null for ETF or unmapped preset",
+        [TWF.screenerToBacktest({ preset: "t-buy", type: "etf", size: "all" }),
+         TWF.screenerToBacktest({ preset: "pe-low", type: "stock", size: "all" })],
+        [null, null]);
+
+      // Inbound Recipe Bar & preserved size tier
+      const rBar = doc.getElementById("recipe-bar");
+      t.ok("[B3 inbound] #recipe-bar is visible, escapes XSS, shows named recipe, onlyNew, 中型股 & return link",
+        !rBar.hidden && !rBar.querySelector("img") && !window.B3_XSS &&
+        rBar.textContent.includes("來自全市場回測") &&
+        rBar.textContent.includes("融資減＋法人買") &&
+        rBar.textContent.includes("僅新符合") &&
+        rBar.textContent.includes("中型股") &&
+        rBar.textContent.includes("原 4 檔，目前篩選後 3 檔") &&
+        rBar.querySelector(".recipe-link").getAttribute("href") === "backtest.html#c=1.2.0.0.0.0.2");
+      t.eq("[B3 inbound] preserves size=mid tier (excludes large 3001) & sets type=stock",
+        [doc.querySelector('#seg-size [data-v="mid"]').getAttribute("aria-pressed"),
+         doc.querySelector('#seg-type [data-v="stock"]').getAttribute("aria-pressed"),
+         b3Codes().sort()],
+        ["true", "true", ["4001", "4002", "4003"]]);
+      t.ok("[B3 inbound] desktop xfilters drawer stays collapsed, no opaque codes chip, and outbound bridge stays hidden",
+        !doc.getElementById("screener-xfilters-row").classList.contains("d-open") &&
+        !doc.querySelector("[data-clear-codes]") &&
+        doc.getElementById("bt-bridge-link").hidden);
+      t.eq("[B3 a11y] #count sets aria-atomic=true",
+        doc.getElementById("count").getAttribute("aria-atomic"), "true");
+
+      // Stacking screener-only filters on top of active recipe (sector + no-punish + pe-15)
+      const secEl = doc.getElementById("f-sector");
+      secEl.value = "半導體業";
+      secEl.dispatchEvent(new window.Event("change", { bubbles: true }));
+      t.eq("[B3 stack] stacking sector=半導體業 narrows to 4001 & 4003 while keeping recipe active",
+        [!rBar.hidden, rBar.textContent.includes("目前篩選後 2 檔"), b3Codes().sort()],
+        [true, true, ["4001", "4003"]]);
+      b3Click(doc.querySelector('#xfilters [data-xf="pe-15"]'));
+      t.eq("[B3 stack] stacking PE < 15 further narrows to 4001 while keeping recipe active",
+        [!rBar.hidden, rBar.textContent.includes("目前篩選後 1 檔"), b3Codes()],
+        [true, true, ["4001"]]);
+
+      // Clearing recipe restores default screener view and returns focus (never drops to body)
+      const clearRecipeBtn = rBar.querySelector("[data-clear-recipe]");
+      clearRecipeBtn.focus();
+      b3Click(clearRecipeBtn);
+      const activePresetBtn = doc.querySelector('#presets button[data-preset][aria-pressed="true"]');
+      t.eq("[B3 clear] 清除條件配方 hides recipe bar, resets size to all, restores default f-buy preset & returns focus",
+        [rBar.hidden,
+         doc.querySelector('#seg-size [data-v="all"]').getAttribute("aria-pressed"),
+         activePresetBtn && activePresetBtn.dataset.preset,
+         doc.activeElement === activePresetBtn],
+        [true, "true", "f-buy", true]);
+
+      // A1 desktop drawer Escape closes drawer and returns focus to #btn-xfilters-toggle
+      const xfToggle = doc.getElementById("btn-xfilters-toggle");
+      const xfRow = doc.getElementById("screener-xfilters-row");
+      b3Click(xfToggle);
+      const firstXfChip = xfRow.querySelector("button[data-xf]");
+      firstXfChip.focus();
+      firstXfChip.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      t.eq("[A1 drawer] Escape inside #screener-xfilters-row closes drawer and restores focus to #btn-xfilters-toggle",
+        [xfToggle.getAttribute("aria-expanded"), xfRow.classList.contains("d-open"), doc.activeElement === xfToggle],
+        ["false", false, true]);
+
+      // B3b: Outbound Screener → Backtest bridge link
+      const btLink = doc.getElementById("bt-bridge-link");
+      t.ok("[B3 outbound] hidden on unmapped preset (f-buy)", btLink.hidden);
+      b3Click(doc.querySelector('[data-preset="t-buy"]'));
+      b3Click(doc.querySelector('#seg-size [data-v="large"]'));
+      t.ok("[B3 outbound] visible on 投信連買 + 大型股 with backtest.html#c=4.0.0.0.0.0.1&from=sc",
+        !btLink.hidden &&
+        btLink.getAttribute("href").startsWith("backtest.html#c=4.0.0.0.0.0.1&from=sc") &&
+        btLink.getAttribute("href").includes("&back=t-buy") &&
+        btLink.textContent.includes("投信連買") &&
+        !!btLink.querySelector('svg[aria-hidden="true"]'));
+
+      // Combined extra filters: f5-pos + t5-pos + m-down => inst=3, margin=2, size=1
+      b3Click(doc.querySelector('[data-preset="f-buy"]'));
+      b3Click(doc.querySelector('#xfilters [data-xf="f5-pos"]'));
+      b3Click(doc.querySelector('#xfilters [data-xf="t5-pos"]'));
+      b3Click(doc.querySelector('#xfilters [data-xf="m-down"]'));
+      t.ok("[B3 outbound] combines f5-pos + t5-pos + m-down into c=3.2.0.0.0.0.1",
+        !btLink.hidden &&
+        btLink.getAttribute("href").startsWith("backtest.html#c=3.2.0.0.0.0.1&from=sc") &&
+        btLink.textContent.includes("外資投信同買＋融資減少"));
+
+      // Switching type to ETF hides outbound bridge link
+      b3Click(doc.querySelector('#seg-type [data-v="etf"]'));
+      t.ok("[B3 outbound] hides bridge link when type is ETF", btLink.hidden);
+
+      t.eq("[B3] zero errors", errors, []);
+    } finally { window.close(); }
   }
 };

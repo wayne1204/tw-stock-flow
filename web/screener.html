@@ -35,12 +35,8 @@
   header > div:first-child{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
   header .sub{margin-top:0}
 
-  /* Compact pro-terminal filter bar: category tabs + active preset row,
-     single-line filter toolbar, and collapsible 進階 chip drawer */
-  .f-row{display:flex;align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line-2)}
-  .preset-row > .f-name,.filter-row > .f-name{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
-  .xfilters-row > .f-name{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink-3);line-height:24px}
-
+  /* Screener-specific preset tabs, compact filters & collapsible drawer rules
+     (shared .f-toolbar, .xf-toggle, .recipe-bar, .bridge-link live in css/common.css) */
   #presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;flex:1 1 auto;min-width:0}
   .preset-tabs{display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;flex:0 1 auto;min-width:0}
   .preset-tabs::-webkit-scrollbar{display:none}
@@ -78,20 +74,6 @@
   .filters input[type=search]{flex:1 1 116px;width:100%}
   .filters input[type=search]:focus,.filters select:focus{border-color:var(--ink-3)}
 
-  .xf-toggle{appearance:none;display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;margin-left:auto;
-    height:28px;min-height:24px;padding:3px 9px;border:1px solid var(--line);border-radius:var(--r-s);
-    background:var(--bg);color:var(--ink-2);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;
-    white-space:nowrap;transition:border-color .12s,background .12s,color .12s}
-  .xf-toggle:hover{color:var(--ink);border-color:var(--ink-4);background:var(--surface-2)}
-  .xf-toggle.has-active,.xf-toggle[aria-expanded="true"]{color:var(--ink);border-color:var(--c-up);background:var(--surface-2)}
-  .xf-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
-    border-radius:999px;font-size:12px;font-weight:600;line-height:1;background:var(--surface);color:var(--ink);
-    border:1px solid var(--c-up)}
-  .xf-chev{font-size:12px;color:var(--ink-3);line-height:1;transition:transform .16s ease}
-  .xf-toggle[aria-expanded="true"] .xf-chev{transform:rotate(180deg)}
-  @media (min-width: 721px){
-    #screener-xfilters-row:not(.d-open){display:none}
-  }
   .xfilters{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-height:26px}
   /* What the table shows, and how */
   .tbl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:5px 12px}
@@ -159,9 +141,6 @@
     header{margin-bottom:10px;align-items:stretch}
     header > div:first-child{display:block}
     header .sub{margin-top:3px}
-    .f-row{display:block;padding:8px 10px}
-    .f-name{display:none}
-    .xf-toggle{display:none}
     .preset-tabs{gap:4px;border-bottom:1px solid var(--line);padding-bottom:0;margin-bottom:6px}
     .preset-tabs button{padding:6px 10px 7px;font-size:13px;border-radius:0}
     .preset-grp.on{display:flex;width:100%}
@@ -232,45 +211,49 @@
   <div id="app" hidden>
     <div id="wl-bar" hidden></div>
     <div class="panel">
-      <!-- Filled by js/screener.js from its PRESETS -->
-      <div class="f-row preset-row"><span class="f-name">排行</span><div class="f-set" id="presets"></div></div>
-      <div class="f-row filter-row"><span class="f-name">篩選</span>
-        <div class="f-set filters">
-          <div class="m-collapse" id="screener-filters-panel">
-            <div class="f"><span>市場</span>
-              <div class="seg" id="seg-market" role="group" aria-label="市場">
-                <button data-v="all" aria-pressed="true">全部</button><button data-v="twse">上市</button><button data-v="tpex">上櫃</button>
-              </div></div>
-            <div class="f"><span>類型</span>
-              <div class="seg" id="seg-type" role="group" aria-label="類型">
-                <button data-v="stock" aria-pressed="true">股票</button><button data-v="etf">ETF</button><button data-v="all">全部</button>
-              </div></div>
-            <div class="f"><span>市值</span>
-              <!-- Filled by js/screener.js from TWF.TIERS -->
-              <div class="seg" id="seg-size" role="group" aria-label="市值規模"></div></div>
-            <div class="f"><span>成交值</span>
-              <div class="seg" id="seg-value" role="group" aria-label="當日成交值下限">
-                <button data-v="0">不限</button><button data-v="0.5" aria-pressed="true">≥ 0.5 億</button><button data-v="1">≥ 1 億</button><button data-v="10">≥ 10 億</button>
-              </div></div>
-            <div class="f" id="f-sector-wrap" hidden><label for="f-sector">產業</label>
-              <select id="f-sector"><option value="all">全部產業</option></select></div>
-          </div>
-          <div class="f f-search"><label for="q">搜尋</label>
-            <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋代號或名稱">
-            <button type="button" class="m-toggle m-toggle-inline" id="btn-screener-filters" aria-expanded="false" aria-controls="screener-filters-panel screener-xfilters-row">
-              <span class="m-toggle-lbl">篩選條件</span>
-              <span class="m-badge num" id="screener-filter-badge" hidden></span>
-              <span class="m-chev" aria-hidden="true">▾</span>
-            </button></div>
-          <button type="button" class="xf-toggle" id="btn-xfilters-toggle" aria-expanded="false" aria-controls="screener-xfilters-row">
-            <span>進階條件</span>
-            <span class="xf-badge num" id="xfilters-badge" hidden></span>
-            <span class="xf-chev" aria-hidden="true">▾</span>
-          </button>
-        </div></div>
-      <div class="f-row xfilters-row" id="screener-xfilters-row"><span class="f-name">進階</span><div class="xfilters" id="xfilters" role="group" aria-label="進階條件篩選"></div></div>
+      <div class="f-toolbar">
+        <!-- Filled by js/screener.js from its PRESETS -->
+        <div class="f-row preset-row"><span class="f-name">排行</span><div class="f-set" id="presets"></div></div>
+        <div class="f-row filter-row"><span class="f-name">篩選</span>
+          <div class="f-set filters">
+            <div class="m-collapse" id="screener-filters-panel">
+              <div class="f"><span>市場</span>
+                <div class="seg" id="seg-market" role="group" aria-label="市場">
+                  <button data-v="all" aria-pressed="true">全部</button><button data-v="twse">上市</button><button data-v="tpex">上櫃</button>
+                </div></div>
+              <div class="f"><span>類型</span>
+                <div class="seg" id="seg-type" role="group" aria-label="類型">
+                  <button data-v="stock" aria-pressed="true">股票</button><button data-v="etf">ETF</button><button data-v="all">全部</button>
+                </div></div>
+              <div class="f"><span>市值</span>
+                <!-- Filled by js/screener.js from TWF.TIERS -->
+                <div class="seg" id="seg-size" role="group" aria-label="市值規模"></div></div>
+              <div class="f"><span>成交值</span>
+                <div class="seg" id="seg-value" role="group" aria-label="當日成交值下限">
+                  <button data-v="0">不限</button><button data-v="0.5" aria-pressed="true">≥ 0.5 億</button><button data-v="1">≥ 1 億</button><button data-v="10">≥ 10 億</button>
+                </div></div>
+              <div class="f" id="f-sector-wrap" hidden><label for="f-sector">產業</label>
+                <select id="f-sector"><option value="all">全部產業</option></select></div>
+            </div>
+            <div class="f f-search"><label for="q">搜尋</label>
+              <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋代號或名稱">
+              <button type="button" class="m-toggle m-toggle-inline" id="btn-screener-filters" aria-expanded="false" aria-controls="screener-filters-panel screener-xfilters-row">
+                <span class="m-toggle-lbl">篩選條件</span>
+                <span class="m-badge num" id="screener-filter-badge" hidden></span>
+                <span class="m-chev" aria-hidden="true">▾</span>
+              </button></div>
+            <button type="button" class="xf-toggle" id="btn-xfilters-toggle" aria-expanded="false" aria-controls="screener-xfilters-row">
+              <span>進階條件</span>
+              <span class="xf-badge num" id="xfilters-badge" hidden></span>
+              <span class="xf-chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75l3.5-3.5"/></svg></span>
+            </button>
+          </div></div>
+        <div class="f-row xfilters-row" id="screener-xfilters-row"><span class="f-name">進階</span><div class="xfilters" id="xfilters" role="group" aria-label="進階條件篩選"></div></div>
+      </div>
+      <div class="recipe-bar from-bt" id="recipe-bar" role="region" aria-label="回測條件配方" hidden></div>
       <div class="tbl-bar">
-        <span class="hint num" id="count" role="status" aria-live="polite"></span>
+        <span class="hint num" id="count" role="status" aria-live="polite" aria-atomic="true"></span>
+        <a class="bridge-link" id="bt-bridge-link" hidden></a>
         <div class="unit"><span>買賣超單位</span>
           <div class="seg" id="seg-unit" role="group" aria-label="買賣超單位">
             <button data-v="lots" aria-pressed="true">張</button><button data-v="amt">金額（億）</button><button data-v="share">佔總發行量 %</button>
