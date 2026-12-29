@@ -41,12 +41,16 @@ ORDINARY_RE = re.compile(r"[1-9]\d{3}")
 MOVER_LIMIT = 25
 
 BREADTH_BINS = (
-    "<-9%", "-9~-6%", "-6~-3%", "-3~0%", "0%",
-    "0~3%", "3~6%", "6~9%", ">9%",
+    "跌停", "<-9%", "-9~-6%", "-6~-3%", "-3~0%", "0%",
+    "0~3%", "3~6%", "6~9%", ">9%", "漲停",
 )
 
 
-def _bin_label(close, prev_close, chg_pct):
+def _bin_label(close, prev_close, chg_pct, limit_up=False, limit_down=False):
+    if limit_down:
+        return "跌停"
+    if limit_up:
+        return "漲停"
     if close == prev_close:
         return "0%"
     if chg_pct < -9.0:
@@ -313,7 +317,8 @@ class MarketPulse:
         breadth_entries = [r for r in ordinary if r["chgPctRaw"] is not None and r["dir"] is not None]
         bin_counts = {lbl: 0 for lbl in BREADTH_BINS}
         for r in breadth_entries:
-            lbl = _bin_label(r["close"], r["prevClose"], r["chgPctRaw"])
+            lbl = _bin_label(r["close"], r["prevClose"], r["chgPctRaw"],
+                             limit_up=r["limitUp"], limit_down=r["limitDown"])
             bin_counts[lbl] += 1
 
         twse_b = [r for r in breadth_entries if not r["otc"]]

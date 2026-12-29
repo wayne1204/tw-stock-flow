@@ -249,9 +249,11 @@ module.exports = {
         // #heatmap tab (initial): TradingView-style 3-level treemap (root -> category header -> stocks) with roam/zoom
         const hmC = chartOf("heatmap-chart");
         const hmSeries = hmC && hmC.getOption().series[0];
-        t.ok("#heatmap renders 4 KPIs, legend, roam=true, and 3-level treemap with category upperLabel",
+        t.ok("#heatmap renders legend, roam=true, and 3-level treemap without top KPI banner, market filter, or equal-size option",
           !doc.getElementById("panel-heatmap").hidden &&
-          doc.querySelectorAll("#heatmap-kpis .kpi").length === 4 &&
+          !doc.getElementById("heatmap-kpis") &&
+          !doc.getElementById("seg-heat-mkt") &&
+          !doc.querySelector('#seg-heat-size [data-v="equal"]') &&
           doc.querySelectorAll("#heat-legend .heat-scale span").length === 7 &&
           !!hmSeries && hmSeries.type === "treemap" &&
           hmSeries.roam === true &&
@@ -264,10 +266,6 @@ module.exports = {
         t.ok("#heatmap switching color metric to volRatio updates legend & chart",
           doc.getElementById("heat-legend").textContent.includes("量比"));
         doc.querySelector('#seg-heat-color [data-v="chgPct"]').click();
-        doc.querySelector('#seg-heat-mkt [data-v="tpex"]').click();
-        t.eq("#heatmap tpex filter keeps only OTC stock sector",
-          chartOf("heatmap-chart").getOption().series[0].data.length, 1);
-        doc.querySelector('#seg-heat-mkt [data-v="all"]').click();
         const hs = doc.getElementById("heat-sector");
         hs.value = "航運業";
         hs.dispatchEvent(new window.Event("change", { bubbles: true }));

@@ -139,7 +139,7 @@
     #heat-tools-panel.m-open{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%}
     #seg-credit-range,#seg-flows-range{width:100%;display:flex}
     #seg-credit-range button,#seg-flows-range button{flex:1 1 0;text-align:center;padding:4px 4px}
-    #seg-heat-size button,#seg-heat-color button,#seg-heat-mkt button{padding:4px 8px;font-size:12px}
+    #seg-heat-size button,#seg-heat-color button{padding:4px 8px;font-size:12px}
     .heat-sel{flex:1 1 110px;min-width:0}
     .chart-box{height:300px}
     .chart-tall{height:440px}
@@ -192,7 +192,6 @@
 
     <!-- ── #heatmap: 全市場產業熱力圖 ── -->
     <section id="panel-heatmap" role="tabpanel" aria-labelledby="tab-heatmap">
-      <div class="kpis num" id="heatmap-kpis"></div>
       <div class="panel">
         <div class="panel-head">
           <h2>全市場產業熱力圖</h2>
@@ -200,7 +199,6 @@
             <div class="seg seg-sm" id="seg-heat-size" role="group" aria-label="方塊面積依據">
               <button type="button" data-v="cap" aria-pressed="true">市值</button>
               <button type="button" data-v="value">成交值</button>
-              <button type="button" data-v="equal">等權</button>
             </div>
             <div class="seg seg-sm" id="seg-heat-color" role="group" aria-label="顏色指標">
               <button type="button" data-v="chgPct" aria-pressed="true">今日</button>
@@ -215,17 +213,12 @@
             <button type="button" class="m-toggle" id="btn-heat-tools" aria-expanded="false" aria-controls="heat-tools-panel">
               <span class="m-toggle-main">
                 <span class="m-toggle-lbl">篩選與縮放</span>
-                <span class="m-toggle-sum" id="heat-tools-summary">全部 · 全部產業</span>
+                <span class="m-toggle-sum" id="heat-tools-summary">全部產業</span>
               </span>
               <span class="m-badge num" id="heat-tools-badge" hidden></span>
               <span class="m-chev" aria-hidden="true">▾</span>
             </button>
             <div class="m-collapse" id="heat-tools-panel">
-              <div class="seg seg-sm" id="seg-heat-mkt" role="group" aria-label="熱力圖市場">
-                <button type="button" data-v="all" aria-pressed="true">全部</button>
-                <button type="button" data-v="twse">上市</button>
-                <button type="button" data-v="tpex">上櫃</button>
-              </div>
               <select id="heat-sector" class="heat-sel" aria-label="篩選單一產業">
                 <option value="all">全部產業</option>
               </select>

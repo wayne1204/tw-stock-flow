@@ -47,7 +47,6 @@
     sectorMetric: "avgChgPct",
     heatSize: "cap",
     heatColor: "chgPct",
-    heatMkt: "all",
     heatSector: "all",
     moverKind: "gainers",
     moverMkt: "all",
@@ -735,26 +734,6 @@
     const backBtn = document.getElementById("btn-heat-back");
     if (backBtn) backBtn.hidden = state.heatSector === "all";
 
-    const kpisEl = document.getElementById("heatmap-kpis");
-    if (kpisEl) {
-      const b = pulse && pulse.breadth;
-      const byChg = rawSectors.filter(s => has(s.avgChgPct)).sort((a, b2) => b2.avgChgPct - a.avgChgPct);
-      const best = byChg[0] || null;
-      const worst = byChg.length ? byChg[byChg.length - 1] : null;
-      const topTurn = rawSectors.filter(s => has(s.turnoverYi)).sort((a, b2) => b2.turnoverYi - a.turnoverYi)[0] || null;
-      kpisEl.innerHTML = [
-        kpiTile("全市場漲跌家數",
-          b ? `<span class="pos">${nf(b.up, 0)}</span> / <span class="neg">${nf(b.down, 0)}</span>` : "—",
-          b ? `平 ${nf(b.flat, 0)} · 漲停 ${nf(b.limitUp, 0)} / 跌停 ${nf(b.limitDown, 0)}` : ""),
-        kpiTile("最強產業", best ? esc(best.sector) : "—",
-          best ? `<span class="${cls(best.avgChgPct)}">${sgn(best.avgChgPct, 2)}%</span> · ${nf(best.count, 0)} 檔` : ""),
-        kpiTile("最弱產業", worst ? esc(worst.sector) : "—",
-          worst ? `<span class="${cls(worst.avgChgPct)}">${sgn(worst.avgChgPct, 2)}%</span> · ${nf(worst.count, 0)} 檔` : ""),
-        kpiTile("成交值最大產業", topTurn ? esc(topTurn.sector) : "—",
-          topTurn ? `${yi(topTurn.turnoverYi, 1)} · <span class="${cls(topTurn.avgChgPct)}">${has(topTurn.avgChgPct) ? sgn(topTurn.avgChgPct, 2) + "%" : "—"}</span>` : "")
-      ].join("");
-    }
-
     renderHeatLegend();
     updateHeatmapToolsSummary();
 
@@ -782,15 +761,11 @@
     const liveQuotes = liveH ? liveH.quotes : null;
     if (hasStockLookup) {
       for (const sec of sectorsToUse) {
-        let stocks = sectorStocksOf(sec);
-        if (state.heatMkt !== "all") {
-          stocks = stocks.filter(r => (state.heatMkt === "tpex") === !!r.otc);
-        }
-        stocks = applyWatchlist(stocks);
+        const stocks = applyWatchlist(sectorStocksOf(sec));
         const children = [];
         for (const r of stocks) {
-          const area = sizeKey === "equal" ? 1
-            : sizeKey === "value" ? (has(r.value) && r.value > 0 ? r.value : 0)
+          const area = sizeKey === "value"
+            ? (has(r.value) && r.value > 0 ? r.value : 0)
             : (has(r.cap) && r.cap > 0 ? r.cap : (has(r.value) && r.value > 0 ? r.value : 0));
           if (area <= 0) continue;
           const lq = liveQuotes && liveQuotes[r.code];
@@ -835,7 +810,7 @@
     } else {
       for (const sec of sectorsToUse) {
         if (state.wlCodes && Array.isArray(sec.codes) && !sec.codes.some(c => state.wlCodes.has(String(c)))) continue;
-        const area = sizeKey === "equal" ? (sec.count || 1) : (has(sec.turnoverYi) && sec.turnoverYi > 0 ? sec.turnoverYi : (sec.count || 1));
+        const area = has(sec.turnoverYi) && sec.turnoverYi > 0 ? sec.turnoverYi : (sec.count || 1);
         const cv = sec.avgChgPct;
         const { bg, fg } = heatColorOf(cv, "chgPct");
         tree.push({
@@ -853,7 +828,7 @@
       }
     }
 
-    const sizeLabel = { cap: "市值", value: "成交值", equal: "等權" }[sizeKey] || "市值";
+    const sizeLabel = { cap: "市值", value: "成交值" }[sizeKey] || "市值";
     const colorLabel = { chgPct: "今日漲跌", ret5: "近 5 日漲跌", ret20: "近 20 日漲跌", volRatio: "量比" }[colorKey] || "今日漲跌";
     if (hintEl) {
       const baseHint = hasStockLookup
@@ -1675,7 +1650,6 @@
   segHandler("seg-sector-metric", v => { state.sectorMetric = v; }, renderSectors);
   segHandler("seg-heat-size", v => { state.heatSize = v; }, renderHeatmap);
   segHandler("seg-heat-color", v => { state.heatColor = v; }, renderHeatmap);
-  segHandler("seg-heat-mkt", v => { state.heatMkt = v; }, renderHeatmap);
   const heatToolsBtn = document.getElementById("btn-heat-tools");
   const heatToolsPanel = document.getElementById("heat-tools-panel");
   const heatToolsSum = document.getElementById("heat-tools-summary");
@@ -1689,10 +1663,9 @@
   }
   function updateHeatmapToolsSummary() {
     if (!heatToolsBtn) return;
-    const mktLabel = { all: "全部", twse: "上市", tpex: "上櫃" }[state.heatMkt] || "全部";
     const secLabel = state.heatSector === "all" ? "全部產業" : state.heatSector;
-    const active = (state.heatMkt !== "all" ? 1 : 0) + (state.heatSector !== "all" ? 1 : 0);
-    if (heatToolsSum) heatToolsSum.textContent = `${mktLabel} · ${secLabel}`;
+    const active = state.heatSector !== "all" ? 1 : 0;
+    if (heatToolsSum) heatToolsSum.textContent = secLabel;
     if (heatToolsBadge) {
       heatToolsBadge.textContent = String(active);
       heatToolsBadge.hidden = active === 0;

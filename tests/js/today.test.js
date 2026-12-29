@@ -706,6 +706,9 @@ module.exports = {
 
         const bw = doc.getElementById("breadth-wrap");
         const bChart = window.echarts.getInstanceByDom(doc.getElementById("breadth-chart"));
+        const bOpt = bChart && bChart.getOption();
+        const bLabels = bOpt ? bOpt.xAxis[0].data : [];
+        const bVals = bOpt ? bOpt.series[0].data.map(d => d.value) : [];
         t.ok("R4: #breadth-wrap places chart in left .breadth-main and 4 KPIs + TWSE/TPEx split cards in right .breadth-side",
           !bw.hidden &&
           !!bw.querySelector(".breadth-main #breadth-chart") &&
@@ -713,7 +716,9 @@ module.exports = {
           bw.querySelectorAll(".breadth-side #breadth-split .split-card").length === 2 &&
           doc.getElementById("breadth-split").textContent.includes("上市普通股（TWSE）") &&
           doc.getElementById("breadth-split").textContent.includes("上櫃普通股（TPEx）") &&
-          !!bChart && bChart.getOption().series[0].data.length === 9);
+          !!bChart && bLabels.length === 11 &&
+          bLabels[0] === "跌停" && bLabels[bLabels.length - 1] === "漲停" &&
+          bVals[0] === 27 && bVals[bVals.length - 1] === 36);
         t.eq("R2-R4: zero errors", errors, []);
       } finally { dom.window.close(); }
 

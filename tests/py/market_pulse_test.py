@@ -392,6 +392,10 @@ class TestMarketPulse(Base):
         self.assertEqual((b["limitUp"], b["limitDown"]), (1, 1))
         self.assertEqual(b["medianPct"], 0.0)
         self.assertEqual(sum(x["count"] for x in b["bins"]), 3)
+        bins_by_lbl = {x["label"]: x["count"] for x in b["bins"]}
+        self.assertEqual(b["bins"][0]["label"], "跌停")
+        self.assertEqual(b["bins"][-1]["label"], "漲停")
+        self.assertEqual((bins_by_lbl["跌停"], bins_by_lbl["漲停"]), (1, 1))
         self.assertEqual(b["twse"]["total"], 2)
         self.assertEqual(b["tpex"]["total"], 1)
 

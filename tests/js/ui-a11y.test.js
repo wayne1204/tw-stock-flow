@@ -1154,15 +1154,17 @@ module.exports = {
         t.eq("market mobile disclosure: starts collapsed with default summary and hidden badge",
           [btn.getAttribute("aria-expanded"), btn.getAttribute("aria-controls"),
            panel.classList.contains("m-open"), sum.textContent, badge.hidden],
-          ["false", "heat-tools-panel", false, "全部 · 全部產業", true]);
+          ["false", "heat-tools-panel", false, "全部產業", true]);
         btn.click();
         t.eq("market mobile disclosure: click expands #heat-tools-panel",
           [btn.getAttribute("aria-expanded"), panel.classList.contains("m-open")],
           ["true", true]);
-        doc.querySelector('#seg-heat-mkt button[data-v="tpex"]').click();
-        t.eq("market mobile disclosure: market filter updates summary and badge",
+        const secSel = doc.getElementById("heat-sector");
+        secSel.value = "半導體業";
+        secSel.dispatchEvent(new mDom.window.Event("change", { bubbles: true }));
+        t.eq("market mobile disclosure: sector filter updates summary and badge",
           [sum.textContent, badge.hidden, badge.textContent, btn.classList.contains("has-active")],
-          ["上櫃 · 全部產業", false, "1", true]);
+          ["半導體業", false, "1", true]);
       } finally { mDom.window.close(); }
     }
   }

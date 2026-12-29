@@ -271,11 +271,25 @@
     const C = window.TWF.COLORS;
     const narrow = isNarrow();
     const compact = narrow || (el.clientWidth > 0 && el.clientWidth < 480);
-    const labels = b.bins.map(x => String(x.label || ''));
-    const data = b.bins.map(x => {
-      const lbl = String(x.label || '');
-      const color = lbl.startsWith('-') || lbl.startsWith('<') ? C.down
-        : lbl === '0%' ? C.ink3 : C.up;
+    // Support both new 11-bin data (with 跌停 / 漲停) and legacy 9-bin data
+    // by splitting b.limitDown / b.limitUp out of <-9% / >9% on the fly.
+    const rawBins = b.bins.map(x => ({ label: String(x.label || ''), count: Number(x.count) || 0 }));
+    const hasLimitBins = rawBins.some(x => x.label === '跌停' || x.label === '漲停');
+    const bins = hasLimitBins ? rawBins : (() => {
+      const limDn = has(b.limitDown) ? Math.max(0, Number(b.limitDown) || 0) : 0;
+      const limUp = has(b.limitUp) ? Math.max(0, Number(b.limitUp) || 0) : 0;
+      const mid = rawBins.map(x => {
+        if(x.label === '<-9%') return { label: x.label, count: Math.max(0, x.count - limDn) };
+        if(x.label === '>9%')  return { label: x.label, count: Math.max(0, x.count - limUp) };
+        return x;
+      });
+      return [{ label: '跌停', count: limDn }, ...mid, { label: '漲停', count: limUp }];
+    })();
+    const labels = bins.map(x => x.label);
+    const data = bins.map(x => {
+      const lbl = x.label;
+      const isDn = lbl === '跌停' || lbl.startsWith('-') || lbl.startsWith('<');
+      const color = isDn ? C.down : lbl === '0%' ? C.ink3 : C.up;
       return { value: x.count, itemStyle: { color } };
     });
     breadthChart.setOption({
