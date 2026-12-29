@@ -293,6 +293,7 @@ details.notes[open] > summary::before{transform:rotate(90deg)}
 
   .panel{padding:0 0 2px}
   .panel-head{padding:7px 10px}
+  .period-long{display:none}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpi{padding:9px 12px 10px}
   footer{margin-top:18px}

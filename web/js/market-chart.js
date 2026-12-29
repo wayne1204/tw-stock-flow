@@ -12,9 +12,10 @@
  *   mc.setView(range|null); mc.render();
  *   mc.mark(i|null); mc.reveal(i);
  *
- * opts.periods adds a 日 / 週 switch (#seg-period) that redraws every panel
- * from weekly bars (toWeekly). Only for a page without bands: episodes are
- * placed by daily index. Indices crossing the API (onPick, mark, reveal) stay daily.
+ * opts.periods adds a 日 / 週 / 月 switch (#seg-period) that redraws every panel
+ * from weekly (toWeekly) or monthly (toMonthly) bars. Only for a page without
+ * bands: episodes are placed by daily index. Indices crossing the API (onPick,
+ * mark, reveal) stay daily.
  *
  * Needs common.js (window.TWF) and ECharts loaded first.
  */
@@ -33,9 +34,13 @@
     d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
     return d.toISOString().slice(0,10);
   }
-  // Flows (turnover, desk net) add up over the week; levels (margin, ratio,
-  // futures position) are the week's last published figure, the way a weekly
-  // close is. A field missing all week stays null, never 0.
+  // Calendar month of `iso`, as YYYY-MM.
+  const monthOf = iso => iso.slice(0, 7);
+  // Default look-back range (months) for each K-line period.
+  const PERIOD_DEFAULT_MONTHS = { D: 3, W: 12, M: 60 };
+  // Flows (turnover, desk net) add up over the week/month; levels (margin, ratio,
+  // futures position) are the period's last published figure, the way a period
+  // close is. A field missing all period stays null, never 0.
   const WEEK_SUM  = [
     'turnoverYi','foreignNetYi','trustNetYi','dealerNetYi',
     'dealerPropNetYi','dealerHedgeNetYi','tpexTurnoverYi',
@@ -49,29 +54,31 @@
     'trustTxLongOI','trustTxShortOI','dealerTxLongOI','dealerTxShortOI',
     'tpexClose','tpexMarginBalanceYi','tpexDayTradePct'
   ];
-  // Daily rows -> one bar per calendar week, dated by its last session, with
-  // `from` (first session's date) and `first`/`last` (daily indices).
-  function toWeekly(rows){
+  // Daily rows -> one bar per calendar bucket (`keyFn`), dated by its last
+  // session, with `from` (first session's date) and `first`/`last` (daily indices).
+  function aggregate(rows, keyFn){
     const out = [];
-    let w = null, key = null;
+    let b = null, key = null;
     rows.forEach((r, i) => {
-      const k = weekOf(r.date);
+      const k = keyFn(r.date);
       if(k !== key){
         key = k;
-        w = {from:r.date, first:i, open:null, high:null, low:null, close:null};
-        for(const f of WEEK_SUM.concat(WEEK_LAST)) w[f] = null;
-        out.push(w);
+        b = {from:r.date, first:i, open:null, high:null, low:null, close:null};
+        for(const f of WEEK_SUM.concat(WEEK_LAST)) b[f] = null;
+        out.push(b);
       }
-      w.date = r.date; w.last = i;
-      if(has(r.open) && !has(w.open)) w.open = r.open;
-      if(has(r.high)) w.high = has(w.high) ? Math.max(w.high, r.high) : r.high;
-      if(has(r.low))  w.low  = has(w.low)  ? Math.min(w.low,  r.low)  : r.low;
-      if(has(r.close)) w.close = r.close;
-      for(const f of WEEK_SUM) if(has(r[f])) w[f] = +((w[f] || 0) + r[f]).toFixed(2);
-      for(const f of WEEK_LAST) if(has(r[f])) w[f] = r[f];
+      b.date = r.date; b.last = i;
+      if(has(r.open) && !has(b.open)) b.open = r.open;
+      if(has(r.high)) b.high = has(b.high) ? Math.max(b.high, r.high) : r.high;
+      if(has(r.low))  b.low  = has(b.low)  ? Math.min(b.low,  r.low)  : r.low;
+      if(has(r.close)) b.close = r.close;
+      for(const f of WEEK_SUM) if(has(r[f])) b[f] = +((b[f] || 0) + r[f]).toFixed(2);
+      for(const f of WEEK_LAST) if(has(r[f])) b[f] = r[f];
     });
     return out;
   }
+  const toWeekly  = rows => aggregate(rows, weekOf);
+  const toMonthly = rows => aggregate(rows, monthOf);
 
   function create(opts){
     const baseDaily = opts.rows.slice();
@@ -213,12 +220,12 @@
 
     // Everything that reads `rows`, rebuilt for the period in view.
     function derive(){
-      rows = period === 'W' ? toWeekly(daily) : daily;
+      rows = period === 'W' ? toWeekly(daily) : period === 'M' ? toMonthly(daily) : daily;
       dates = rows.map(r=>r.date);
       N = rows.length;
       viewOf = new Array(daily.length);
       rows.forEach((r, v) => {
-        const a = period === 'W' ? r.first : v, b = period === 'W' ? r.last : v;
+        const a = period === 'D' ? v : r.first, b = period === 'D' ? v : r.last;
         for(let i=a;i<=b;i++) viewOf[i] = v;
       });
       turn   = rows.map(r=>gap(r.turnoverYi));
@@ -235,8 +242,8 @@
       cumView = buildCum(0);
     }
     // Daily index of a bar's last session, and of a bar's first.
-    const lastDaily  = v => period === 'W' ? rows[v].last  : v;
-    const firstDaily = v => period === 'W' ? rows[v].first : v;
+    const lastDaily  = v => period === 'D' ? v : rows[v].last;
+    const firstDaily = v => period === 'D' ? v : rows[v].first;
     derive();
     // Lines the user switched off in the MA legend; kept across rebuilds.
     let maOn = {};
@@ -261,11 +268,11 @@
     const FUT = opts.futures ? 7 : -1;
     const MARGIN_PANELS = [MGN_CHG, MGN, MGN_RATIO];
     const etfTag = () => etf === 'excl' ? '（排除 ETF）' : '';
-    const weekTag = () => period === 'W' ? ' · 週' : '';
+    const periodTag = () => period === 'W' ? ' · 週' : period === 'M' ? ' · 月' : '';
     const panelTitle = (i, name) => (i===CUM ? cumTitle() : i===FLOW ? deskName()+name
       : i===FUT ? FUT_DESKS[futDesk].label + '（口）'
       : MARGIN_PANELS.includes(i) && etf === 'excl' ? name + ' · 排除 ETF' : name)
-      + (i===0 ? weekTag() : '');
+      + (i===0 ? periodTag() : '');
     // Window height taken by the page around the chart (panel head, summary
     // bar, legend) on desktop.
     const reserve = opts.reserve ?? 150;
@@ -312,6 +319,7 @@
     let L = layout();
     const LAST = NAMES.length - 1;
 
+    const isShortDaily = () => period === 'D' && (zoomRange ? zoomRange.e - zoomRange.s + 1 : N) <= 140;
     const axisCommon = i => ({
       type:'category', data:dates, gridIndex:i, boundaryGap:true,
       axisLine:{lineStyle:{color:COLORS.line}},
@@ -320,9 +328,12 @@
       axisPointer:{show:true, label:axisPointerLabel(i===LAST)},
       axisLabel: i===LAST
         ? {color:COLORS.ink3, fontSize:L.narrow?11:12, hideOverlap:true,
-           // On a phone there is no room for YYYY/MM on every tick
-           formatter:v=> L.narrow ? v.slice(2,4)+'/'+v.slice(5,7)
-                                  : v.slice(0,4)+'/'+v.slice(5,7)}
+           // Short daily windows (<= 140 bars, e.g. 3M default) show MM/DD to
+           // avoid duplicate month labels; wider / weekly / monthly show year.
+           formatter:v=> isShortDaily()
+             ? v.slice(5,7)+'/'+v.slice(8,10)
+             : (L.narrow ? v.slice(2,4)+'/'+v.slice(5,7)
+                         : v.slice(0,4)+'/'+v.slice(5,7))}
         : {show:false}
     });
     const valCommon = i => ({
@@ -419,11 +430,16 @@
       const activeFut = FUT_DESKS[futDesk] || FUT_DESKS.foreign;
       const fut = opts.futures ? futLine(futDesk, activeFut) : '';
       const tipDeskOrder = ['foreign', 'trust', 'dealer', 'total'];
+      const tipHeader = period === 'W'
+        ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週`
+        : period === 'M'
+          ? `${r.date.slice(0,4)}/${r.date.slice(5,7)} 月（${fd(r.from).slice(5)}–${fd(r.date).slice(5)}）`
+          : fd(r.date);
+      const chgLabel = period === 'W' ? '週漲跌' : period === 'M' ? '月漲跌' : '漲跌';
       return `<div style="min-width:230px;font-size:12.5px">
-        <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${period === 'W'
-          ? `${fd(r.from)} – ${fd(r.date).slice(5)} 週` : fd(r.date)}</div>
+        <div style="color:${COLORS.ink};font-weight:600;margin-bottom:6px">${tipHeader}</div>
         ${li('收盤', nf(r.close,2), COLORS.index)}
-        ${li(period === 'W' ? '週漲跌' : '漲跌', chg===null?'—':`<span style="color:${chgColor}">${sgn(chg,2)} (${sgn(chgPct,2)}%)</span>`)}
+        ${li(chgLabel, chg===null?'—':`<span style="color:${chgColor}">${sgn(chg,2)} (${sgn(chgPct,2)}%)</span>`)}
         ${li('高 / 低', `${nf(r.high,2)} / ${nf(r.low,2)}`)}
         ${li('成交金額', yi(r.turnoverYi), dayColor(r))}
         ${tipDeskOrder.map(dkKey=>{
@@ -631,17 +647,20 @@
     // The page may own figures that read the margin view (KPIs, episode
     // metrics); it redraws everything itself through onEtf.
     segHandler(ids.etf, v=>{ etf = v; buildMargin(); }, opts.onEtf || render);
-    // 日 / 週: rebuild every series from the other bars and keep the same
-    // stretch of calendar in view, and the picked session picked.
+    // 日 / 週 / 月: rebuild every series when period changes, apply that
+    // period's default range (D=3M, W=1Y, M=5Y), and keep the picked session
+    // marked. Re-clicking the active period resets back to its default range.
     if(opts.periods && document.getElementById(ids.period)){
       segHandler(ids.period, v=>{
-        if(v === period) return;
-        const span = zoomRange && [firstDaily(zoomRange.s), lastDaily(zoomRange.e)];
-        const pick = marked === null ? null : lastDaily(marked);
-        period = v;
-        derive();
-        marked = pick === null ? null : viewOf[pick];
-        setView(span ? {s:viewOf[span[0]], e:viewOf[span[1]]} : null);
+        const defaultMonths = PERIOD_DEFAULT_MONTHS[v] || 3;
+        if(v !== period){
+          const pick = marked === null ? null : lastDaily(marked);
+          period = v;
+          derive();
+          marked = pick === null ? null : viewOf[pick];
+        }
+        setView(latest(defaultMonths));
+        if(opts.onPeriodChange) opts.onPeriodChange(period, defaultMonths);
       }, render);
     }
 
@@ -813,5 +832,5 @@
     };
   }
 
-  window.MarketChart = { create, toWeekly, MARGIN_CALL };
+  window.MarketChart = { create, toWeekly, toMonthly, MARGIN_CALL };
 })();

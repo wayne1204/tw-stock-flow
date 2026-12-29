@@ -151,10 +151,27 @@ module.exports = {
           opt.title.some(x => x.text === "外資台指期淨未平倉（口）"));
         t.ok("sessions before TAIFEX's window are gaps, not zeros", fut.data[0] === "-");
 
+        const rangeBtns = [...doc.querySelectorAll("#seg-range button")];
+        t.eq("initial 日 range presets are 3M/6M/1Y with 3M pressed",
+          rangeBtns.map(b => [b.dataset.v, b.textContent.trim(), b.getAttribute("aria-pressed")]),
+          [["3", "3M", "true"], ["6", "6M", "false"], ["12", "1Y", "false"]]);
+        const periodBtns = [...doc.querySelectorAll("#seg-period button")];
+        t.eq("period switcher offers 日線/週線/月線 with 日線 active",
+          periodBtns.map(b => [b.dataset.v, b.textContent.trim(), b.getAttribute("aria-pressed")]),
+          [["D", "日線", "true"], ["W", "週線", null], ["M", "月線", null]]);
+        const toolOrder = [...doc.querySelectorAll(".panel-tools > div.seg")].map(el => el.id);
+        t.eq("#seg-period sits left of #seg-range inside .panel-tools", toolOrder, ["seg-period", "seg-range"]);
+        const indexHtmlSrc = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
+        t.ok("mobile CSS (<=720px) hides #seg-range",
+          /@media \(max-width: 720px\)[\s\S]*\.panel-tools #seg-range\{display:none\}/.test(indexHtmlSrc));
+
         const dz = opt.dataZoom[0];
         const span = Date.parse(D[dz.endValue].date) - Date.parse(D[dz.startValue].date);
-        t.ok("opens on about the last six months", dz.endValue === D.length - 1 &&
-          span > 150 * 864e5 && span < 190 * 864e5, `${D[dz.startValue].date} → ${D[dz.endValue].date}`);
+        t.ok("opens on about the last three months (日 default 3M)", dz.endValue === D.length - 1 &&
+          span > 70 * 864e5 && span < 105 * 864e5, `${D[dz.startValue].date} → ${D[dz.endValue].date}`);
+        const xFmt = () => chart.getOption().xAxis[7].axisLabel.formatter;
+        t.eq("3M daily x-axis formats ticks as MM/DD (avoiding duplicate YYYY/MM)",
+          xFmt()("2026-10-28"), "10/28");
 
         const tip = opt.tooltip[0].formatter([{ dataIndex: D.length - 1 }]);
         t.ok("tooltip includes the futures position", tip.includes("外資台指期淨未平倉"));
@@ -163,7 +180,7 @@ module.exports = {
         const bal = chart.getOption().series.find(s => s.name === "融資餘額");
         t.ok("排除 ETF switches the chart's balance series",
           bal.data[D.length - 1] === (last.marginBalanceExEtfYi ?? "-"));
-        t.eq("…and keeps the six-month view", chart.getOption().dataZoom[0].startValue, dz.startValue);
+        t.eq("…and keeps the three-month view", chart.getOption().dataZoom[0].startValue, dz.startValue);
 
         // ── Clicking a session reads the tiles as of that day ──
         const pick = D.length - 30;
@@ -210,7 +227,6 @@ module.exports = {
         t.ok("weekly bars: the chart slides to the day's week", wk[zoom().startValue] < D[far].date && wk[zoom().endValue] > D[far].date);
         btn.click();
         doc.querySelector("#seg-period button[data-v='D']").click();
-        doc.querySelector("#seg-range button[data-v='6']").click();
 
         // ── A horizontal swipe pans the view; a vertical one leaves it ──
         const touch = (type, x, y) => {
@@ -234,13 +250,22 @@ module.exports = {
           `${view0.startValue}-${view0.endValue} → ${v2.startValue}-${v2.endValue}`);
 
         // ── Quick range buttons & daily chip highlights ──
+        doc.querySelector("#seg-range button[data-v='6']").click();
+        const z6m = chart.getOption().dataZoom[0];
+        t.ok("6M quick range zooms wider than 3M", z6m.startValue < view0.startValue && z6m.endValue === D.length - 1,
+          `${z6m.startValue}-${z6m.endValue}`);
         doc.querySelector("#seg-range button[data-v='12']").click();
         const z1y = chart.getOption().dataZoom[0];
-        t.ok("1Y quick range zooms wider than 6M", z1y.startValue < view0.startValue && z1y.endValue === D.length - 1,
+        t.ok("1Y quick range zooms wider than 6M", z1y.startValue < z6m.startValue && z1y.endValue === D.length - 1,
           `${z1y.startValue}-${z1y.endValue}`);
-        doc.querySelector("#seg-range button[data-v='0']").click();
-        const zAll = chart.getOption().dataZoom[0];
-        t.ok("全部 quick range shows full span", zAll.start === 0 && zAll.end === 100);
+        t.eq("1Y daily x-axis switches tick format to YYYY/MM", xFmt()("2026-10-28"), "2026/10");
+        doc.querySelector("#seg-period button[data-v='D']").click();
+        const zReset = chart.getOption().dataZoom[0];
+        t.ok("re-clicking 日 resets cleanly back to 3M and re-presses 3M",
+          zReset.startValue === view0.startValue && zReset.endValue === D.length - 1 &&
+          doc.querySelector("#seg-range button[data-v='3']").getAttribute("aria-pressed") === "true" &&
+          doc.querySelector("#seg-range button[data-v='12']").getAttribute("aria-pressed") === "false",
+          `${zReset.startValue}-${zReset.endValue}`);
         const focus = doc.getElementById("focus");
         t.ok("今日籌碼焦點 renders when screener data exists", !focus.hidden &&
           doc.querySelectorAll("#focus-grid .focus-card").length === 4);
@@ -263,7 +288,8 @@ module.exports = {
         quotes: [
           { symbol: "ES=F", name: "標普 500 期指", short: "S&P 500", kind: "future", currency: "USD",
             price: 6042.5, previousClose: 6018.25, change: 24.25, changePct: 0.4029,
-            dayHigh: 6050, dayLow: 6010, time: 1797950760, state: "futures", spark: [6050, 6000, 6042.5] },
+            dayHigh: 6050, dayLow: 6010, time: 1797950760, state: "futures",
+            spark: [6035, 6000, 6042.5], sparkRef: 6018.25, sparkProgress: 0.65 },
           { symbol: "NQ=F", name: "那斯達克 100 期指", short: "Nasdaq 100", kind: "future", currency: "USD",
             price: 21580.25, previousClose: 21411.75, change: 168.5, changePct: 0.787,
             dayHigh: 21620, dayLow: 21390, time: 1797950760, state: "futures" },
@@ -303,12 +329,30 @@ module.exports = {
         t.ok("US market section reveals once /api/us-market resolves", !doc.getElementById("us-market").hidden);
         const cards = [...doc.querySelectorAll("#t-us button.us-card")];
         t.eq("renders 4 clickable US cards", cards.map(c => c.dataset.symbol), ["ES=F", "NQ=F", "SOXX", "TSM"]);
-        t.ok("SOXX card shows negative sign class and pre-market label",
-          cards[2].querySelector(".v").classList.contains("neg") && cards[2].textContent.includes("盤前"));
-        const line = cards[0].querySelector("svg.us-spark");
-        t.eq("ES=F card draws its 20-day line, green as it ends lower while the day is up",
-          [line && line.classList.contains("neg"), line && line.querySelector("polyline").getAttribute("points").split(" ").length,
-            cards[0].querySelector(".v").classList.contains("pos")], [true, 3, true]);
+        t.ok("SOXX card keeps neutral price .v, colours .n negative, and shows pre-market label",
+          !cards[2].querySelector(".v").classList.contains("neg") &&
+          cards[2].querySelector(".n").classList.contains("neg") &&
+          cards[2].textContent.includes("盤前"));
+        const svg = cards[0].querySelector("svg.us-spark");
+        const refLine = svg && svg.querySelector("line.us-spark-ref");
+        const dot = svg && svg.querySelector("circle.us-spark-dot");
+        const upClip = svg && svg.querySelector("clipPath#us-up-0");
+        const dnClip = svg && svg.querySelector("clipPath#us-dn-0");
+        t.ok("ES=F intraday sparkline renders full-width dotted ref line, split up/down clips, partial-progress end-dot, and neutral .v",
+          !!svg && svg.classList.contains("pos") &&
+          refLine && refLine.getAttribute("x1") === "2" && refLine.getAttribute("x2") === "98" &&
+          !!upClip && !!dnClip &&
+          !!svg.querySelector("path.us-spark-line.pos") && !!svg.querySelector("path.us-spark-line.neg") &&
+          dot && dot.classList.contains("pos") && Math.abs(parseFloat(dot.getAttribute("cx")) - 63.1) < 0.2 &&
+          !cards[0].querySelector(".v").classList.contains("pos") &&
+          cards[0].querySelector(".n").classList.contains("pos"),
+          svg ? svg.innerHTML : "missing svg");
+        t.ok("US meta header labels intraday sparkline (走勢：日內)",
+          doc.getElementById("us-meta").textContent.includes("走勢：日內"),
+          doc.getElementById("us-meta").textContent);
+        const indexHtmlCss = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
+        t.ok("mobile CSS uses horizontal swipeable compact card strip for .us-cards",
+          /@media \(max-width: 720px\)[\s\S]*\.us-cards\{display:flex;overflow-x:auto[\s\S]*\.us-card\{flex:0 0 132px/.test(indexHtmlCss));
         t.ok("a card without closes draws no line", !cards[3].querySelector("svg"));
         t.ok("chart panel starts hidden before any card is clicked", doc.getElementById("us-chart-panel").hidden);
 
@@ -501,7 +545,7 @@ module.exports = {
       } finally { dom.window.close(); }
     }
 
-    // ── 週 K: every panel redrawn from weekly bars ───────────────────────
+    // ── 週 K & 月 K: every panel redrawn with period-default ranges (W=1Y, M=5Y, D=3M) ──
     {
       const { dom, doc, window, errors } = await boot(asJs(META, D));
       try {
@@ -509,12 +553,19 @@ module.exports = {
         const day0 = chart.getOption().dataZoom[0];
         const weekOf = iso => { const d = new Date(iso + "T00:00:00Z");
           d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); };
+        const monthOf = iso => iso.slice(0, 7);
         const wk = D.filter(r => weekOf(r.date) === weekOf(last.date));
         const nWeeks = new Set(D.map(r => weekOf(r.date))).size;
+        const mo = D.filter(r => monthOf(r.date) === monthOf(last.date));
+        const nMonths = new Set(D.map(r => monthOf(r.date))).size;
+        const rangeState = () => [...doc.querySelectorAll("#seg-range button")]
+          .map(b => [b.dataset.v, b.textContent.trim(), b.getAttribute("aria-pressed")]);
 
         doc.querySelector("#seg-period button[data-v='W']").click();
         let opt = chart.getOption();
         const k = opt.series[0];
+        t.eq("週: dynamic range presets switch to 1Y/3Y/5Y with 1Y pressed",
+          rangeState(), [["12", "1Y", "true"], ["36", "3Y", "false"], ["60", "5Y", "false"]]);
         t.eq("週: one bar per calendar week", k.data.length, nWeeks);
         const hi = Math.max(...wk.map(r => r.high)), lo = Math.min(...wk.map(r => r.low));
         t.ok("週: the last bar opens on the week's first session and closes on its last",
@@ -528,9 +579,15 @@ module.exports = {
         t.eq("週: maintenance ratio is the week's last figure", ratio, lastRatio ? lastRatio.marginRatio : "-");
         t.ok("週: the index panel title says so", opt.title[0].text.includes("週"), opt.title[0].text);
         const w0 = opt.dataZoom[0];
-        t.ok("週: keeps about the same six months in view", w0.endValue === nWeeks - 1 &&
-          w0.endValue - w0.startValue >= 24 && w0.endValue - w0.startValue <= 28,
+        t.ok("週: defaults to about 1Y in view",
+          w0.endValue === nWeeks - 1 && w0.endValue - w0.startValue >= 48 && w0.endValue - w0.startValue <= 55,
           `${w0.startValue}-${w0.endValue}`);
+        doc.querySelector("#seg-range button[data-v='36']").click();
+        const w3y = chart.getOption().dataZoom[0];
+        t.ok("週: 3Y preset widens view beyond 1Y", w3y.startValue < w0.startValue && w3y.endValue === nWeeks - 1);
+        doc.querySelector("#seg-period button[data-v='W']").click();
+        t.eq("週: re-clicking 週 resets back to 1Y and re-presses 1Y",
+          [chart.getOption().dataZoom[0].startValue, rangeState()[0][2]], [w0.startValue, "true"]);
         const tip = opt.tooltip[0].formatter([{ dataIndex: nWeeks - 1 }]);
         t.ok("週: tooltip names the week's span", tip.includes(wk[0].date.replace(/-/g, "/")) && tip.includes("週漲跌"));
 
@@ -543,12 +600,58 @@ module.exports = {
         t.eq("週: clicking a week reads the tiles as of its last session",
           tileText(doc, "加權指數").v, fmt(target.close, 2));
 
+        // ── 月 K ──
+        doc.querySelector("#seg-period button[data-v='M']").click();
+        opt = chart.getOption();
+        const km = opt.series[0];
+        t.eq("月: dynamic range presets switch to 3Y/5Y/全部 with 5Y pressed",
+          rangeState(), [["36", "3Y", "false"], ["60", "5Y", "true"], ["0", "全部", "false"]]);
+        t.eq("月: one bar per calendar month", km.data.length, nMonths);
+        const mHi = Math.max(...mo.map(r => r.high)), mLo = Math.min(...mo.map(r => r.low));
+        t.ok("月: the last bar opens on the month's first session and closes on its last",
+          JSON.stringify(km.data[nMonths - 1]) === JSON.stringify([mo[0].open, last.close, mLo, mHi]),
+          JSON.stringify(km.data[nMonths - 1]));
+        const mTurn = opt.series.find(s => s.name === "成交金額").data[nMonths - 1];
+        t.ok("月: turnover is the month's total",
+          Math.abs(mTurn - mo.reduce((a, r) => a + r.turnoverYi, 0)) < 0.05, mTurn);
+        const mRatio = opt.series.find(s => s.name === "融資維持率").data[nMonths - 1];
+        const lastMRatio = [...mo].reverse().find(r => r.marginRatio != null);
+        t.eq("月: maintenance ratio is the month's last figure", mRatio, lastMRatio ? lastMRatio.marginRatio : "-");
+        t.ok("月: the index panel title says so", opt.title[0].text.includes("月"), opt.title[0].text);
+        const m0 = opt.dataZoom[0];
+        const mSpanOk = nMonths > 62
+          ? (m0.endValue === nMonths - 1 && m0.endValue - m0.startValue >= 57 && m0.endValue - m0.startValue <= 62)
+          : (m0.start === 0 && m0.end === 100);
+        t.ok("月: defaults to 5Y view (or full span if shorter)", mSpanOk, `${JSON.stringify(m0)} | nMonths=${nMonths}`);
+        doc.querySelector("#seg-range button[data-v='0']").click();
+        const mAll = chart.getOption().dataZoom[0];
+        t.ok("月: 全部 quick range shows full span", mAll.start === 0 && mAll.end === 100);
+        doc.querySelector("#seg-period button[data-v='M']").click();
+        t.eq("月: re-clicking 月 resets back to 5Y and re-presses 5Y",
+          [chart.getOption().dataZoom[0].startValue, rangeState()[1][2]], [m0.startValue, "true"]);
+        const mTip = opt.tooltip[0].formatter([{ dataIndex: nMonths - 1 }]);
+        const ymLabel = `${last.date.slice(0, 4)}/${last.date.slice(5, 7)} 月`;
+        t.ok("月: tooltip names the month header and 月漲跌",
+          mTip.includes(ymLabel) && mTip.includes("月漲跌"), mTip);
+        t.eq("月: x-axis formats ticks as YYYY/MM",
+          opt.xAxis[7].axisLabel.formatter("2026-10-30"), "2026/10");
+
+        // Clicking a month bar picks its last trading session for the tiles
+        const pickM = nMonths - 3;
+        const pxM = chart.convertToPixel({ xAxisIndex: 0 }, pickM);
+        chart.getZr().trigger("click", { offsetX: pxM, offsetY: g0.y + g0.height / 2 });
+        const targetM = D.filter(r => monthOf(r.date) === monthOf(chart.getOption().xAxis[0].data[pickM])).pop();
+        t.eq("月: clicking a month reads the tiles as of its last session",
+          tileText(doc, "加權指數").v, fmt(targetM.close, 2));
+
         doc.querySelector("#seg-period button[data-v='D']").click();
         opt = chart.getOption();
         t.eq("日: back to one bar per session", opt.series[0].data.length, D.length);
-        t.eq("日: the view ends on the newest session again", opt.dataZoom[0].endValue, day0.endValue);
+        t.eq("日: restores default 3M view and 3M/6M/1Y presets with 3M pressed",
+          [opt.dataZoom[0].startValue, opt.dataZoom[0].endValue, rangeState()],
+          [day0.startValue, day0.endValue, [["3", "3M", "true"], ["6", "6M", "false"], ["12", "1Y", "false"]]]);
         t.ok("日: the picked session stays marked", opt.series[0].markLine.data.length === 1 &&
-          opt.series[0].markLine.data[0].xAxis === target.date, JSON.stringify(opt.series[0].markLine.data));
+          opt.series[0].markLine.data[0].xAxis === targetM.date, JSON.stringify(opt.series[0].markLine.data));
         t.ok("no errors switching periods", errors.length === 0, errors.slice(0, 3).join(" || ") || "clean");
       } finally { dom.window.close(); }
     }
@@ -919,6 +1022,24 @@ module.exports = {
         t.eq("[live K-bar] 週 K updates tail in-place on live poll without duplicating weeks",
           [wkAfter.series[0].data.length, wkAfter.series[0].data[wkTailIdx][1], wkAfter.series[0].data[wkTailIdx][3]],
           [wkBefore.series[0].data.length, liveResp.taiex.price, Math.max(wkBefore.series[0].data[wkTailIdx][3], liveResp.taiex.high)]);
+
+        // Monthly K merges/appends live TAIEX bar cleanly without duplicating months
+        doc.querySelector("#seg-period button[data-v='M']").click();
+        await sleep(30);
+        const moBefore = chart.getOption();
+        const moTailIdx = moBefore.series[0].data.length - 1;
+        t.eq("[live K-bar] 月 K tail close reflects live TAIEX price",
+          moBefore.series[0].data[moTailIdx][1], liveResp.taiex.price);
+        liveResp = {
+          ...liveResp,
+          taiex: { ...liveResp.taiex, price: last.close + 340, change: 340, high: last.close + 360, timeText: "11:15" }
+        };
+        pollTick();
+        await sleep(60);
+        const moAfter = chart.getOption();
+        t.eq("[live K-bar] 月 K updates tail in-place on live poll without duplicating months",
+          [moAfter.series[0].data.length, moAfter.series[0].data[moTailIdx][1], moAfter.series[0].data[moTailIdx][3]],
+          [moBefore.series[0].data.length, liveResp.taiex.price, Math.max(moBefore.series[0].data[moTailIdx][3], liveResp.taiex.high)]);
         t.eq("[live K-bar] zero errors", errors, []);
       } finally { dom.window.close(); }
 

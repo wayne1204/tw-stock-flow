@@ -366,11 +366,10 @@
     .title-row{gap:8px}
     .btn-fav{padding:4px 10px}
     #chart-panel .panel-tools{width:100%;gap:8px;align-items:center}
-    #chart-panel #seg-range{flex:1 1 0;min-width:0;display:flex}
-    #chart-panel #seg-range button{flex:1 1 0;text-align:center;padding:3px 3px;min-height:36px}
+    #chart-panel #seg-range{display:none}
     #chart-panel #seg-kperiod{flex:0 0 auto}
     #chart-panel #seg-kperiod button{padding:3px 9px;min-height:36px}
-    #btn-panel-toggle{gap:5px;padding:4px 10px;font-size:12.5px}
+    #btn-panel-toggle{gap:5px;padding:4px 10px;font-size:12.5px;margin-left:auto}
     #btn-panel-toggle[aria-expanded="true"]{border-color:var(--ink-3)}
     #chart-panel #panel-toggles{display:none;order:4;width:100%;flex-wrap:wrap;gap:8px;padding-top:4px}
     #chart-panel #panel-toggles.m-open{display:flex}
@@ -540,12 +539,15 @@
           <span class="hint">點圖表可切換日期</span>
         </div>
         <div class="panel-tools">
+          <div class="seg seg-sm" id="seg-kperiod" role="group" aria-label="K 線週期">
+            <button data-v="D" aria-pressed="true" title="日 K（預設近 3 個月）">日<span class="period-long">線</span></button>
+            <button data-v="W" title="週 K（預設近 1 年）">週<span class="period-long">線</span></button>
+            <button data-v="M" title="月 K（預設近 5 年）">月<span class="period-long">線</span></button>
+          </div>
           <div class="seg seg-sm" id="seg-range" role="group" aria-label="圖表區間">
-            <button data-v="21">1M</button>
-            <button data-v="63">3M</button>
-            <button data-v="126" aria-pressed="true">6M</button>
+            <button data-v="63" aria-pressed="true">3M</button>
+            <button data-v="126">6M</button>
             <button data-v="252">1Y</button>
-            <button data-v="0">全部</button>
           </div>
           <div class="m-collapse panel-chips" id="panel-toggles" role="group" aria-label="顯示副圖">
             <button type="button" class="pchip" data-pg="main" aria-pressed="true">主力</button>
@@ -554,10 +556,6 @@
             <button type="button" class="pchip" data-pg="pe" aria-pressed="false">估值</button>
             <button type="button" class="pchip" data-pg="credit" aria-pressed="false" title="券資比、借券賣出餘額與當沖比">信用當沖</button>
             <button type="button" class="pchip" data-pg="qfii" aria-pressed="false" title="外資持股比率">外資持股</button>
-          </div>
-          <div class="seg seg-sm" id="seg-kperiod" role="group" aria-label="K 線週期">
-            <button data-v="D" aria-pressed="true">日</button>
-            <button data-v="W">週</button>
           </div>
           <button type="button" class="m-toggle m-toggle-inline" id="btn-panel-toggle" aria-expanded="false" aria-controls="panel-toggles">
             <span class="num" id="panel-toggle-lbl">副圖 (3)</span>

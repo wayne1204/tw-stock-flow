@@ -158,7 +158,14 @@ module.exports = {
       t.eq("big holder panel plots big400Pct", bigPts[bigPts.length - 1],
         fx.stock.holders[fx.stock.holders.length - 1].big400Pct);
       const dz = opt.dataZoom[0];
-      t.eq("default range is 6M (or all when shorter)", [dz.start, dz.end], [0, 100]);
+      t.eq("default range is 3M (63 bars on 80-session fixture)", [dz.startValue, dz.endValue], [17, 79]);
+      t.eq("#seg-kperiod precedes #seg-range left-to-right, and daily presets are 3M/6M/1Y with 3M pressed",
+        [[...doc.querySelectorAll("#chart-panel .panel-tools > .seg")].map(el => el.id),
+         [...doc.querySelectorAll("#seg-range button")].map(b => `${b.dataset.v}:${b.textContent}`),
+         doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v],
+        [["seg-kperiod", "seg-range"], ["63:3M", "126:6M", "252:1Y"], "63"]);
+      t.ok("mobile CSS hides #chart-panel #seg-range cleanly",
+        /#chart-panel #seg-range\{display:none\}/.test(read("stock.html")));
 
       t.eq("15 buy rows for 1 day", doc.querySelectorAll("#brokers .tbl:first-child tbody tr").length, 15);
       t.ok("MOPS panel shows last 2 months of revenue and announcements",
@@ -274,14 +281,69 @@ module.exports = {
         [kpiToggle().getAttribute("aria-expanded"), kpiOpen(), window.localStorage.getItem("stock-kpi-open")],
         ["true", "true", "true"]);
 
-      // ── Weekly K & panel toggles ──
+      // ── Weekly / Monthly K & dynamic 3-preset ranges (D=3M/6M/1Y, W=1Y/3Y/5Y, M=3Y/5Y/全部) ──
       doc.querySelector('#seg-kperiod button[data-v="W"]').click();
       const wkOpt = chart.getOption();
-      t.ok("weekly K aggregates sessions into fewer calendar-week bars",
+      t.ok("weekly K aggregates sessions into calendar-week bars, swaps presets to 1Y/3Y/5Y, and presses 1Y",
         wkOpt.series[0].name === "週K" && wkOpt.series[0].data.length < fx.stock.daily.length &&
-        wkOpt.title[0].text === "週 K", `${wkOpt.series[0].data.length} weeks`);
+        wkOpt.title[0].text === "週 K" &&
+        doc.getElementById("chart-title").textContent === "週 K 與籌碼" &&
+        [...doc.querySelectorAll("#seg-range button")].map(b => `${b.dataset.v}:${b.textContent}`).join(",") === "252:1Y,756:3Y,1260:5Y" &&
+        doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v === "252",
+        `${wkOpt.series[0].data.length} weeks`);
+      // Re-clicking active 週 resets from 5Y back to 1Y
+      doc.querySelector('#seg-range button[data-v="1260"]').click();
+      t.eq("clicking 5Y on 週 presses 5Y", doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v, "1260");
+      doc.querySelector('#seg-kperiod button[data-v="W"]').click();
+      t.eq("re-clicking 週 resets range back to 1Y", doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v, "252");
+
+      doc.querySelector('#seg-kperiod button[data-v="M"]').click();
+      const moOpt = chart.getOption();
+      const distinctMonths = new Set(fx.stock.daily.map(r => r.date.slice(0, 7))).size;
+      const moTip = moOpt.tooltip[0].formatter([{ dataIndex: distinctMonths - 1 }]);
+      const moXAxisFmt = moOpt.xAxis[moOpt.xAxis.length - 1].axisLabel.formatter;
+      t.ok("monthly K aggregates by calendar month, swaps presets to 3Y/5Y/全部, presses 5Y, and formats YYYY/MM + 月漲跌",
+        moOpt.series[0].name === "月K" &&
+        moOpt.series[0].data.length === distinctMonths &&
+        moOpt.title[0].text === "月 K" &&
+        doc.getElementById("chart-title").textContent === "月 K 與籌碼" &&
+        [...doc.querySelectorAll("#seg-range button")].map(b => `${b.dataset.v}:${b.textContent}`).join(",") === "756:3Y,1260:5Y,0:全部" &&
+        doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v === "1260" &&
+        /月漲跌/.test(moTip) && /\d{4}\/\d{2} 月/.test(moTip) &&
+        /^\d{4}\/\d{2}$/.test(moXAxisFmt(moOpt.xAxis[0].data[0])),
+        `${moOpt.series[0].data.length} months`);
+      // Re-clicking active 月 resets from 全部 back to 5Y
+      doc.querySelector('#seg-range button[data-v="0"]').click();
+      t.eq("clicking 全部 on 月 presses 全部", doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v, "0");
+      doc.querySelector('#seg-kperiod button[data-v="M"]').click();
+      t.eq("re-clicking 月 resets range back to 5Y", doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v, "1260");
+      // Clicking the first monthly bar selects that month's last trading session
+      const firstMonthKey = fx.stock.daily[0].date.slice(0, 7);
+      const firstMonthLast = fx.stock.daily.filter(r => r.date.slice(0, 7) === firstMonthKey).pop();
+      const [mpx, mpy] = chart.convertToPixel({ gridIndex: 0 }, [firstMonthLast.date, firstMonthLast.close]);
+      chart.getZr().trigger("click", { offsetX: mpx, offsetY: mpy });
+      t.eq("clicking a monthly K bar selects that month's last session", doc.getElementById("d-pick").value, firstMonthLast.date);
+      doc.getElementById("d-latest").click();
+
       doc.querySelector('#seg-kperiod button[data-v="D"]').click();
-      t.eq("back to daily K", chart.getOption().series[0].data.length, fx.stock.daily.length);
+      const backDz = chart.getOption().dataZoom[0];
+      t.eq("back to daily K restores 3M/6M/1Y presets, 3M pressed, and 3M zoom",
+        [chart.getOption().series[0].data.length, backDz.startValue, backDz.endValue,
+         [...doc.querySelectorAll("#seg-range button")].map(b => `${b.dataset.v}:${b.textContent}`),
+         doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v],
+        [fx.stock.daily.length, 17, 79, ["63:3M", "126:6M", "252:1Y"], "63"]);
+
+      // Clicking 1Y on 日 highlights 1Y, and re-clicking 日 resets cleanly back to 3M
+      doc.querySelector('#seg-range button[data-v="252"]').click();
+      t.eq("clicking 1Y on 日 presses 1Y and zooms to full 80d fixture",
+        [doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v,
+         chart.getOption().dataZoom[0].start, chart.getOption().dataZoom[0].end],
+        ["252", 0, 100]);
+      doc.querySelector('#seg-kperiod button[data-v="D"]').click();
+      t.eq("re-clicking 日 resets cleanly back to 3M and re-highlights 3M",
+        [chart.getOption().dataZoom[0].startValue, chart.getOption().dataZoom[0].endValue,
+         doc.querySelector('#seg-range button[aria-pressed="true"]').dataset.v],
+        [17, 79, "63"]);
 
       doc.querySelector('#panel-toggles button[data-pg="holders"]').click();
       t.eq("hiding 集保 drops 2 panels (9 → 7)", chart.getOption().grid.length, 7);
@@ -350,10 +412,10 @@ module.exports = {
       doc.getElementById("btn-theme").click();
       t.eq("and back to dark", [doc.documentElement.dataset.theme, upColor()], ["dark", darkUp]);
 
-      doc.querySelector('#seg-range button[data-v="21"]').click();
+      doc.querySelector('#seg-range button[data-v="63"]').click();
       await sleep(100);
       const z = chart.getOption().dataZoom[0];
-      t.eq("1M range zooms to the last 21 sessions", [z.startValue, z.endValue], [59, 79]);
+      t.eq("3M range zooms to the last 63 sessions", [z.startValue, z.endValue], [17, 79]);
 
       // ── Horizontal swipe pans the stock chart; vertical leaves it ──
       const touch = (type, x, y) => {
@@ -1651,7 +1713,7 @@ async function liveKbarFlow(t) {
         doc.querySelectorAll("#brokers .tbl:first-child tbody tr").length === 15);
 
       // Repeated 15s poll updates tail in-place and preserves custom user zoom
-      doc.querySelector('#seg-range button[data-v="21"]').click();
+      doc.querySelector('#seg-range button[data-v="63"]').click();
       await sleep(40);
       chart.dispatchAction({ type: "dataZoom", startValue: 10, endValue: 30 });
       await sleep(30);
@@ -1690,6 +1752,26 @@ async function liveKbarFlow(t) {
       t.eq("[live stock] 週 K updates tail OHLC in-place on live poll without duplicating weeks",
         [wk2.series[0].data.length, wkTail2[1], wkTail2[3]],
         [wkLen, quotesByCode["9999"].price, Math.max(wkTail1[3], quotesByCode["9999"].high)]);
+
+      // Monthly K merges/updates tail month bar cleanly in-place on live poll without duplicating months
+      doc.querySelector('#seg-kperiod button[data-v="M"]').click();
+      await sleep(40);
+      const mo1 = chart.getOption();
+      const moLen = mo1.series[0].data.length;
+      const moTail1 = mo1.series[0].data[moLen - 1];
+      t.eq("[live stock] 月 K tail close reflects live quote", moTail1[1], quotesByCode["9999"].price);
+      quotesByCode["9999"] = {
+        ...quotesByCode["9999"], price: staticLast.close + 38, change: 38, high: staticLast.close + 41,
+        volumeLots: 8900, timeText: "10:55"
+      };
+      pollTick();
+      await sleep(60);
+      const mo2 = chart.getOption();
+      const moTail2 = mo2.series[0].data[moLen - 1];
+      t.eq("[live stock] 月 K updates tail OHLC in-place on live poll without duplicating months",
+        [mo2.series[0].data.length, moTail2[1], moTail2[3]],
+        [moLen, quotesByCode["9999"].price, Math.max(moTail1[3], quotesByCode["9999"].high)]);
+
       doc.querySelector('#seg-kperiod button[data-v="D"]').click();
       await sleep(30);
 
