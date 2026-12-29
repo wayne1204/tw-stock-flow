@@ -254,11 +254,13 @@
   // already under /stock/), falling back to stock.html#<code> over file://,
   // local http.server and jsdom tests.
   const STOCK_PATH_RE = /^\/stock\/([0-9]{4,6}[A-Z]?)\/?$/i;
-  function stockUrl(code, loc){
+  const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function stockUrl(code, loc, date){
     const c = encodeURIComponent(String(code || ''));
     const l = loc || (typeof location !== 'undefined' ? location : null);
     const usePath = !!(l && (l.protocol === 'https:' || (typeof l.pathname === 'string' && l.pathname.startsWith('/stock/'))));
-    return usePath ? `/stock/${c}` : `stock.html#${c}`;
+    const q = date && ISO_DATE_RE.test(date) ? `?date=${encodeURIComponent(date)}` : '';
+    return usePath ? `/stock/${c}${q}` : `stock.html${q}#${c}`;
   }
   function stockCodeFromLocation(loc){
     const l = loc || (typeof location !== 'undefined' ? location : null);
@@ -271,10 +273,18 @@
     if(!raw) return '';
     try { return decodeURIComponent(raw); } catch { return raw; }
   }
+  function stockDateFromLocation(loc){
+    const l = loc || (typeof location !== 'undefined' ? location : null);
+    if(!l || typeof l.search !== 'string' || !l.search) return '';
+    try {
+      const d = new URLSearchParams(l.search).get('date') || '';
+      return ISO_DATE_RE.test(d) ? d : '';
+    } catch { return ''; }
+  }
 
   window.TWF = { barWidth, C, alpha, COLORS, BAND, readColors, CHART_FONT, chartTooltip, axisPointerLabel,
                  has, nf, sgn, yi, sgnYi, fd, updatedAt, pct, cls, esc,
                  isNarrow, isCoarse, reducedMotion, scrollOpts, segHandler, initTheme, showNoData, staleNote, touchPan,
-                 whenCharts, chartsReady, stockUrl, stockCodeFromLocation,
+                 whenCharts, chartsReady, stockUrl, stockCodeFromLocation, stockDateFromLocation,
                  TIERS, tierOfRank, capRanks, capText };
 })();

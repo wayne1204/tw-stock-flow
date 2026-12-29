@@ -353,6 +353,8 @@ module.exports = {
     let JSDOM = null, VirtualConsole = null;
     try { ({ JSDOM, VirtualConsole } = require("jsdom")); } catch {}
     if (JSDOM) {
+      const packSrc = read("web/js/pack.js");
+      const backtestSrc = read("web/js/backtest.js");
       const commonSrc = read("web/js/common.js");
       const stockSrc = read("web/js/stock.js");
       const makeMiniStock = (code, name) => ({
@@ -379,15 +381,14 @@ module.exports = {
           }),
           getInstanceByDom: () => null,
         };
-        window.StockBacktest = { render(){}, mount(){ return { update(){} }; } };
         window.STOCK_LIST = ${JSON.stringify(stockList)};
         window.STOCK_DATA = ${JSON.stringify(stockData)};
         window.STOCK_MOPS = {};
       </script>`;
       const testHtml = rawStockHtml
         .replace(/<link\s+rel="stylesheet"[^>]*>/g, "")
-        .replace('<script src="js/pack.js"></script>', "")
-        .replace('<script src="js/backtest.js"></script>', "")
+        .replace('<script src="js/pack.js"></script>', `<script>${packSrc}</script>`)
+        .replace('<script src="js/backtest.js"></script>', `<script>${backtestSrc}</script>`)
         .replace('<script src="data/stocks/index.js"></script>', stubScript)
         .replace('<script src="js/common.js"></script>', `<script>${commonSrc}</script>`)
         .replace('<script src="js/stock.js"></script>', `<script>${stockSrc}</script>`)
@@ -451,6 +452,35 @@ module.exports = {
           fileCase.doc.querySelector("base[href]"), null);
       } finally {
         fileCase.dom.window.close();
+      }
+
+      // Case D: ?date=YYYY-MM-DD query parameter boots on that date, keeps canonical clean,
+      // and updates URL query param when stepping dates (removing it on latest).
+      const dateCase = bootAt(`${ORIGIN}/stock/8888?date=2026-04-09`);
+      try {
+        await new Promise(r => setTimeout(r, 30));
+        t.eq("?date= boot has zero runtime errors", dateCase.errors, []);
+        t.eq("?date= selects matching trading date in #d-pick",
+          dateCase.doc.getElementById("d-pick").value, "2026-04-09");
+        t.eq("?date= keeps canonical pinned to /stock/8888 without ?date",
+          dateCase.doc.querySelector('link[rel="canonical"]').getAttribute("href"), `${ORIGIN}/stock/8888`);
+        t.eq("TWF.stockUrl appends ?date= on HTTPS",
+          dateCase.window.TWF.stockUrl("8888", dateCase.window.location, "2026-04-09"), "/stock/8888?date=2026-04-09");
+        t.eq("TWF.stockDateFromLocation reads valid ?date=",
+          dateCase.window.TWF.stockDateFromLocation(dateCase.window.location), "2026-04-09");
+        t.eq("TWF.stockDateFromLocation rejects invalid ?date=",
+          dateCase.window.TWF.stockDateFromLocation({ search: "?date=bad" }), "");
+
+        // Stepping to latest strips ?date= from URL
+        dateCase.doc.getElementById("d-latest").click();
+        t.eq("clicking 最新 clears ?date= from search", dateCase.window.location.search, "");
+        t.eq("clicking 最新 keeps pathname /stock/8888", dateCase.window.location.pathname, "/stock/8888");
+
+        // Stepping back adds ?date=2026-04-09
+        dateCase.doc.getElementById("d-prev").click();
+        t.eq("clicking prev sets ?date=2026-04-09", dateCase.window.location.search, "?date=2026-04-09");
+      } finally {
+        dateCase.dom.window.close();
       }
     }
   },

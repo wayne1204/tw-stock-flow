@@ -6,7 +6,7 @@
  */
 (function(){
   "use strict";
-  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, CHART_FONT, chartTooltip, isNarrow, stockUrl } = window.TWF;
+  const { has, nf, sgn, yi, sgnYi, fd, updatedAt, esc, segHandler, CHART_FONT, chartTooltip, isNarrow, stockUrl, stockDateFromLocation } = window.TWF;
   const MARGIN_CALL = window.MarketChart.MARGIN_CALL;
 
   const rows = window.TAIEX_DATA;
@@ -324,6 +324,12 @@
 
   const [dPick, dPrev, dNext, dLatest] = ['d-pick', 'd-prev', 'd-next', 'd-latest'].map(id => document.getElementById(id));
   dPick.min = rows[0].date; dPick.max = rows[newest].date;
+  const initQDate = stockDateFromLocation();
+  if(initQDate){
+    let i = newest;
+    while(i > 0 && rows[i].date > initQDate) i--;
+    setAt(i);
+  }
   function renderMeta(){
     document.getElementById('meta').textContent =
       `${fd(latestDate)} 收盤` +
@@ -400,9 +406,19 @@
   // Picking a session (date box, its buttons, or a click on the chart) reads
   // the tiles as of that day.
   let mc = null;                 // the chart, once ECharts is there (whenCharts)
+  function syncUrlDate(){
+    if(location.protocol === 'file:') return;
+    try {
+      const u = new URL(location.href);
+      if(at === newest) u.searchParams.delete('date');
+      else u.searchParams.set('date', rows[at].date);
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch {}
+  }
   function show(i){
     setAt(i);
     renderMeta();
+    syncUrlDate();
     renderTiles();
     if(mc) mc.mark(at === newest ? null : at);
   }
@@ -445,6 +461,7 @@
     mc.chart.on('dataZoom', () => setRangeBtn(null));
     setMonths();
     mc.render();
+    if(at !== newest){ mc.mark(at); mc.reveal(at); }
     drawBreadthChart();
     requestAnimationFrame(()=>{ mc.chart.resize(); if(breadthChart) breadthChart.resize(); });
   });

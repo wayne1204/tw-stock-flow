@@ -10,7 +10,8 @@
   // Palette (refilled on a theme change; renderers read COLORS at draw time)
   // and formatting come from js/common.js.
   const { barWidth, COLORS, alpha, CHART_FONT, chartTooltip, axisPointerLabel, has, nf, sgn, cls, fd, esc, isNarrow, isCoarse, scrollOpts,
-          segHandler: seg, initTheme, staleNote, touchPan, updatedAt, stockUrl, stockCodeFromLocation } = window.TWF;
+          segHandler: seg, initTheme, staleNote, touchPan, updatedAt, stockUrl, stockCodeFromLocation,
+          stockDateFromLocation } = window.TWF;
   const colorOf = v => !has(v) ? COLORS.ink2 : v>=0 ? COLORS.up : COLORS.down;
   const gap = v => has(v) ? v : '-';          // '-' renders as a gap in ECharts
   const sumOf = vs => { const xs = vs.filter(has); return xs.length ? xs.reduce((a,b)=>a+b,0) : null; };
@@ -1298,7 +1299,12 @@
         datesEl.innerHTML = parts.length ? `<strong>目前個股資料抓取日</strong>：${parts.join(' · ')}${tail}` : '';
         datesEl.hidden = !parts.length;
       }
-      sel = S.rows.length - 1;
+      const qDate = stockDateFromLocation();
+      let initSel = S.rows.length - 1;
+      if(qDate){
+        while(initSel > 0 && S.dates[initSel] > qDate) initSel--;
+      }
+      sel = initSel;
       trackedBroker = null;
       syncDate();
       renderKpis(); renderChart(); renderBrokers(); renderMops();
@@ -1396,12 +1402,23 @@
     document.getElementById('d-latest').disabled = isLatest();
     syncHeadOptsSummary();
   }
+  function syncUrlDate(){
+    if(!S) return;
+    const dateParam = isLatest() ? '' : S.dates[sel];
+    const nextUrl = stockUrl(S.stock.code, location, dateParam);
+    if(nextUrl.startsWith('/stock/') && !document.querySelector('base[href]')){
+      const base = document.createElement('base');
+      base.href = '/';
+      document.head.prepend(base);
+    }
+    try { history.replaceState(null, '', nextUrl); } catch {}
+  }
   // rezoom: move the chart window to the day (date box, buttons). A click on
   // the chart itself keeps the user's window and only moves the marker.
   function setSel(i, rezoom){
     if(!S) return;
     sel = Math.max(0, Math.min(S.rows.length-1, i));
-    syncDate(); renderKpis(); renderBrokers();
+    syncDate(); syncUrlDate(); renderKpis(); renderBrokers();
     if(!chart) return;
     if(rezoom) chart.dispatchAction({type:'dataZoom', ...zoomOpt()});
     chart.setOption({series: selMarks(), legend: maLegend()});
