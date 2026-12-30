@@ -784,12 +784,18 @@
   }
 
   let liveHeatmap = null;
-  function activeLiveHeatmap() {
-    if (!liveHeatmap || !liveHeatmap.quotes) return null;
-    if (liveHeatmap.state === "regular") return liveHeatmap;
+  let liveMovers = null;
+  function isLiveSnapshotActive(snap) {
+    if (!snap) return false;
+    if (snap.state === "regular") return true;
     const baseDate = (pulse && pulse.date) || "";
-    if (liveHeatmap.date && baseDate && liveHeatmap.date > baseDate) return liveHeatmap;
-    return null;
+    return !!(snap.date && baseDate && snap.date > baseDate);
+  }
+  function activeLiveHeatmap() {
+    return (liveHeatmap && liveHeatmap.quotes && isLiveSnapshotActive(liveHeatmap)) ? liveHeatmap : null;
+  }
+  function activeLiveMovers() {
+    return (liveMovers && liveMovers.movers && isLiveSnapshotActive(liveMovers)) ? liveMovers : null;
   }
 
   function renderHeatmap() {
@@ -1039,21 +1045,143 @@
   }
 
   // ── #movers: Strong Movers ────────────────────────────────
+  const ORDINARY_CODE_RE = /^[1-9]\d{3}$/;
+  const LIVE_MOVER_LIMIT = 25;
+
+  function liveMoverMetrics(s, lq) {
+    const price = has(lq[0]) ? lq[0] : null;
+    const chgPct = has(lq[1]) ? lq[1] : null;
+    const ampPct = has(lq[2]) ? lq[2] : null;
+    const volLots = has(lq[3]) ? lq[3] : null;
+    const turnoverYi = has(price) && has(volLots) ? +(price * volLots / 1e5).toFixed(2) : null;
+    const turnoverRate = has(volLots) && s && has(s.cap) && s.cap > 0 && has(s.close) && s.close > 0
+      ? +(volLots / (s.cap * 1e5 / s.close) * 100).toFixed(2) : null;
+    return { price, chgPct, ampPct, volLots, turnoverYi, turnoverRate };
+  }
+
+  function buildLiveMovers(liveH, kind) {
+    if (!liveH || !liveH.quotes || STOCK_MAP.size === 0) return null;
+    const liveKinds = {
+      gainers: {
+        pred: r => has(r.chgPct) && r.chgPct > 0,
+        cmp: (a, b) => (b.chgPct - a.chgPct) || ((b.turnoverYi || 0) - (a.turnoverYi || 0)) || a.code.localeCompare(b.code)
+      },
+      losers: {
+        pred: r => has(r.chgPct) && r.chgPct < 0,
+        cmp: (a, b) => (a.chgPct - b.chgPct) || ((b.turnoverYi || 0) - (a.turnoverYi || 0)) || a.code.localeCompare(b.code)
+      },
+      turnoverRate: {
+        pred: r => has(r.turnoverRate) && r.turnoverRate > 0,
+        cmp: (a, b) => (b.turnoverRate - a.turnoverRate) || ((b.turnoverYi || 0) - (a.turnoverYi || 0)) || a.code.localeCompare(b.code)
+      },
+      amplitude: {
+        pred: r => has(r.ampPct) && r.ampPct > 0,
+        cmp: (a, b) => (b.ampPct - a.ampPct) || ((b.turnoverYi || 0) - (a.turnoverYi || 0)) || a.code.localeCompare(b.code)
+      }
+    };
+    const spec = liveKinds[kind];
+    if (!spec) return null;
+
+    const tw = [];
+    const tp = [];
+    let hasMetric = kind === "gainers" || kind === "losers";
+    for (const [code, lq] of Object.entries(liveH.quotes)) {
+      if (!ORDINARY_CODE_RE.test(code) || !Array.isArray(lq)) continue;
+      const s = STOCK_MAP.get(code);
+      if (!s) continue;
+      const mv = liveMoverMetrics(s, lq);
+      if (kind === "amplitude" && has(mv.ampPct)) hasMetric = true;
+      if (kind === "turnoverRate" && has(mv.turnoverRate)) hasMetric = true;
+      const row = {
+        code,
+        name: s.name || "",
+        otc: s.otc ? 1 : 0,
+        sector: s.sector || null,
+        close: mv.price,
+        chgPct: mv.chgPct,
+        volume: mv.volLots,
+        turnoverYi: mv.turnoverYi,
+        turnoverRate: mv.turnoverRate,
+        ampPct: mv.ampPct,
+        newHigh: null
+      };
+      if (!spec.pred(row)) continue;
+      (row.otc ? tp : tw).push(row);
+    }
+    if (!hasMetric) return null;
+    tw.sort(spec.cmp);
+    tp.sort(spec.cmp);
+    return tw.slice(0, LIVE_MOVER_LIMIT).concat(tp.slice(0, LIVE_MOVER_LIMIT)).sort(spec.cmp);
+  }
+
   function renderMovers() {
     const m = (pulse && pulse.movers) || {};
-    const raw = Array.isArray(m[state.moverKind]) ? m[state.moverKind] : [];
+    const liveM = activeLiveMovers();
+    const liveH = activeLiveHeatmap();
+    const liveQuotes = liveH ? liveH.quotes : null;
+    const fullLiveList = (liveM && Array.isArray(liveM.movers[state.moverKind]))
+      ? liveM.movers[state.moverKind].map(r => {
+        const s = STOCK_MAP.get(r.code);
+        return {
+          ...r,
+          name: r.name || (s && s.name) || "",
+          sector: r.sector || (s && s.sector) || null,
+          newHigh: null
+        };
+      })
+      : null;
+    const fallbackLiveList = (!fullLiveList && liveH) ? buildLiveMovers(liveH, state.moverKind) : null;
+    const liveList = fullLiveList || fallbackLiveList;
+    const isFullLive = Array.isArray(fullLiveList);
+    const isLiveRanked = Array.isArray(liveList);
+    let raw;
+    let hasLiveOverlay = false;
+    if (isLiveRanked) {
+      raw = liveList;
+    } else {
+      const base = Array.isArray(m[state.moverKind]) ? m[state.moverKind] : [];
+      if (liveQuotes) {
+        raw = base.map(r => {
+          const lq = liveQuotes[r.code];
+          if (!Array.isArray(lq)) return r;
+          hasLiveOverlay = true;
+          const mv = liveMoverMetrics(STOCK_MAP.get(r.code), lq);
+          return {
+            ...r,
+            close: has(mv.price) ? mv.price : r.close,
+            chgPct: has(mv.chgPct) ? mv.chgPct : r.chgPct,
+            turnoverYi: has(mv.turnoverYi) ? mv.turnoverYi : r.turnoverYi,
+            turnoverRate: has(mv.turnoverRate) ? mv.turnoverRate : r.turnoverRate,
+            ampPct: has(mv.ampPct) ? mv.ampPct : r.ampPct
+          };
+        });
+      } else {
+        raw = base;
+      }
+    }
+
     const byMkt = state.moverMkt === "all" ? raw
       : raw.filter(r => (state.moverMkt === "tpex") === !!r.otc);
     const list = applyWatchlist(byMkt);
 
-    document.getElementById("movers-count").textContent =
-      `顯示 ${nf(list.length)} 檔（上市、上櫃各至多前 25 檔）` +
+    const countEl = document.getElementById("movers-count");
+    const baseCount = `顯示 ${nf(list.length)} 檔（上市、上櫃各至多前 25 檔）` +
       (state.wlCodes ? ` · 自選篩選中，原 ${nf(byMkt.length)} 檔` : "");
+    const liveSrc = isFullLive ? liveM : liveH;
+    const liveScope = isFullLive
+      ? `全市場 ${nf(liveM.scanned, 0)} 檔`
+      : (liveH ? `前 ${nf(liveH.count, 0)} 檔` : "");
+    const liveBdg = (isLiveRanked && liveSrc)
+      ? `<span class="live-bdg${liveSrc.state === "regular" ? "" : " closed"}">${liveSrc.state === "regular" ? "盤中即時" : "今日"}${liveSrc.timeText ? " " + esc(liveSrc.timeText) : ""} · ${liveScope}</span>`
+      : (hasLiveOverlay && liveH
+        ? `<span class="live-bdg${liveH.state === "regular" ? "" : " closed"}">現價${liveH.state === "regular" ? "即時" : "今日"}${liveH.timeText ? " " + esc(liveH.timeText) : ""}</span>`
+        : "");
+    countEl.innerHTML = esc(baseCount) + liveBdg;
 
     const cols = [
       { key: "code", label: "股票", txt: true, defaultDir: 1, render: r => stockCell(r) },
       { key: "sector", label: "產業", txt: true, defaultDir: 1, render: r => esc(r.sector || "—") },
-      { key: "close", label: "收盤", render: r => has(r.close) ? nf(r.close, 2) : "—" },
+      { key: "close", label: (isLiveRanked || hasLiveOverlay) ? "現價" : "收盤", render: r => has(r.close) ? nf(r.close, 2) : "—" },
       { key: "chgPct", label: "漲跌 %", tdCls: r => cls(r.chgPct),
         render: r => has(r.chgPct) ? sgn(r.chgPct, 2) + "%" : "—" },
       { key: "turnoverYi", label: "成交金額（億）",
@@ -1612,10 +1740,12 @@
     subtabsEl.classList.toggle("fade-r", subtabsEl.scrollLeft < maxScroll - 4);
   }
 
+  let pollLiveMovers = () => {};
+
   function renderActiveTab() {
     if (state.tab === "sectors") renderSectors();
     else if (state.tab === "heatmap") renderHeatmap();
-    else if (state.tab === "movers") renderMovers();
+    else if (state.tab === "movers") { renderMovers(); pollLiveMovers(); }
     else if (state.tab === "credit") renderCredit();
     else if (state.tab === "flows") renderFlows();
     else if (state.tab === "disposal") renderDisposal();
@@ -1879,6 +2009,7 @@
           if (data && data.quotes && data.count > 0) {
             liveHeatmap = data;
             if (state.tab === "heatmap") renderHeatmap();
+            else if (state.tab === "movers") renderMovers();
           }
         })
         .catch(() => {})
@@ -1889,5 +2020,44 @@
       else if (liveHeatmap && liveHeatmap.state === "regular") poll();
     });
     poll();
+  })();
+
+  // 1-minute live full-market strong movers snapshot, fetched lazily when #movers is viewed.
+  (function initLiveMoversSnapshot() {
+    if (location.protocol === "file:" || typeof fetch !== "function") return;
+    let timer = null;
+    let inFlight = false;
+    let lastFetchedAt = 0;
+    const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const schedule = () => {
+      clearTimer();
+      if (state.tab !== "movers" || !liveMovers || liveMovers.state !== "regular" || document.hidden) return;
+      timer = setTimeout(poll, 60000);
+    };
+    const poll = () => {
+      if (inFlight || document.hidden || state.tab !== "movers") return;
+      if (lastFetchedAt && Date.now() - lastFetchedAt < 55000 && (!liveMovers || liveMovers.state !== "regular")) return;
+      inFlight = true;
+      fetch("/api/tw-quote?type=movers", { cache: "no-store" })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data && data.movers && data.scanned > 0) {
+            liveMovers = data;
+            lastFetchedAt = Date.now();
+            if (state.tab === "movers") renderMovers();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight = false; schedule(); });
+    };
+    pollLiveMovers = () => {
+      if (!lastFetchedAt || Date.now() - lastFetchedAt >= 55000) poll();
+      else schedule();
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) clearTimer();
+      else if (state.tab === "movers" && liveMovers && liveMovers.state === "regular") poll();
+    });
+    if (state.tab === "movers") poll();
   })();
 })();

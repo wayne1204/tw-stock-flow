@@ -39,7 +39,7 @@ module.exports = {
   async run(t) {
     const mod = await import(pathToFileURL(path.resolve(__dirname, "../../server/tw-quote.mjs")).href);
     const { CODE_RE, yahooSymbolFor, parseTwQuotePayload, isTwMarketHours,
-      parseMisItem, parseTopStocksFromIndexJs, handleTwQuote } = mod;
+      parseMisItem, parseTopStocksFromIndexJs, parseOrdinaryStocksFromIndexJs, handleTwQuote } = mod;
 
     // 1. Symbol mapping & code validation
     t.ok("CODE_RE accepts 2330, 0050, 2881A",
@@ -108,6 +108,102 @@ module.exports = {
     const parsedClosed = parseTwQuotePayload(livePayload, { symbol: "2330.TW", nowSec: regEnd + 600 });
     t.eq("parseTwQuotePayload detects closed state after regular window", parsedClosed.state, "closed");
 
+    // Multi-day 1d/5d regression: Yahoo ^TWII occasionally returns a stale previousClose
+    // (2 trading days old) while the 5d daily bars hold the real prior close.
+    const tDec28 = Math.floor(Date.parse("2026-12-28T09:00:00+08:00") / 1000);
+    const tDec29 = Math.floor(Date.parse("2026-12-29T09:00:00+08:00") / 1000);
+    const tDec30 = Math.floor(Date.parse("2026-12-30T12:57:00+08:00") / 1000);
+    const multiDayTaiex = {
+      chart: {
+        result: [{
+          meta: {
+            symbol: "^TWII",
+            range: "5d",
+            regularMarketPrice: 38768.42,
+            previousClose: 37870.3,        // stale (Dec 28)
+            chartPreviousClose: 37271.13,  // 5 days ago (Dec 23)
+            regularMarketTime: tDec30,
+            regularMarketDayHigh: 38868.53,
+            regularMarketDayLow: 38373.31,
+            currentTradingPeriod: { regular: { start: tDec30 - 14220, end: tDec30 + 1980 } },
+          },
+          timestamp: [tDec28, tDec29, tDec30],
+          indicators: {
+            quote: [{
+              open: [38000, 38100, 38718.55],
+              high: [38150, 38800, 38868.53],
+              low: [37700, 38050, 38373.31],
+              close: [37870.34, 38774.44, 38768.42],
+              volume: [0, 0, 0],
+            }],
+          },
+        }],
+        error: null,
+      },
+    };
+    const parsedMulti = parseTwQuotePayload(multiDayTaiex, { symbol: "^TWII", nowSec: tDec30 });
+    t.eq("multi-day 1d/5d derives prevClose from prior session bar instead of stale meta",
+      [parsedMulti.prevClose, parsedMulti.change, parsedMulti.changePct],
+      [38774.44, -6.02, -0.02]);
+    t.eq("multi-day 1d/5d reads open/high/low strictly from today's bar",
+      [parsedMulti.open, parsedMulti.high, parsedMulti.low],
+      [38718.55, 38868.53, 38373.31]);
+
+    // Early-morning tick before today's daily bar appears in timestamp:
+    // prevClose still resolves to Dec 29, and OHLCV does not leak Dec 29's bar.
+    const preBarStock = {
+      chart: {
+        result: [{
+          meta: {
+            symbol: "2330.TW",
+            range: "5d",
+            regularMarketPrice: 2150,
+            chartPreviousClose: 2065,
+            regularMarketTime: tDec30,
+            currentTradingPeriod: { regular: { start: tDec30 - 14220, end: tDec30 + 1980 } },
+          },
+          timestamp: [tDec28, tDec29],
+          indicators: {
+            quote: [{
+              open: [2110, 2130],
+              high: [2125, 2145],
+              low: [2105, 2120],
+              close: [2120, 2140],
+              volume: [20000000, 25000000],
+            }],
+          },
+        }],
+        error: null,
+      },
+    };
+    const parsedPreBar = parseTwQuotePayload(preBarStock, { symbol: "2330.TW", nowSec: tDec30 });
+    t.eq("multi-day before today's bar uses prior close and does not leak prior OHLCV",
+      [parsedPreBar.prevClose, parsedPreBar.change, parsedPreBar.changePct, parsedPreBar.open, parsedPreBar.high, parsedPreBar.low, parsedPreBar.volumeLots],
+      [2140, 10, 0.47, null, null, null, null]);
+
+    // Multi-day range with no prior bar and no previousClose must not use chartPreviousClose
+    const noPriorMulti = {
+      chart: {
+        result: [{
+          meta: {
+            symbol: "9999.TW",
+            range: "5d",
+            regularMarketPrice: 105,
+            chartPreviousClose: 90,
+            regularMarketTime: tDec30,
+            currentTradingPeriod: { regular: { start: tDec30 - 14220, end: tDec30 + 1980 } },
+          },
+          timestamp: [tDec30],
+          indicators: { quote: [{ open: [100], high: [106], low: [99], close: [105], volume: [500000] }] },
+        }],
+        error: null,
+      },
+    };
+    const parsedNoPrior = parseTwQuotePayload(noPriorMulti, { symbol: "9999.TW", nowSec: tDec30 });
+    t.eq("multi-day range without prior bar does not fall back to chartPreviousClose",
+      [parsedNoPrior.prevClose, parsedNoPrior.change, parsedNoPrior.changePct],
+      [null, null, null]);
+
     let threw = false;
     try { parseTwQuotePayload({ chart: { result: [] } }, { symbol: "2330.TW" }); }
     catch { threw = true; }
@@ -166,6 +262,8 @@ module.exports = {
     t.eq("type=index sets 10s Cache-Control", idxRes.headers.get("Cache-Control"), "public, max-age=10");
     const idxBody = await idxRes.json();
     t.eq("type=index returns taiex & tpex prices", [idxBody.taiex.price, idxBody.tpex.price], [23456.78, 265.4]);
+    t.ok("handleTwQuote fetches Yahoo 1d/5d bars for accurate previousClose",
+      fetchedUrls.length >= 2 && fetchedUrls.every(u => u.includes("interval=1d&range=5d")));
 
     // Second request hits cache without calling upstream
     const callsBefore = fetchedUrls.length;
@@ -204,16 +302,16 @@ module.exports = {
     t.eq("isTwMarketHours false on Tue 14:00 Taipei", isTwMarketHours(new Date("2026-12-29T14:00:00+08:00")), false);
     t.eq("isTwMarketHours false on Sun 10:30 Taipei", isTwMarketHours(new Date("2026-12-27T10:30:00+08:00")), false);
 
-    const misDirect = parseMisItem({ c: "2330", z: "2150.00", y: "2120.00", d: "20261229", t: "10:55:57" });
-    t.eq("parseMisItem parses direct z price and chgPct",
-      [misDirect.code, misDirect.price, misDirect.chgPct, misDirect.date, misDirect.timeText],
-      ["2330", 2150, 1.42, "2026-12-29", "10:55"]);
+    const misDirect = parseMisItem({ c: "2330", z: "2150.00", y: "2120.00", h: "2160.00", l: "2110.00", v: "18500", d: "20261229", t: "10:55:57" });
+    t.eq("parseMisItem parses direct z price, chgPct, ampPct, volLots",
+      [misDirect.code, misDirect.price, misDirect.chgPct, misDirect.ampPct, misDirect.volLots, misDirect.date, misDirect.timeText],
+      ["2330", 2150, 1.42, 2.36, 18500, "2026-12-29", "10:55"]);
 
     const misFallback = parseMisItem({
       c: "2330", z: "-", trade: { z: "2145.0000" }, y: "2120.0000", d: "20261229", t: "10:55:57",
     });
-    t.eq("parseMisItem falls back from z='-' to trade.z",
-      [misFallback.price, misFallback.chgPct], [2145, 1.18]);
+    t.eq("parseMisItem falls back from z='-' to trade.z and leaves missing ampPct/volLots null",
+      [misFallback.price, misFallback.chgPct, misFallback.ampPct, misFallback.volLots], [2145, 1.18, null, null]);
 
     const parsedTop = parseTopStocksFromIndexJs(
       'window.STOCK_LIST=[{"code":"2317","exchange":"TWSE","cap":300},{"code":"2330","exchange":"TWSE","cap":900},{"code":"6488","exchange":"TPEx","cap":100}];',
@@ -224,7 +322,7 @@ module.exports = {
 
     const misMockFetch = async () => new Response(JSON.stringify({
       msgArray: [
-        { c: "2330", z: "-", trade: { z: "2145.00" }, y: "2120.00", d: "20261229", t: "10:56:00" },
+        { c: "2330", z: "-", trade: { z: "2145.00" }, y: "2120.00", h: "2160.00", l: "2115.00", v: "12345", d: "20261229", t: "10:56:00" },
         { c: "6488", z: "510.00", y: "500.00", d: "20261229", t: "10:55:30" },
       ],
     }), { status: 200 });
@@ -241,14 +339,65 @@ module.exports = {
     t.eq("type=heatmap returns 200 with 60s Cache-Control",
       [heatRes.status, heatRes.headers.get("Cache-Control")], [200, "public, max-age=60"]);
     const heatBody = await heatRes.json();
-    t.eq("type=heatmap returns compact [price, chgPct] snapshot",
+    t.eq("type=heatmap returns compact [price, chgPct, ampPct, volLots] snapshot",
       [heatBody.state, heatBody.date, heatBody.timeText, heatBody.count, heatBody.quotes["2330"], heatBody.quotes["6488"]],
-      ["regular", "2026-12-29", "10:56", 2, [2145, 1.18], [510, 2]]);
+      ["regular", "2026-12-29", "10:56", 2, [2145, 1.18, 2.12, 12345], [510, 2]]);
 
     const heatFail = await handleTwQuote(
       makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=heatmap"),
       { fetch: async () => new Response("err", { status: 503 }), cache: null, topStocks: [{ code: "2330", ex: "tse" }] },
     );
     t.eq("type=heatmap returns 502 when all MIS chunks fail", heatFail.status, 502);
+
+    // 5. Full-market live movers (all ordinary TWSE + TPEx stocks via TWSE MIS)
+    const parsedOrd = parseOrdinaryStocksFromIndexJs(
+      'window.STOCK_LIST=[{"code":"0050","name":"台灣50","exchange":"TWSE","cap":5000},{"code":"2330","name":"台積電","exchange":"TWSE","cap":550000},{"code":"6488","name":"環球晶","exchange":"TPEx","cap":2000},{"code":"9999","name":"已下市","exchange":"TWSE","cap":10,"delisted":true}];',
+    );
+    t.eq("parseOrdinaryStocksFromIndexJs keeps only active 4-digit ordinary stocks",
+      parsedOrd.map(s => [s.code, s.otc, s.cap]),
+      [["2330", 0, 550000], ["6488", 1, 2000]]);
+
+    const moversMisFetch = async () => new Response(JSON.stringify({
+      msgArray: [
+        { c: "2330", z: "2160.00", y: "2140.00", h: "2170.00", l: "2130.00", v: "10000", d: "20261230", t: "13:10:00" },
+        { c: "3529", z: "110.00", y: "100.00", h: "110.00", l: "101.00", v: "5000", d: "20261230", t: "13:10:05" },
+        { c: "6488", z: "475.00", y: "500.00", h: "502.00", l: "470.00", v: "8000", d: "20261230", t: "13:09:50" },
+      ],
+    }), { status: 200 });
+
+    const moversRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=movers"),
+      {
+        fetch: moversMisFetch,
+        cache: fakeCache,
+        ordinaryStocks: [
+          { code: "2330", name: "台積電", otc: 0, ex: "tse", cap: 550000 },
+          { code: "3529", name: "力旺", otc: 1, ex: "otc", cap: 100 },
+          { code: "6488", name: "環球晶", otc: 1, ex: "otc", cap: 2000 },
+        ],
+        now: new Date("2026-12-30T13:10:00+08:00"),
+      },
+    );
+    t.eq("type=movers returns 200 with 60s Cache-Control",
+      [moversRes.status, moversRes.headers.get("Cache-Control")], [200, "public, max-age=60"]);
+    const moversBody = await moversRes.json();
+    t.eq("type=movers ranks gainers, losers, amplitude, turnoverRate across all ordinary stocks",
+      [
+        moversBody.state,
+        moversBody.date,
+        moversBody.timeText,
+        moversBody.scanned,
+        moversBody.movers.gainers.map(r => r.code),
+        moversBody.movers.losers.map(r => r.code),
+        moversBody.movers.amplitude.map(r => r.code),
+        moversBody.movers.turnoverRate[0].code,
+      ],
+      ["regular", "2026-12-30", "13:10", 3, ["3529", "2330"], ["6488"], ["3529", "6488", "2330"], "3529"]);
+
+    const moversFail = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=movers"),
+      { fetch: async () => new Response("err", { status: 503 }), cache: null, ordinaryStocks: [{ code: "2330", name: "台積電", otc: 0, ex: "tse", cap: 550000 }] },
+    );
+    t.eq("type=movers returns 502 when all MIS chunks fail", moversFail.status, 502);
   },
 };
