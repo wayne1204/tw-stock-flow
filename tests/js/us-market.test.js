@@ -369,7 +369,7 @@ module.exports = {
       t.eq("intradaySparkOf uses pre-market bars when regular session has not started",
         [preOnly.spark, preOnly.sparkProgress], [[224, 225.5, 226], 1]);
 
-      // Futures 23H bars: keeps all bars and computes progress against ctp.regular when state === "futures"
+      // Futures 23H bars from 1mo payload: filters to current ctp.regular session and computes mid-session progress
       const futStart = 1797915600, futEnd = 1798002000;
       const futMeta2 = {
         isCMEFuture: true,
@@ -377,16 +377,31 @@ module.exports = {
         currentTradingPeriod: { regular: { start: futStart, end: futEnd } },
       };
       const futBars = [
-        { t: futStart - 300, c: 6010 },
+        { t: futStart - 86400 * 5, c: 5900 }, // prior week (excluded)
+        { t: futStart - 300, c: 6010 },       // prior session (excluded when current session has >= 2 bars)
         { t: futStart + 21600, c: 6025 },
-        { t: futStart + 43200, c: 6040 }, // 50% of 24h futures window
+        { t: futStart + 43200, c: 6040 },     // 50% of 24h futures window
       ];
       const futLive = intradaySparkOf(futBars, futMeta2, {
         price: 6042.5, previousClose: 6018.25, state: "futures", kind: "future",
       });
-      t.eq("intradaySparkOf keeps all 23H futures bars and computes mid-session progress",
+      t.eq("intradaySparkOf filters 1mo futures bars to current session and computes mid-session progress",
         [futLive.spark, futLive.sparkRef, futLive.sparkProgress],
-        [[6010, 6025, 6040, 6042.5], 6018.25, 0.5]);
+        [[6025, 6040, 6042.5], 6018.25, 0.5]);
+
+      // Futures rollover fallback: when current ctp.regular has < 2 bars, slices to latest 24h (never full month) & sparkProgress=1
+      const futRolloverBars = [
+        { t: futStart - 86400 * 3, c: 5950 }, // 3 days ago (excluded)
+        { t: futStart - 7200, c: 6010 },
+        { t: futStart - 3600, c: 6020 },
+        { t: futStart + 300, c: 6022 },       // only 1 bar in new session
+      ];
+      const futRollover = intradaySparkOf(futRolloverBars, futMeta2, {
+        price: 6022, previousClose: 6018.25, state: "futures", kind: "future",
+      });
+      t.eq("intradaySparkOf futures rollover falls back to latest 24h window with sparkProgress=1",
+        [futRollover.spark, futRollover.sparkProgress],
+        [[6010, 6020, 6022], 1]);
 
       // Downsampling > 60 points preserves exact length 60 and exact first & last values
       const manyBars = Array.from({ length: 120 }, (_, i) => ({ t: regStart + i * 180, c: 100 + i }));
@@ -428,10 +443,14 @@ module.exports = {
         },
       });
       const body = await res.json();
-      t.eq("/api/us-market makes 1 Yahoo 5m/1d call per symbol (4 total, zero interval=1d calls)",
-        [seenUrls.length, seenUrls.every(u => u.includes("interval=5m&range=1d&includePrePost=true")),
+      const futUrls = seenUrls.filter(u => u.includes("ES%3DF") || u.includes("NQ%3DF"));
+      const eqUrls = seenUrls.filter(u => u.includes("SOXX") || u.includes("TSM"));
+      t.eq("/api/us-market fetches 15m/1mo for CME futures and 5m/1d for equities (4 total, zero interval=1d calls)",
+        [seenUrls.length,
+         futUrls.length === 2 && futUrls.every(u => u.includes("interval=15m&range=1mo&includePrePost=true")),
+         eqUrls.length === 2 && eqUrls.every(u => u.includes("interval=5m&range=1d&includePrePost=true")),
          seenUrls.some(u => u.includes("interval=1d"))],
-        [4, true, false]);
+        [4, true, true, false]);
       t.eq("/api/us-market attaches intraday spark, sparkRef and sparkProgress on quotes",
         [body.quotes[2].spark, body.quotes[2].sparkRef, body.quotes[2].sparkProgress],
         [[228, 229.5, 231, 231.5], 227, 0.5]);

@@ -183,14 +183,54 @@
   });
 
   // Phones: a one-finger horizontal swipe pans an ECharts dataZoom window while
-  // a vertical swipe still scrolls the page. touch-action:pan-y hands vertical
-  // drags to the browser and leaves horizontal swipes (and pinch-zoom) here.
+  // a vertical swipe still scrolls the page; a two-finger pinch zooms smoothly
+  // in proportion to finger spread (replacing ECharts' fixed 1.1x-per-frame
+  // pinch step, which jumps too fast on high-refresh screens).
   function touchPan({ el, chart, getState }){
     el.style.touchAction = 'pan-y';
-    let lastPan = 0, t0 = null, raf = 0, next = null;
+    const PINCH_SENSITIVITY = 0.65;
+    let lastPan = 0, t0 = null, p0 = null, raf = 0, pending = null;
+    const scheduleZoom = (s, e) => {
+      pending = [s, e];
+      lastPan = Date.now();
+      if(!raf) raf = requestAnimationFrame(() => {
+        raf = 0;
+        if(!pending) return;
+        const [startValue, endValue] = pending;
+        pending = null;
+        chart.dispatchAction({ type:'dataZoom', startValue, endValue });
+      });
+    };
+    const startPinch = e => {
+      p0 = null;
+      const st = getState();
+      if(!st || st.N <= 1) return false;
+      const a = e.touches[0], b = e.touches[1];
+      const dist0 = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+      if(dist0 < 12) return false;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { top:0, left:0 };
+      const midY = (a.clientY + b.clientY) / 2;
+      if(has(st.sliderTop) && midY - (rect.top || 0) > st.sliderTop) return false;
+      const r = st.range || { s:0, e:st.N - 1 };
+      const span0 = Math.max(1, r.e - r.s);
+      const w = Math.max(1, chart.getWidth() - st.left - st.right);
+      const midX = (a.clientX + b.clientX) / 2;
+      const anchor = Math.max(0, Math.min(1, (midX - (rect.left || 0) - st.left) / w));
+      p0 = { dist0, span0, anchor, pivot: r.s + anchor * span0, N: st.N };
+      return true;
+    };
     el.addEventListener('touchstart', e => {
       t0 = null;
-      if(e.touches.length !== 1) return;
+      const n = e.touches ? e.touches.length : 0;
+      if(n === 2){
+        if(startPinch(e)){
+          if(typeof e.preventDefault === 'function') e.preventDefault();
+          if(typeof e.stopPropagation === 'function') e.stopPropagation();
+        }
+        return;
+      }
+      p0 = null;
+      if(n !== 1) return;
       const st = getState();
       if(!st || st.N <= 1) return;
       const { clientX:x, clientY:y } = e.touches[0];
@@ -198,9 +238,27 @@
       const r = st.range || { s:0, e:st.N - 1 };
       if(r.s <= 0 && r.e >= st.N - 1) return;
       t0 = { x, y, r, st, dir:null };
-    }, { passive:true });
+    }, { passive:false, capture:true });
     el.addEventListener('touchmove', e => {
-      if(!t0 || e.touches.length !== 1){ t0 = null; return; }
+      const n = e.touches ? e.touches.length : 0;
+      if(n === 2){
+        t0 = null;
+        if(!p0 && !startPinch(e)) return;
+        if(typeof e.preventDefault === 'function') e.preventDefault();
+        if(typeof e.stopPropagation === 'function') e.stopPropagation();
+        const a = e.touches[0], b = e.touches[1];
+        const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+        if(dist < 8) return;
+        const ratio = Math.max(0.1, dist / p0.dist0);
+        const effRatio = Math.pow(ratio, PINCH_SENSITIVITY);
+        const minSpan = Math.min(p0.N - 1, 9);
+        const newSpan = Math.max(minSpan, Math.min(p0.N - 1, Math.round(p0.span0 / effRatio)));
+        const s = Math.max(0, Math.min(p0.N - 1 - newSpan, Math.round(p0.pivot - p0.anchor * newSpan)));
+        scheduleZoom(s, s + newSpan);
+        return;
+      }
+      if(p0){ p0 = null; return; }
+      if(!t0 || n !== 1){ t0 = null; return; }
       const dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
       if(!t0.dir){
         if(Math.hypot(dx, dy) < 8) return;
@@ -210,14 +268,15 @@
       const { N, left, right } = t0.st;
       const w = Math.max(1, chart.getWidth() - left - right);
       const span = t0.r.e - t0.r.s;
-      next = Math.max(0, Math.min(N - 1 - span, t0.r.s - Math.round(dx / w * (span + 1))));
-      lastPan = Date.now();
-      if(!raf) raf = requestAnimationFrame(() => {
-        raf = 0;
-        chart.dispatchAction({ type:'dataZoom', startValue:next, endValue:next + span });
-      });
-    }, { passive:true });
-    el.addEventListener('touchend', () => { t0 = null; }, { passive:true });
+      const s = Math.max(0, Math.min(N - 1 - span, t0.r.s - Math.round(dx / w * (span + 1))));
+      scheduleZoom(s, s + span);
+    }, { passive:false, capture:true });
+    el.addEventListener('touchend', e => {
+      const n = e && e.touches ? e.touches.length : 0;
+      if(n < 2) p0 = null;
+      if(n === 0) t0 = null;
+    }, { passive:true, capture:true });
+    el.addEventListener('touchcancel', () => { t0 = null; p0 = null; }, { passive:true, capture:true });
     return { recentlyPanned: () => Date.now() - lastPan < 400 };
   }
 

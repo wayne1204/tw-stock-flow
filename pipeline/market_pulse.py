@@ -185,6 +185,22 @@ def _extract_stock(s, calendar=None, sector_map=None, altered_codes=None, qfii_m
             return None
         return lots_val * close / 1e5
 
+    def ret_n(days):
+        if close is None or close <= 0 or len(rows_long) <= days:
+            return None
+        prev_c = rows_long[-1 - days].get("close")
+        if prev_c is None or prev_c <= 0:
+            return None
+        return (close / prev_c - 1.0) * 100.0
+
+    def flow_sum_yi(field, days):
+        if close is None:
+            return None
+        vals = [row.get(field) for row in rows_long[-days:] if row.get(field) is not None]
+        if not vals:
+            return None
+        return sum(vals) * close / 1e5
+
     return {
         "date": d,
         "code": code,
@@ -196,6 +212,8 @@ def _extract_stock(s, calendar=None, sector_map=None, altered_codes=None, qfii_m
         "prevClose": prev_close,
         "chgPct": chg_pct,
         "chgPctRaw": chg_pct_raw,
+        "ret5Raw": ret_n(5),
+        "ret20Raw": ret_n(20),
         "dir": (1 if close > prev_close else -1 if close < prev_close else 0)
         if close is not None and prev_close is not None and close > 0 and prev_close > 0
         else None,
@@ -209,8 +227,14 @@ def _extract_stock(s, calendar=None, sector_map=None, altered_codes=None, qfii_m
         "cap": cap,
         "foreign": int(round(last["foreign"])) if last.get("foreign") is not None else None,
         "foreignYi": flow_yi(last.get("foreign")),
+        "foreign5Yi": flow_sum_yi("foreign", 5),
+        "foreign20Yi": flow_sum_yi("foreign", 20),
         "trustYi": flow_yi(last.get("trust")),
+        "trust5Yi": flow_sum_yi("trust", 5),
+        "trust20Yi": flow_sum_yi("trust", 20),
         "dealerYi": flow_yi(last.get("dealer")),
+        "dealer5Yi": flow_sum_yi("dealer", 5),
+        "dealer20Yi": flow_sum_yi("dealer", 20),
         "shortMarginRatio": sm_ratio,
         "marginUtilPct": m_util,
         "marginBalance": round(m_bal, 0) if m_bal is not None else None,
@@ -336,24 +360,52 @@ class MarketPulse:
 
         sectors = []
         for sec, group in by_sector.items():
-            chgs = [r["chgPctRaw"] for r in group if r["chgPctRaw"] is not None]
-            cap_pairs = [(r["cap"], r["chgPctRaw"]) for r in group if r["cap"] and r["chgPctRaw"] is not None]
+            def _agg_period(ret_key, f_key, t_key, d_key):
+                rets = [r[ret_key] for r in group if r.get(ret_key) is not None]
+                cp = [(r["cap"], r[ret_key]) for r in group if r["cap"] and r.get(ret_key) is not None]
+                cs = sum(c for c, _ in cp)
+                fs = [r[f_key] for r in group if r.get(f_key) is not None]
+                ts = [r[t_key] for r in group if r.get(t_key) is not None]
+                ds = [r[d_key] for r in group if r.get(d_key) is not None]
+                return {
+                    "avg": round(sum(rets) / len(rets), 2) if rets else None,
+                    "cap": round(sum(c * p for c, p in cp) / cs, 2) if cs > 0 else None,
+                    "f": round(sum(fs), 2) if fs else None,
+                    "t": round(sum(ts), 2) if ts else None,
+                    "d": round(sum(ds), 2) if ds else None,
+                    "up": sum(1 for v in rets if v > 0) if rets else None,
+                    "dn": sum(1 for v in rets if v < 0) if rets else None,
+                }
+
+            p1 = _agg_period("chgPctRaw", "foreignYi", "trustYi", "dealerYi")
+            p5 = _agg_period("ret5Raw", "foreign5Yi", "trust5Yi", "dealer5Yi")
+            p20 = _agg_period("ret20Raw", "foreign20Yi", "trust20Yi", "dealer20Yi")
             turns = [r["turnoverYi"] for r in group if r["turnoverYi"] is not None]
-            fgns = [r["foreignYi"] for r in group if r["foreignYi"] is not None]
-            trus = [r["trustYi"] for r in group if r["trustYi"] is not None]
-            dlrs = [r["dealerYi"] for r in group if r["dealerYi"] is not None]
-            cap_sum = sum(c for c, _ in cap_pairs)
             sectors.append({
                 "sector": sec,
                 "count": len(group),
-                "avgChgPct": round(sum(chgs) / len(chgs), 2) if chgs else None,
-                "capWeightedChgPct": round(sum(c * p for c, p in cap_pairs) / cap_sum, 2) if cap_sum > 0 else None,
+                "avgChgPct": p1["avg"],
+                "capWeightedChgPct": p1["cap"],
                 "turnoverYi": round(sum(turns), 2) if turns else None,
-                "foreignNetYi": round(sum(fgns), 2) if fgns else None,
-                "trustNetYi": round(sum(trus), 2) if trus else None,
-                "dealerNetYi": round(sum(dlrs), 2) if dlrs else None,
+                "foreignNetYi": p1["f"],
+                "trustNetYi": p1["t"],
+                "dealerNetYi": p1["d"],
                 "upCount": sum(1 for r in group if r["dir"] == 1),
                 "downCount": sum(1 for r in group if r["dir"] == -1),
+                "avgChgPct5": p5["avg"],
+                "capWeightedChgPct5": p5["cap"],
+                "foreignNet5Yi": p5["f"],
+                "trustNet5Yi": p5["t"],
+                "dealerNet5Yi": p5["d"],
+                "upCount5": p5["up"],
+                "downCount5": p5["dn"],
+                "avgChgPct20": p20["avg"],
+                "capWeightedChgPct20": p20["cap"],
+                "foreignNet20Yi": p20["f"],
+                "trustNet20Yi": p20["t"],
+                "dealerNet20Yi": p20["d"],
+                "upCount20": p20["up"],
+                "downCount20": p20["dn"],
                 "codes": sorted(r["code"] for r in group),
             })
         sectors.sort(key=lambda x: (x["turnoverYi"] is None, -(x["turnoverYi"] or 0), x["sector"]))

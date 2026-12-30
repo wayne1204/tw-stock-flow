@@ -415,7 +415,8 @@
           startValue,
           endValue,
           zoomOnMouseWheel: true,
-          moveOnMouseMove: true,
+          moveOnMouseMove: !narrow,
+          preventDefaultMouseMove: !narrow,
           moveOnMouseWheel: false
         },
         {

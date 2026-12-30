@@ -30,6 +30,9 @@ export const INTERVALS = Object.freeze({
 });
 
 const QUOTE_SPEC = Object.freeze({ yahooInterval: "5m", range: "1d", includePrePost: true, cacheTtl: 10 });
+// Yahoo Finance CME futures (ES=F, NQ=F) do not support range=1d or 5d (validRanges starts at 1mo)
+// and return zero bars for 5m/1d. Fetch 15m/1mo and slice to the current trading session in intradaySparkOf().
+const FUTURE_QUOTE_SPEC = Object.freeze({ yahooInterval: "15m", range: "1mo", includePrePost: true, cacheTtl: 10 });
 const INTRADAY_SPARK_MAX = 60;
 const SPARK_DAYS = 20;
 
@@ -328,12 +331,20 @@ export function intradaySparkOf(bars, meta, quote) {
 
   let selected = validBars;
   let usingRegBars = false;
-  if (!isFuture && hasRegWindow) {
+  if (hasRegWindow) {
     const regBars = validBars.filter(b => b.t >= reg.start && b.t <= reg.end);
     if (regBars.length >= 2) {
       selected = regBars;
       usingRegBars = true;
     }
+  }
+  // CME futures payloads span 1mo; if the active session has < 2 bars (e.g. right after
+  // midnight ET rollover or on a holiday), fall back to the latest 24h window rather than
+  // plotting a full month of bars in an intraday sparkline.
+  if (isFuture && !usingRegBars && validBars.length >= 2) {
+    const lastT = validBars[validBars.length - 1].t;
+    const recent = validBars.filter(b => b.t >= lastT - 86400);
+    selected = recent.length >= 2 ? recent : validBars.slice(-2);
   }
 
   const pts = selected.map(b => b.c);
@@ -370,6 +381,7 @@ export function intradaySparkOf(bars, meta, quote) {
     quote &&
     (quote.state === "regular" || quote.state === "futures") &&
     hasRegWindow &&
+    usingRegBars &&
     selected.length
   ) {
     const lastBarT = selected[selected.length - 1].t;
@@ -429,9 +441,10 @@ export async function handleUsMarket(ctx, opts = {}) {
   if (mode === "quotes") {
     const settled = await Promise.allSettled(
       SYMBOLS.map(async s => {
-        const raw = await fetchYahooChart(s.symbol, QUOTE_SPEC, fetchImpl);
+        const spec = s.kind === "future" ? FUTURE_QUOTE_SPEC : QUOTE_SPEC;
+        const raw = await fetchYahooChart(s.symbol, spec, fetchImpl);
         const meta = raw?.chart?.result?.[0]?.meta;
-        const parsed = parseChartPayload(raw, { symbol: s.symbol, interval: QUOTE_SPEC.yahooInterval, nowSec });
+        const parsed = parseChartPayload(raw, { symbol: s.symbol, interval: spec.yahooInterval, nowSec });
         const { spark, sparkRef, sparkProgress } = intradaySparkOf(parsed.bars, meta, parsed.quote);
         return { ...parsed.quote, spark, sparkRef, sparkProgress };
       })

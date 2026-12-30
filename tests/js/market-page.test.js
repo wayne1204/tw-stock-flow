@@ -321,6 +321,13 @@ module.exports = {
         t.eq("#sectors renders 2 official sectors and horizontal bar chart",
           [doc.querySelectorAll("#sectors-table tbody tr").length, !!chartOf("sectors-chart")],
           [2, true]);
+        t.ok("#sectors metric bar omits 成交金額 (turnoverYi) and offers 今日/5 日/20 日 period buttons",
+          !doc.querySelector('#seg-sector-metric [data-v="turnoverYi"]') &&
+          [...doc.querySelectorAll("#seg-sector-period button")].map(b => `${b.dataset.v}:${b.textContent.trim()}`).join(",") === "1:今日,5:5 日,20:20 日");
+        doc.querySelector('#seg-sector-period [data-v="5"]').click();
+        t.eq("#sectors 5D period updates avgChgPct from constituent ret5",
+          chartOf("sectors-chart").getOption().series[0].data.length, 2);
+        doc.querySelector('#seg-sector-period [data-v="1"]').click();
         doc.querySelector('#seg-sector-metric [data-v="foreignNetYi"]').click();
         t.ok("#sectors switching metric re-renders chart",
           chartOf("sectors-chart").getOption().series[0].data.some(d => Math.abs(d.value - 120.4) < 0.01));

@@ -45,6 +45,7 @@
     creditMonths: isNarrow() ? 3 : 6,
     flowsMonths: isNarrow() ? 3 : 6,
     sectorMetric: "avgChgPct",
+    sectorPeriod: 1,
     heatSize: "cap",
     heatColor: "chgPct",
     heatSector: "all",
@@ -101,7 +102,14 @@
           value,
           cap: get(row, "cap"),
           f1: get(row, "f1"),
+          f5: get(row, "f5"),
+          f20: get(row, "f20"),
           t1: get(row, "t1"),
+          t5: get(row, "t5"),
+          t20: get(row, "t20"),
+          d1: get(row, "d1"),
+          d5: get(row, "d5"),
+          d20: get(row, "d20"),
           dayTradePct: get(row, "dayTradePct")
         });
       }
@@ -363,8 +371,69 @@
     return { raw, list, hasCodes };
   }
 
+  function sectorViewRow(sec, period) {
+    if (period === 1) return sec;
+    const p = period === 20 ? 20 : 5;
+    const retKey = p === 20 ? "ret20" : "ret5";
+    const fKey = p === 20 ? "f20" : "f5";
+    const tKey = p === 20 ? "t20" : "t5";
+    const dKey = p === 20 ? "d20" : "d5";
+    const preAvg = sec[`avgChgPct${p}`];
+    const preCap = sec[`capWeightedChgPct${p}`];
+    const preF = sec[`foreignNet${p}Yi`];
+    const preT = sec[`trustNet${p}Yi`];
+    const preD = sec[`dealerNet${p}Yi`];
+    const preUp = sec[`upCount${p}`];
+    const preDn = sec[`downCount${p}`];
+    const needCalc = !has(preAvg) || !has(preCap) || !has(preF) || !has(preT) || !has(preD) || !has(preUp) || !has(preDn);
+    let calcAvg = null, calcCap = null, calcF = null, calcT = null, calcD = null, calcUp = null, calcDn = null;
+    if (needCalc) {
+      const stocks = sectorStocksOf(sec);
+      let retSum = 0, retCnt = 0, capNum = 0, capDen = 0;
+      let fSum = 0, fCnt = 0, tSum = 0, tCnt = 0, dSum = 0, dCnt = 0;
+      let up = 0, dn = 0;
+      for (const r of stocks) {
+        const rv = r[retKey];
+        if (has(rv)) {
+          retSum += rv;
+          retCnt++;
+          if (rv > 0) up++;
+          else if (rv < 0) dn++;
+          if (has(r.cap) && r.cap > 0) {
+            capNum += r.cap * rv;
+            capDen += r.cap;
+          }
+        }
+        if (has(r.close)) {
+          if (has(r[fKey])) { fSum += r[fKey] * r.close / 1e5; fCnt++; }
+          if (has(r[tKey])) { tSum += r[tKey] * r.close / 1e5; tCnt++; }
+          if (has(r[dKey])) { dSum += r[dKey] * r.close / 1e5; dCnt++; }
+        }
+      }
+      if (retCnt) {
+        calcAvg = +(retSum / retCnt).toFixed(2);
+        calcUp = up;
+        calcDn = dn;
+      }
+      if (capDen > 0) calcCap = +(capNum / capDen).toFixed(2);
+      if (fCnt) calcF = +fSum.toFixed(2);
+      if (tCnt) calcT = +tSum.toFixed(2);
+      if (dCnt) calcD = +dSum.toFixed(2);
+    }
+    return {
+      ...sec,
+      avgChgPct: has(preAvg) ? preAvg : calcAvg,
+      capWeightedChgPct: has(preCap) ? preCap : calcCap,
+      foreignNetYi: has(preF) ? preF : calcF,
+      trustNetYi: has(preT) ? preT : calcT,
+      dealerNetYi: has(preD) ? preD : calcD,
+      upCount: has(preUp) ? preUp : calcUp,
+      downCount: has(preDn) ? preDn : calcDn
+    };
+  }
+
   function renderSectorsChart(listOverride) {
-    const list = listOverride || filteredSectors().list;
+    const list = listOverride || filteredSectors().list.map(s => sectorViewRow(s, state.sectorPeriod));
     if (!list.length) {
       showChartEmpty("sectors-chart", state.wlCodes
         ? "目前自選股所屬產業無資料" : "尚無產業流向資料（請執行 python3 pipeline/fetch_stocks.py）");
@@ -372,6 +441,7 @@
     }
     clearChartEmpty("sectors-chart");
     const metric = state.sectorMetric;
+    const periodTag = state.sectorPeriod === 1 ? "今日" : `${state.sectorPeriod} 日`;
     const ranked = sortRows(list, metric, -1).reverse();
     const chartEl = document.getElementById("sectors-chart");
     if (chartEl) {
@@ -382,7 +452,6 @@
 
     const st = baseChartStyle();
     const isPct = metric === "avgChgPct" || metric === "capWeightedChgPct";
-    const isTurnover = metric === "turnoverYi";
 
     chart.setOption({
       backgroundColor: "transparent",
@@ -408,7 +477,7 @@
           const r = ranked[p.dataIndex];
           if (!r) return "";
           const v = r[metric];
-          return `<div><b>${esc(r.sector || "未分類")}</b>（${nf(r.count, 0)} 檔）<br>` +
+          return `<div><b>${esc(r.sector || "未分類")}</b>（${nf(r.count, 0)} 檔 · ${periodTag}）<br>` +
             `平均漲跌：${has(r.avgChgPct) ? sgn(r.avgChgPct, 2) + "%" : "—"}<br>` +
             `外資：${has(r.foreignNetYi) ? sgnYi(r.foreignNetYi, 2) : "—"} · ` +
             `投信：${has(r.trustNetYi) ? sgnYi(r.trustNetYi, 2) : "—"}<br>` +
@@ -420,7 +489,7 @@
         data: ranked.map(r => {
           const v = r[metric];
           if (!has(v)) return { value: "-", itemStyle: { color: COLORS.ink4 } };
-          const color = isTurnover ? COLORS.turnover : (v >= 0 ? COLORS.up : COLORS.down);
+          const color = v >= 0 ? COLORS.up : COLORS.down;
           return { value: v, itemStyle: { color } };
         })
       }]
@@ -547,7 +616,8 @@
   }
 
   function renderSectors() {
-    const { raw, list, hasCodes } = filteredSectors();
+    const { raw, list: baseList, hasCodes } = filteredSectors();
+    const list = baseList.map(s => sectorViewRow(s, state.sectorPeriod));
     if (state.selectedSector && !list.some(s => s.sector === state.selectedSector)) {
       state.selectedSector = null;
     }
@@ -1857,6 +1927,7 @@
 
   segHandler("seg-credit-range", v => { state.creditMonths = +v; }, renderCreditChart);
   segHandler("seg-flows-range", v => { state.flowsMonths = +v; }, () => { renderDealerChart(); renderTaifexChart(); });
+  segHandler("seg-sector-period", v => { state.sectorPeriod = +v; }, renderSectors);
   segHandler("seg-sector-metric", v => { state.sectorMetric = v; }, renderSectors);
   segHandler("seg-heat-size", v => { state.heatSize = v; }, renderHeatmap);
   segHandler("seg-heat-color", v => { state.heatColor = v; }, renderHeatmap);

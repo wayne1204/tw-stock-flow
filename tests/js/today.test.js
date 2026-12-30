@@ -102,6 +102,7 @@ module.exports = {
         const ratioOf = [...D].reverse().find(r => r.marginRatio !== null && r.marginRatio !== undefined);
         const ra = tileText(doc, "融資維持率");
         t.eq("維持率 tile shows the ratio", ra && ra.v, `${fmt(ratioOf.marginRatio, 1)}%`);
+        t.ok("維持率 tile omits 追繳線 label", ra && !ra.n.includes("追繳線"), ra && ra.n);
         const mc = tileText(doc, "維持率低於 130% 檔數");
         t.eq("檔數 tile shows the count under 130% of those with a ratio", mc && mc.v, "37 / 1,850");
         t.ok("…with the count's change from the session before",

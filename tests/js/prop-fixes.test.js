@@ -189,6 +189,29 @@ module.exports = suite("properties — every fixed bug, JavaScript side", async 
       return el.style.touchAction === "pan-y" && (seen.length > 0) === (sideways && !whole) && seen.every(([x, y]) => x >= 0 && y <= N - 1 && y - x === e - s);
     }, { runs: 1000 });
 
+  P.holds("touchPan pinch zooms smoothly inside data bounds, suppresses ECharts pinch, and moves in the right direction",
+    [fc.integer({ min: 30, max: 1000 }), fc.integer({ min: 20, max: 120 }), fc.integer({ min: 30, max: 240 })], (N, spanIn, dist1) => {
+      const span = Math.min(N - 1, spanIn), s0 = Math.floor((N - 1 - span) / 2), e0 = s0 + span;
+      const on = {}, seen = [];
+      let prevented = 0, stopped = 0;
+      const el = { style: {}, addEventListener: (t, f) => { on[t] = f; }, getBoundingClientRect: () => ({ top: 0, left: 0 }) };
+      const pan = evaluate(cut("web/js/common.js", "function touchPan("), { has, requestAnimationFrame: f => { f(); return 0; } }, "touchPan");
+      pan({ el, chart: { getWidth: () => 400, dispatchAction: x => seen.push([x.startValue, x.endValue]) }, getState: () => ({ N, left: 40, right: 10, range: { s: s0, e: e0 } }) });
+      const mkPinch = d => ({
+        touches: [{ clientX: 200 - d / 2, clientY: 120 }, { clientX: 200 + d / 2, clientY: 120 }],
+        preventDefault: () => { prevented++; },
+        stopPropagation: () => { stopped++; }
+      });
+      on.touchstart(mkPinch(100));
+      on.touchmove(mkPinch(dist1));
+      on.touchend({ touches: [] });
+      if (!seen.length || prevented < 2 || stopped < 2) return false;
+      const [ns, ne] = seen[seen.length - 1], nSpan = ne - ns;
+      const inBounds = ns >= 0 && ne <= N - 1 && nSpan >= Math.min(N - 1, 9);
+      const dirOk = dist1 > 105 ? nSpan <= span : dist1 < 95 ? nSpan >= span : true;
+      return inBounds && dirOk;
+    }, { runs: 500 });
+
   // ── da4563e: links from before 成交量 existed ───────────
   const link = evaluate(cut("web/js/conditions-page.js", "const fromHash = "),
     { DIMS: Core.DIMS, SIZES: Core.SIZES, location: { get hash() { return hash; } } }, "fromHash");

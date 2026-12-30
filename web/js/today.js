@@ -166,7 +166,7 @@
         (mxChg===null ? '' : paren(`<span class="${cls(mxChg)}">${sgn(mxChg,1)}</span>`)) + sbNote + lag(m), ''),
       tile('融資維持率',
         ra ? `${nf(ra.v,1)}%` : '—',
-        (rx ? `排除 ETF ${nf(rx.v,1)}% · ` : '') + `追繳線 ${MARGIN_CALL}%` + lag(ra),
+        (rx ? `排除 ETF ${nf(rx.v,1)}%` : '') + lag(ra),
         ra && ra.v < MARGIN_CALL ? 'neg' : ''),
       tile(`維持率低於 ${MARGIN_CALL}% 檔數`,
         tally ? nf(tally.below,0) + ` <span class="paren">/ ${nf(tally.n,0)}</span>` : '—',
