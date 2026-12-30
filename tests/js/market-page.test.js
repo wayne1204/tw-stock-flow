@@ -639,5 +639,96 @@ module.exports = {
           !doc.getElementById("error").hidden && doc.getElementById("app").hidden);
       } finally { dom.window.close(); }
     }
+
+    // ── 8. #movers updates live from /api/tw-quote?type=movers & heatmap ──
+    {
+      const vc = new VirtualConsole();
+      const errors = [];
+      vc.on("jsdomError", e => errors.push(e.message));
+      vc.on("error", (...a) => errors.push(a.join(" ")));
+      const liveSnapshot = {
+        fetchedAt: "2026-12-30T05:10:00.000Z",
+        date: "2026-12-30",
+        timeText: "13:10",
+        state: "regular",
+        count: 3,
+        quotes: {
+          "2001": [125.0, 6.20, 7.10, 40000],
+          "2000": [108.0, 2.50, 3.20, 15000],
+          "2002": [76.0, -5.00, 6.50, 30000],
+        },
+      };
+      const liveMoversPayload = {
+        fetchedAt: "2026-12-30T05:10:05.000Z",
+        date: "2026-12-30",
+        timeText: "13:10",
+        state: "regular",
+        scanned: 2001,
+        movers: {
+          gainers: [
+            { code: "3529", name: "小飆股", otc: 1, close: 110.0, chgPct: 9.89, volume: 5000, turnoverYi: 5.5, turnoverRate: 5.0, ampPct: 8.9 },
+            { code: "2001", name: "股乙", otc: 1, close: 125.0, chgPct: 6.20, volume: 40000, turnoverYi: 50.0, turnoverRate: 3.0, ampPct: 7.1 },
+          ],
+          losers: [
+            { code: "2002", name: "股丙", otc: 0, close: 76.0, chgPct: -5.00, volume: 30000, turnoverYi: 22.8, turnoverRate: 2.0, ampPct: 6.5 },
+          ],
+          amplitude: [
+            { code: "3529", name: "小飆股", otc: 1, close: 110.0, chgPct: 9.89, volume: 5000, turnoverYi: 5.5, turnoverRate: 5.0, ampPct: 8.9 },
+            { code: "2001", name: "股乙", otc: 1, close: 125.0, chgPct: 6.20, volume: 40000, turnoverYi: 50.0, turnoverRate: 3.0, ampPct: 7.1 },
+          ],
+          turnoverRate: [
+            { code: "3529", name: "小飆股", otc: 1, close: 110.0, chgPct: 9.89, volume: 5000, turnoverYi: 5.5, turnoverRate: 5.0, ampPct: 8.9 },
+          ],
+        },
+      };
+      const liveScreener = {
+        date: "2026-08-29",
+        cols: ["code", "name", "otc", "sector", "close", "chgPct", "volume", "avgVol20", "cap"],
+        rows: [
+          ["2000", "股甲", 0, "半導體業", 105, 5.0, 20000, 10000, 3000],
+          ["2001", "股乙", 1, "半導體業", 118, 3.0, 15000, 10000, 1000],
+          ["2002", "股丙", 0, "金融保險", 80, -2.0, 12000, 10000, 2000],
+          ["3529", "小飆股", 1, "半導體業", 100, 1.0, 1000, 1000, 100],
+        ],
+      };
+      const dom = new JSDOM(buildHtml(taiexJs, pulseJs, "", `window.SCREENER=${JSON.stringify(liveScreener)};`), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+        url: "http://localhost/market.html#movers",
+        beforeParse(win) {
+          win.fetch = async url => {
+            if (String(url).includes("/api/tw-quote?type=movers")) {
+              return { ok: true, status: 200, json: async () => liveMoversPayload };
+            }
+            if (String(url).includes("/api/tw-quote?type=heatmap")) {
+              return { ok: true, status: 200, json: async () => liveSnapshot };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+          };
+        }
+      });
+      try {
+        await sleep(600);
+        const doc = dom.window.document;
+        const codes = () => [...doc.querySelectorAll("#movers-table tbody .code")].map(x => x.textContent);
+        t.eq("[#movers live] gainers uses full-market live movers including small-cap 3529",
+          codes(), ["3529", "2001"]);
+        t.ok("[#movers live] shows 全市場 盤中即時 badge and 現價 column header",
+          doc.getElementById("movers-count").textContent.includes("盤中即時 13:10") &&
+          doc.getElementById("movers-count").textContent.includes("全市場 2,001 檔") &&
+          doc.querySelector("#movers-table thead").textContent.includes("現價"));
+        doc.querySelector('#seg-mover-kind [data-v="losers"]').click();
+        t.eq("[#movers live] losers shows live decliner 2002", codes(), ["2002"]);
+        doc.querySelector('#seg-mover-kind [data-v="amplitude"]').click();
+        t.eq("[#movers live] amplitude ranks by full-market ampPct descending", codes(), ["3529", "2001"]);
+        doc.querySelector('#seg-mover-kind [data-v="turnoverRate"]').click();
+        t.eq("[#movers live] turnoverRate ranks by full-market turnoverRate descending", codes(), ["3529"]);
+        doc.querySelector('#seg-mover-kind [data-v="newHigh250"]').click();
+        t.ok("[#movers live] newHigh250 keeps static list and overlays live price",
+          codes().includes("2000") &&
+          doc.querySelector("#movers-table tbody").textContent.includes("108.00") &&
+          doc.getElementById("movers-count").textContent.includes("現價即時 13:10"));
+        t.eq("[#movers live] zero errors", errors, []);
+      } finally { dom.window.close(); }
+    }
   }
 };
