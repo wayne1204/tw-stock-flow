@@ -549,22 +549,28 @@
       ? filteredSectors().list.find(s => s.sector === state.selectedSector) : null);
     if (!sec) return;
 
+    const p = state.sectorPeriod;
+    const retKey = p === 20 ? "ret20" : p === 5 ? "ret5" : "chgPct";
+    const fKey = p === 20 ? "f20" : p === 5 ? "f5" : "f1";
+    const tKey = p === 20 ? "t20" : p === 5 ? "t5" : "t1";
+    const pLbl = p === 1 ? "" : `${p} 日`;
+
     const all = sectorStocksOf(sec);
     const wl = applyWatchlist(all);
     const filtered = applyQuery(wl, state.sectorStocksQuery);
     const cols = [
       { key: "code", label: "股票", txt: true, defaultDir: 1, render: r => stockCell(r) },
       { key: "close", label: "收盤", render: r => has(r.close) ? nf(r.close, 2) : "—" },
-      { key: "chgPct", label: "漲跌 %", tdCls: r => cls(r.chgPct),
-        render: r => has(r.chgPct) ? sgn(r.chgPct, 2) + "%" : "—" },
+      { key: retKey, label: `${pLbl}漲跌 %`, tdCls: r => cls(r[retKey]),
+        render: r => has(r[retKey]) ? sgn(r[retKey], 2) + "%" : "—" },
       { key: "value", label: "成交值（億）",
         render: r => has(r.value) ? nf(r.value, r.value < 10 ? 2 : 1) : "—" },
       { key: "cap", label: "市值（億）",
         render: r => has(r.cap) ? nf(r.cap, r.cap < 100 ? 1 : 0) : "—" },
-      { key: "f1", label: "外資（張）", tdCls: r => cls(r.f1),
-        render: r => has(r.f1) ? sgn(r.f1, 0) : "—" },
-      { key: "t1", label: "投信（張）", tdCls: r => cls(r.t1),
-        render: r => has(r.t1) ? sgn(r.t1, 0) : "—" },
+      { key: fKey, label: `外資${pLbl}（張）`, tdCls: r => cls(r[fKey]),
+        render: r => has(r[fKey]) ? sgn(r[fKey], 0) : "—" },
+      { key: tKey, label: `投信${pLbl}（張）`, tdCls: r => cls(r[tKey]),
+        render: r => has(r[tKey]) ? sgn(r[tKey], 0) : "—" },
       { key: "dayTradePct", label: "當沖 %",
         render: r => has(r.dayTradePct) ? nf(r.dayTradePct, 1) + "%" : "—" }
     ];
@@ -633,6 +639,7 @@
       hintEl.textContent = `共 ${nf(list.length)} 個官方產業（依公開資訊觀測站 t187ap03 分類）· 點任一產業查看成分股`;
     }
 
+    const pLbl = state.sectorPeriod === 1 ? "" : `${state.sectorPeriod} 日`;
     const cols = [
       { key: "sector", label: "產業別", txt: true, defaultDir: 1,
         render: r => {
@@ -642,17 +649,17 @@
             `<span class="caret" aria-hidden="true">${on ? "▾" : "▸"}</span><span>${esc(nm)}</span></button>`;
         } },
       { key: "count", label: "家數", render: r => has(r.count) ? nf(r.count, 0) : "—" },
-      { key: "avgChgPct", label: "平均漲跌 %", tdCls: r => cls(r.avgChgPct),
+      { key: "avgChgPct", label: `${pLbl}平均漲跌 %`, tdCls: r => cls(r.avgChgPct),
         render: r => has(r.avgChgPct) ? sgn(r.avgChgPct, 2) + "%" : "—" },
-      { key: "capWeightedChgPct", label: "市值加權 %", tdCls: r => cls(r.capWeightedChgPct),
+      { key: "capWeightedChgPct", label: `${pLbl}市值加權 %`, tdCls: r => cls(r.capWeightedChgPct),
         render: r => has(r.capWeightedChgPct) ? sgn(r.capWeightedChgPct, 2) + "%" : "—" },
       { key: "turnoverYi", label: "成交金額（億）",
         render: r => has(r.turnoverYi) ? nf(r.turnoverYi, 1) : "—" },
-      { key: "foreignNetYi", label: "外資（億）", tdCls: r => cls(r.foreignNetYi),
+      { key: "foreignNetYi", label: `外資${pLbl}（億）`, tdCls: r => cls(r.foreignNetYi),
         render: r => has(r.foreignNetYi) ? sgn(r.foreignNetYi, 2) : "—" },
-      { key: "trustNetYi", label: "投信（億）", tdCls: r => cls(r.trustNetYi),
+      { key: "trustNetYi", label: `投信${pLbl}（億）`, tdCls: r => cls(r.trustNetYi),
         render: r => has(r.trustNetYi) ? sgn(r.trustNetYi, 2) : "—" },
-      { key: "dealerNetYi", label: "自營（億）", tdCls: r => cls(r.dealerNetYi),
+      { key: "dealerNetYi", label: `自營${pLbl}（億）`, tdCls: r => cls(r.dealerNetYi),
         render: r => has(r.dealerNetYi) ? sgn(r.dealerNetYi, 2) : "—" },
       { key: "upCount", label: "漲 / 跌家數", nosort: true,
         render: r => (has(r.upCount) || has(r.downCount))
@@ -1927,7 +1934,18 @@
 
   segHandler("seg-credit-range", v => { state.creditMonths = +v; }, renderCreditChart);
   segHandler("seg-flows-range", v => { state.flowsMonths = +v; }, () => { renderDealerChart(); renderTaifexChart(); });
-  segHandler("seg-sector-period", v => { state.sectorPeriod = +v; }, renderSectors);
+  segHandler("seg-sector-period", v => {
+    const p = +v;
+    state.sectorPeriod = p;
+    const sk = state.sort.sectorStocks.key;
+    if (sk === "chgPct" || sk === "ret5" || sk === "ret20") {
+      state.sort.sectorStocks.key = p === 20 ? "ret20" : p === 5 ? "ret5" : "chgPct";
+    } else if (sk === "f1" || sk === "f5" || sk === "f20") {
+      state.sort.sectorStocks.key = p === 20 ? "f20" : p === 5 ? "f5" : "f1";
+    } else if (sk === "t1" || sk === "t5" || sk === "t20") {
+      state.sort.sectorStocks.key = p === 20 ? "t20" : p === 5 ? "t5" : "t1";
+    }
+  }, renderSectors);
   segHandler("seg-sector-metric", v => { state.sectorMetric = v; }, renderSectors);
   segHandler("seg-heat-size", v => { state.heatSize = v; }, renderHeatmap);
   segHandler("seg-heat-color", v => { state.heatColor = v; }, renderHeatmap);

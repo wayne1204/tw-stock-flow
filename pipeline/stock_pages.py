@@ -45,7 +45,11 @@ import fetch_data as fd
 DJ_WORKERS = 3
 DJ_SLEEP, DJ_SLEEP_MAX, DJ_RECOVER = 0.8, 3.2, 200
 DJ_BACKOFF_COOLDOWN = 5.0
-_dj = {"sleep": DJ_SLEEP, "ok": 0, "backed_off_at": 0.0}
+# Trip the DJ circuit breaker after this many consecutive failed pages (matches
+# exchange_tables.TPEX_GIVE_UP_DAYS semantics), so a gone or unreachable host
+# (e.g. HTTP 410) stops in seconds instead of burning hours on ~450 stocks.
+DJ_GIVE_UP = 5
+_dj = {"sleep": DJ_SLEEP, "ok": 0, "backed_off_at": 0.0, "failed": 0, "offline": False}
 
 # Official TDCC Open Data 1-5 (集保戶股權分散表): one whole-market CSV per week.
 # Primary endpoint responds in <1s; smart.tdcc.com.tw is kept as a fallback.
@@ -181,6 +185,34 @@ DJ_BROKER_URL = DJ_BASE + "/z/zc/zco/zco_{code}{suffix}.djhtm"
 DJ_BROKER_DAY_URL = DJ_BASE + "/z/zc/zco/zco.djhtm?a={code}&e={d}&f={d}"
 
 
+def _is_non_retryable_http_error(exc):
+    """True for permanent HTTP 4xx responses (e.g. 404/410) where retrying is futile."""
+    if not isinstance(exc, requests.HTTPError):
+        return False
+    resp = getattr(exc, "response", None)
+    status = getattr(resp, "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in (408, 429)
+
+
+def _dj_offline():
+    with _dj_lock:
+        return bool(_dj.get("offline", False))
+
+
+def _record_dj_failure(err=None):
+    """Advance the DJ circuit breaker after a logical page fetch fails."""
+    with _dj_lock:
+        _dj["failed"] = _dj.get("failed", 0) + 1
+        if _dj["failed"] >= DJ_GIVE_UP and not _dj.get("offline", False):
+            _dj["offline"] = True
+            suffix = f" (last: {err})" if err else ""
+            print(
+                f"  !! DJ ({DJ_BASE}) unreachable for {DJ_GIVE_UP} requests in a row"
+                f"{suffix}; using cached DJ data only for the rest of this run",
+                file=sys.stderr, flush=True,
+            )
+
+
 def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
                fresh_since=None):
     """
@@ -194,6 +226,7 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
     the period asked for (see fetch_broker_day). `fresh_since` (ISO date)
     accepts any copy fetched on or after it, for pages that change weekly.
     """
+    is_dj = source.startswith("DJ_")
     cp = fd._cache_path(source, key)
     cached = fd.read_cache(cp)
     if cached is not None:
@@ -204,10 +237,14 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             return cached.get("body")
     if rebuild_only:
         return None
+    if is_dj and _dj_offline():
+        return cached.get("body") if cached else None
 
     sess = getattr(_dj_tls, "session", None) or fd.SESSION
     delay, last_err = 2.0, None
     for attempt in range(fd.MAX_RETRIES):
+        if is_dj and _dj_offline():
+            return cached.get("body") if cached else None
         try:
             with _dj_lock:
                 fd._stats["requests"] += 1
@@ -217,8 +254,9 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             if not getattr(_dj_tls, "skip_raw_write", False):
                 fd.write_atomic(cp, json.dumps({"_fetchedOn": date.today().isoformat(), "url": url,
                                                 "body": body}, ensure_ascii=False))
-            if source.startswith("DJ_"):
+            if is_dj:
                 with _dj_lock:
+                    _dj["failed"] = 0
                     _dj["ok"] += 1
                     if _dj["ok"] >= DJ_RECOVER and _dj["sleep"] > DJ_SLEEP:
                         _dj["sleep"], _dj["ok"] = max(_dj["sleep"] / 2, DJ_SLEEP), 0
@@ -231,10 +269,12 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
             return body
         except Exception as e:  # noqa: BLE001 - same retry policy as fetch()
             last_err = e
+            non_retryable = _is_non_retryable_http_error(e)
             with _dj_lock:
-                fd._stats["retries"] += 1
+                if not non_retryable:
+                    fd._stats["retries"] += 1
                 now = time.monotonic()
-                if source.startswith("DJ_"):
+                if is_dj:
                     _dj["ok"] = 0
                     if (_dj["sleep"] < DJ_SLEEP_MAX
                             and now - _dj.get("backed_off_at", 0.0) >= DJ_BACKOFF_COOLDOWN):
@@ -242,10 +282,14 @@ def fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
                         _dj["backed_off_at"] = now
                         print(f"  .. {source} {key}: {e}; DJ pacing now {_dj['sleep']:.1f}s",
                               file=sys.stderr, flush=True)
+            if non_retryable:
+                break
             if attempt < fd.MAX_RETRIES - 1:
                 time.sleep(delay)
                 delay *= 2
     print(f"  !! {source} {key} failed: {last_err}", file=sys.stderr)
+    if is_dj:
+        _record_dj_failure(last_err)
     return cached.get("body") if cached else None
 
 
@@ -679,6 +723,8 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
     t0 = time.monotonic()
 
     def _run(task):
+        if _dj_offline():
+            return
         kind, code, arg = task
         _worker_session()
         if kind == "day":
@@ -691,6 +737,8 @@ def prefetch_brokers(tracked_codes, days, market, broker_from=None, workers=DJ_W
     batch_size = 600
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for start in range(0, total, batch_size):
+            if _dj_offline():
+                break
             batch = tasks[start:start + batch_size]
             futs = [ex.submit(_run, t) for t in batch]
             for f in as_completed(futs):

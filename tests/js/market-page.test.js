@@ -325,8 +325,9 @@ module.exports = {
           !doc.querySelector('#seg-sector-metric [data-v="turnoverYi"]') &&
           [...doc.querySelectorAll("#seg-sector-period button")].map(b => `${b.dataset.v}:${b.textContent.trim()}`).join(",") === "1:今日,5:5 日,20:20 日");
         doc.querySelector('#seg-sector-period [data-v="5"]').click();
-        t.eq("#sectors 5D period updates avgChgPct from constituent ret5",
-          chartOf("sectors-chart").getOption().series[0].data.length, 2);
+        t.ok("#sectors 5D period updates chart and table headers from constituent ret5",
+          chartOf("sectors-chart").getOption().series[0].data.length === 2 &&
+          doc.querySelector("#sectors-table thead").textContent.includes("5 日平均漲跌 %"));
         doc.querySelector('#seg-sector-period [data-v="1"]').click();
         doc.querySelector('#seg-sector-metric [data-v="foreignNetYi"]').click();
         t.ok("#sectors switching metric re-renders chart",

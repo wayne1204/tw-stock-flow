@@ -49,7 +49,32 @@ const UPSTREAM_HEADERS = {
 };
 
 const isNum = v => typeof v === "number" && Number.isFinite(v);
+const isPos = v => isNum(v) && v > 0;
 const round = (v, d = 4) => (isNum(v) ? +v.toFixed(d) : null);
+
+const OVERNIGHT_EVENING_DAYS = new Set(["Sun", "Mon", "Tue", "Wed", "Thu"]);
+const OVERNIGHT_MORNING_DAYS = new Set(["Mon", "Tue", "Wed", "Thu", "Fri"]);
+
+function isOvernightWindow(epochSec, tz = "America/New_York") {
+  if (!isNum(epochSec)) return false;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      weekday: "short",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(epochSec * 1000));
+    const weekday = parts.find(p => p.type === "weekday")?.value;
+    const hourRaw = Number(parts.find(p => p.type === "hour")?.value);
+    if (!weekday || !Number.isFinite(hourRaw)) return false;
+    const hour = hourRaw % 24;
+    if (hour >= 20) return OVERNIGHT_EVENING_DAYS.has(weekday);
+    if (hour < 4) return OVERNIGHT_MORNING_DAYS.has(weekday);
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 function sessionDate(epochSec, tz) {
   if (!isNum(epochSec)) return null;
@@ -89,7 +114,7 @@ function fail(status, error) {
 
 /**
  * Derive trading session state from Yahoo Finance chart metadata.
- * Returns one of: "futures" | "regular" | "pre" | "post" | "closed".
+ * Returns one of: "futures" | "regular" | "pre" | "post" | "overnight" | "closed".
  */
 export function deriveMarketState(meta, nowSec = Math.floor(Date.now() / 1000)) {
   if (!meta || typeof meta !== "object") return "closed";
@@ -109,6 +134,25 @@ export function deriveMarketState(meta, nowSec = Math.floor(Date.now() / 1000)) 
   if (inWindow(ctp.regular)) return "regular";
   if (inWindow(ctp.pre)) return "pre";
   if (inWindow(ctp.post)) return "post";
+
+  // US 24-hour / Blue Ocean overnight trading (Sun 20:00 ET – Fri 04:00 ET,
+  // 20:00–04:00 ET each night). Only mark overnight when upstream actually
+  // reports an overnight/extended quote (honest closed fallback otherwise).
+  const tz = meta.exchangeTimezoneName || "America/New_York";
+  if (isOvernightWindow(nowSec, tz)) {
+    const hasExplicitOvernight =
+      isPos(meta.overnightMarketPrice) ||
+      (isNum(meta.overnightMarketTime) && Math.abs(nowSec - meta.overnightMarketTime) <= 3600);
+    const hasFulldayOvernight =
+      meta.hasPrePostMarketData === true &&
+      isPos(meta.fulldayPrice) &&
+      isPos(meta.regularMarketPrice) &&
+      meta.fulldayPrice !== meta.regularMarketPrice &&
+      (!isNum(meta.regularMarketTime) || nowSec - meta.regularMarketTime <= 4 * 86400);
+    if (hasExplicitOvernight || hasFulldayOvernight) {
+      return "overnight";
+    }
+  }
   return "closed";
 }
 
@@ -145,18 +189,24 @@ export function parseChartPayload(payload, { symbol, interval = "1h", nowSec = M
     if (
       interval === "1d" &&
       i === timestamps.length - 1 &&
-      !isNum(c) &&
-      isNum(t) && isNum(o) && isNum(h) && isNum(l) &&
-      isNum(meta.regularMarketPrice) &&
+      !isPos(c) &&
+      isNum(t) && isPos(o) && isPos(h) && isPos(l) &&
+      isPos(meta.regularMarketPrice) &&
       sameSessionDay(t, meta.regularMarketTime, tz)
     ) {
       c = meta.regularMarketPrice;
       h = Math.max(h, c);
       l = Math.min(l, c);
     }
-    if (!isNum(t) || !isNum(o) || !isNum(h) || !isNum(l) || !isNum(c)) continue;
-    const v = isNum(vols[i]) ? Math.round(vols[i]) : null;
-    bars.push({ t, o: round(o, 4), h: round(h, 4), l: round(l, 4), c: round(c, 4), v });
+    if (!isNum(t) || !isPos(o) || !isPos(h) || !isPos(l) || !isPos(c)) continue;
+    const ro = round(o, 4);
+    const rh = round(h, 4);
+    const rl = round(l, 4);
+    const rc = round(c, 4);
+    if (!isPos(ro) || !isPos(rh) || !isPos(rl) || !isPos(rc)) continue;
+    if (rh < rl || rh < Math.max(ro, rc) || rl > Math.min(ro, rc)) continue;
+    const v = isNum(vols[i]) && vols[i] >= 0 ? Math.round(vols[i]) : null;
+    bars.push({ t, o: ro, h: rh, l: rl, c: rc, v });
   }
 
   // Yahoo appends an intra-hour live tick bar (O=H=L=C, volume=0) inside the
@@ -180,15 +230,18 @@ export function parseChartPayload(payload, { symbol, interval = "1h", nowSec = M
     }
   }
 
-  const regularPrice = isNum(meta.regularMarketPrice) ? round(meta.regularMarketPrice, 4) : null;
-  const fulldayPrice = isNum(meta.fulldayPrice) ? round(meta.fulldayPrice, 4) : null;
+  const state = deriveMarketState(meta, nowSec);
+  const regularPrice = isPos(meta.regularMarketPrice) ? round(meta.regularMarketPrice, 4) : null;
+  const overnightPrice = isPos(meta.overnightMarketPrice) ? round(meta.overnightMarketPrice, 4) : null;
+  const fulldayPrice = isPos(meta.fulldayPrice) ? round(meta.fulldayPrice, 4) : null;
+  const extPrice = state === "overnight" ? (overnightPrice ?? fulldayPrice) : fulldayPrice;
   const lastClose = bars.length ? bars[bars.length - 1].c : null;
-  const price = fulldayPrice ?? regularPrice ?? lastClose;
+  const price = extPrice ?? regularPrice ?? lastClose;
 
   // Never fall back to chartPreviousClose for multi-day ranges (5d / 1mo / 1y):
   // for 5m / range=1d intraday responses, chartPreviousClose IS yesterday's close.
-  let previousClose = isNum(meta.previousClose) ? round(meta.previousClose, 4) : null;
-  if (previousClose === null && interval === "5m" && isNum(meta.chartPreviousClose)) {
+  let previousClose = isPos(meta.previousClose) ? round(meta.previousClose, 4) : null;
+  if (previousClose === null && interval === "5m" && isPos(meta.chartPreviousClose)) {
     previousClose = round(meta.chartPreviousClose, 4);
   }
   if (previousClose === null && interval === "1d" && bars.length >= 1) {
@@ -212,27 +265,30 @@ export function parseChartPayload(payload, { symbol, interval = "1h", nowSec = M
     }
   }
 
-  const state = deriveMarketState(meta, nowSec);
   const hasExtendedPrice =
     (meta.hasPrePostMarketData ||
       state === "pre" ||
       state === "post" ||
-      (state === "closed" && isNum(fulldayPrice) && isNum(regularPrice) && fulldayPrice !== regularPrice)) &&
-    isNum(fulldayPrice) &&
-    isNum(regularPrice) &&
-    fulldayPrice !== regularPrice;
+      state === "overnight" ||
+      (state === "closed" && isPos(extPrice) && isPos(regularPrice) && extPrice !== regularPrice)) &&
+    isPos(extPrice) &&
+    isPos(regularPrice) &&
+    extPrice !== regularPrice;
 
   let change = null;
   let changePct = null;
   if (hasExtendedPrice) {
-    if (isNum(meta.fulldayChange) && isNum(meta.fulldayChangePercent)) {
+    if (state === "overnight" && isNum(meta.overnightMarketChange) && isNum(meta.overnightMarketChangePercent)) {
+      change = round(meta.overnightMarketChange, 4);
+      changePct = round(meta.overnightMarketChangePercent, 4);
+    } else if (isNum(meta.fulldayChange) && isNum(meta.fulldayChangePercent)) {
       change = round(meta.fulldayChange, 4);
       changePct = round(meta.fulldayChangePercent, 4);
     } else {
-      change = round(fulldayPrice - regularPrice, 4);
-      changePct = regularPrice !== 0 ? round(((fulldayPrice - regularPrice) / regularPrice) * 100, 4) : null;
+      change = round(extPrice - regularPrice, 4);
+      changePct = regularPrice !== 0 ? round(((extPrice - regularPrice) / regularPrice) * 100, 4) : null;
     }
-  } else if (isNum(price) && isNum(previousClose) && previousClose !== 0) {
+  } else if (isPos(price) && isPos(previousClose)) {
     change = round(price - previousClose, 4);
     changePct = round((change / previousClose) * 100, 4);
   } else if (isNum(meta.fulldayChange) && isNum(meta.fulldayChangePercent)) {
@@ -242,16 +298,24 @@ export function parseChartPayload(payload, { symbol, interval = "1h", nowSec = M
 
   let regularChange = null;
   let regularChangePct = null;
-  if (isNum(regularPrice) && isNum(previousClose) && previousClose !== 0) {
+  if (isPos(regularPrice) && isPos(previousClose)) {
     regularChange = round(regularPrice - previousClose, 4);
     regularChangePct = round((regularChange / previousClose) * 100, 4);
   } else if (isNum(meta.regularMarketChangePercent)) {
     regularChangePct = round(meta.regularMarketChangePercent, 4);
   }
 
-  const time = isNum(meta.regularMarketTime)
-    ? meta.regularMarketTime
-    : (bars.length ? bars[bars.length - 1].t : null);
+  const lastBarT = bars.length ? bars[bars.length - 1].t : null;
+  let time = isNum(meta.regularMarketTime) ? meta.regularMarketTime : lastBarT;
+  if (state === "overnight" && isNum(meta.overnightMarketTime)) {
+    time = meta.overnightMarketTime;
+  } else if (
+    (state === "pre" || state === "post" || state === "overnight") &&
+    isNum(lastBarT) &&
+    (!isNum(time) || lastBarT > time)
+  ) {
+    time = lastBarT;
+  }
 
   const quote = {
     symbol: sym,
@@ -320,22 +384,28 @@ export function sparkOf(days, quote) {
  *  - sparkProgress: (0, 1] fraction of the active session elapsed
  */
 export function intradaySparkOf(bars, meta, quote) {
-  const sparkRef = quote && isNum(quote.previousClose) ? quote.previousClose : null;
-  const validBars = Array.isArray(bars) ? bars.filter(b => b && isNum(b.t) && isNum(b.c)) : [];
+  const sparkRef = quote && isPos(quote.previousClose) ? quote.previousClose : null;
+  const validBars = Array.isArray(bars) ? bars.filter(b => b && isNum(b.t) && isPos(b.c)) : [];
   const ctp = (meta && meta.currentTradingPeriod) || {};
   const reg = ctp.regular;
   const hasRegWindow = !!(reg && isNum(reg.start) && isNum(reg.end) && reg.end > reg.start);
   const isFuture =
     !!(meta && (meta.isCMEFuture === true || meta.instrumentType === "FUTURE")) ||
     !!(quote && quote.kind === "future");
+  const state = quote && quote.state;
+  const isPostOrOvernight = !isFuture && (state === "post" || state === "overnight");
 
   let selected = validBars;
   let usingRegBars = false;
   if (hasRegWindow) {
-    const regBars = validBars.filter(b => b.t >= reg.start && b.t <= reg.end);
-    if (regBars.length >= 2) {
-      selected = regBars;
-      usingRegBars = true;
+    // During post-market / overnight, include regular + post-market bars so the
+    // sparkline tracks extended-hours moves instead of truncating at 16:00 ET.
+    const sessionBars = isPostOrOvernight
+      ? validBars.filter(b => b.t >= reg.start)
+      : validBars.filter(b => b.t >= reg.start && b.t <= reg.end);
+    if (sessionBars.length >= 2) {
+      selected = sessionBars;
+      usingRegBars = !isPostOrOvernight;
     }
   }
   // CME futures payloads span 1mo; if the active session has < 2 bars (e.g. right after
@@ -348,13 +418,15 @@ export function intradaySparkOf(bars, meta, quote) {
   }
 
   const pts = selected.map(b => b.c);
-  if (quote && isNum(quote.price)) {
-    const state = quote.state;
+  if (quote && isPos(quote.price)) {
     const appendLive =
       state === "regular" ||
       state === "futures" ||
+      state === "pre" ||
+      state === "post" ||
+      state === "overnight" ||
       !usingRegBars ||
-      !isNum(quote.regularPrice) ||
+      !isPos(quote.regularPrice) ||
       quote.price === quote.regularPrice;
     if (appendLive && (!pts.length || pts[pts.length - 1] !== quote.price)) {
       pts.push(quote.price);

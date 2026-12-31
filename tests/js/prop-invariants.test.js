@@ -342,11 +342,41 @@ module.exports = suite("invariants — proofs and counterexamples, JavaScript si
     await verify(await sign({ ...good, aud, iss }), at) === (aud !== "you" && iss !== "evil.example" && at >= 940 && at <= 2060), { runs: 150 });
 
   // ── US cards ────────────────────────────────────────────
-  const { sparkOf } = await import("../../server/us-market.mjs");
+  const { sparkOf, parseChartPayload } = await import("../../server/us-market.mjs");
   P.holds("a card's trend line ends on the price beside it, 20 points at most", [fc.array(px, { maxLength: 40 }), px, fc.nat(60)], (closes, price, today) => {
     const days = closes.map((c, i) => [isoOf(Date.UTC(2026, 0, 1 + i)), c]), s = sparkOf(days, { price, time: Date.UTC(2026, 0, 1 + today, 15) / 1000 });
     return days.length ? s.length <= 20 && s[s.length - 1] === price && s.length === Math.min(20, Math.min(today, days.length) + 1) : s === null;
   });
+  const dirtyVal = fc.oneof(fc.double({ min: -50, max: 500, noNaN: true }), fc.constantFrom(0, -0, null, undefined, NaN, Infinity));
+  P.holds("parseChartPayload never emits zero, negative, or inverted OHLC bars", [
+    fc.array(fc.tuple(dirtyVal, dirtyVal, dirtyVal, dirtyVal, dirtyVal), { minLength: 1, maxLength: 25 }),
+    fc.constantFrom("1d", "1h", "5m")
+  ], (rows, interval) => {
+    const payload = {
+      chart: {
+        result: [{
+          meta: { symbol: "ES=F", instrumentType: "FUTURE", isCMEFuture: true, regularMarketPrice: 7381.25, regularMarketTime: 1798682698 },
+          timestamp: rows.map((_, i) => 1798000000 + i * 3600),
+          indicators: {
+            quote: [{
+              open: rows.map(r => r[0]),
+              high: rows.map(r => r[1]),
+              low: rows.map(r => r[2]),
+              close: rows.map(r => r[3]),
+              volume: rows.map(r => r[4]),
+            }],
+          },
+        }],
+        error: null,
+      },
+    };
+    const { bars } = parseChartPayload(payload, { symbol: "ES=F", interval, nowSec: 1798682700 });
+    return bars.every(b =>
+      b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0 &&
+      b.h >= b.l && b.h >= Math.max(b.o, b.c) && b.l <= Math.min(b.o, b.c) &&
+      (b.v === null || b.v >= 0)
+    );
+  }, { runs: 500 });
 
   // ── One rule written in two places ──────────────────────
   const num = (file, re) => { const m = re.exec(read(file)); if (!m) throw new Error(`${file} no longer matches ${re}`); return m.slice(1).map(Number).join(); };

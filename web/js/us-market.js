@@ -28,11 +28,12 @@
   const REFRESH_MS = 15000;   // the API's edge cache holds quotes for 10 s (server/us-market.mjs)
 
   const STATE_LABEL = {
-    futures: { text: '23H 期貨', cls: 'live' },
-    regular: { text: '盤中',     cls: 'live' },
-    pre:     { text: '盤前',     cls: 'ext'  },
-    post:    { text: '盤後',     cls: 'ext'  },
-    closed:  { text: '休市',     cls: 'off'  }
+    futures:   { text: '23H 期貨', cls: 'live' },
+    regular:   { text: '盤中',     cls: 'live' },
+    pre:       { text: '盤前',     cls: 'ext'  },
+    post:      { text: '盤後',     cls: 'ext'  },
+    overnight: { text: '夜盤',     cls: 'ext'  },
+    closed:    { text: '休市',     cls: 'off'  }
   };
 
   let quotes = [];
@@ -162,7 +163,7 @@
 
   function quoteSubline(q){
     if(q.error || !has(q.price)) return '暫無報價';
-    if((q.state === 'pre' || q.state === 'post') && has(q.regularPrice) && q.regularPrice !== q.price){
+    if((q.state === 'pre' || q.state === 'post' || q.state === 'overnight') && has(q.regularPrice) && q.regularPrice !== q.price){
       const rp = has(q.regularChangePct) ? `（${sgn(q.regularChangePct, 2)}%）` : '';
       return `常規 ${nf(q.regularPrice, 2)}${rp}`;
     }
@@ -280,12 +281,20 @@
     return chart;
   }
 
+  function isValidBar(b){
+    return !!(b && has(b.t) && has(b.o) && has(b.h) && has(b.l) && has(b.c) &&
+      b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0 &&
+      b.h >= b.l && b.h >= Math.max(b.o, b.c) && b.l <= Math.min(b.o, b.c));
+  }
+
   function renderChart(resetZoom){
     if(!activeSeries || !activeSeries.bars || !activeSeries.bars.length) return;
     const c = ensureChart();
     if(!c){ setStatus('載入圖表元件中…', false); return; }   // drawn by whenCharts, below
 
-    const { bars, interval: tf } = activeSeries;
+    const { interval: tf } = activeSeries;
+    const bars = activeSeries.bars.filter(isValidBar);
+    if(!bars.length) return;
     const n = bars.length;
     const labels = bars.map(b => fmtBarLabel(b.t, tf));
     const ohlc = bars.map(b => [b.o, b.c, b.l, b.h]);

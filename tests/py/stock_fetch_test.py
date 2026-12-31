@@ -532,6 +532,112 @@ class TestDjPacing(Base):
             # Two errors within the same cooldown window double DJ_SLEEP once, not twice.
             self.assertEqual(pages._dj["sleep"], pages.DJ_SLEEP * 2)
 
+    def test_non_retryable_4xx_fails_fast_without_retrying(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        import requests
+
+        def make_http_err(status):
+            resp = MagicMock(status_code=status)
+            err = requests.HTTPError(f"{status} Client Error", response=resp)
+            resp.raise_for_status.side_effect = err
+            return resp
+
+        calls = []
+        sleeps = []
+
+        def fake_get_410(*_a, **_k):
+            calls.append(410)
+            return make_http_err(410)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Stale cached copy should still be returned as fallback on 410.
+            stale_path = os.path.join(tmp, "DJ_ZCO_2330_2.json")
+            with open(stale_path, "w", encoding="utf-8") as f:
+                json.dump({"_fetchedOn": "2020-01-01", "body": "stale-body"}, f)
+            with patch.object(fetch_data.SESSION, "get", side_effect=fake_get_410), \
+                 patch.object(fetch_data, "_cache_path",
+                              side_effect=lambda s, k: os.path.join(tmp, f"{s}_{k}.json")), \
+                 patch.object(pages, "_dj", {"sleep": pages.DJ_SLEEP, "ok": 0,
+                                             "backed_off_at": 0.0, "failed": 0, "offline": False}), \
+                 patch.object(pages.time, "sleep", side_effect=sleeps.append), \
+                 patch("sys.stderr"):
+                body = pages.fetch_page("DJ_ZCO", "2330_2", "u", "cp950")
+                self.assertEqual(body, "stale-body")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(sleeps, [])
+
+        # Transient 429 / 503 still retry up to MAX_RETRIES.
+        for status in (429, 503):
+            retry_calls = []
+            with tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(fetch_data.SESSION, "get",
+                              side_effect=lambda *_a, **_k: (retry_calls.append(status), make_http_err(status))[1]), \
+                 patch.object(fetch_data, "_cache_path",
+                              side_effect=lambda s, k: os.path.join(tmp, f"{s}_{k}.json")), \
+                 patch.object(pages, "_dj", {"sleep": pages.DJ_SLEEP, "ok": 0,
+                                             "backed_off_at": 0.0, "failed": 0, "offline": False}), \
+                 patch.object(pages.time, "sleep"), patch("sys.stderr"):
+                self.assertIsNone(pages.fetch_page("DJ_ZCO", "2330_2", "u", "cp950"))
+                self.assertEqual(len(retry_calls), fetch_data.MAX_RETRIES)
+
+    def test_dj_circuit_breaker_trips_and_serves_cache_only(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        import requests
+
+        def resp_410(*_a, **_k):
+            resp = MagicMock(status_code=410)
+            resp.raise_for_status.side_effect = requests.HTTPError("410 Gone", response=resp)
+            return resp
+
+        ok_resp = MagicMock(status_code=200, content=b"fresh-body")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stale_path = os.path.join(tmp, "DJ_ZCO_cached.json")
+            with open(stale_path, "w", encoding="utf-8") as f:
+                json.dump({"_fetchedOn": "2020-01-01", "body": "cached-fallback"}, f)
+
+            # A success resets the failure streak so intermittent errors do not trip the breaker.
+            seq = [resp_410] * (pages.DJ_GIVE_UP - 1) + [lambda *_a, **_k: ok_resp] + [resp_410] * (pages.DJ_GIVE_UP - 1)
+            idx = {"n": 0}
+
+            def fake_intermittent(*a, **k):
+                fn = seq[idx["n"]]
+                idx["n"] += 1
+                return fn(*a, **k)
+
+            dj_state = {"sleep": pages.DJ_SLEEP, "ok": 0, "backed_off_at": 0.0, "failed": 0, "offline": False}
+            with patch.object(fetch_data.SESSION, "get", side_effect=fake_intermittent), \
+                 patch.object(fetch_data, "_cache_path",
+                              side_effect=lambda s, k: os.path.join(tmp, f"{s}_{k}.json")), \
+                 patch.object(pages, "_dj", dj_state), \
+                 patch.object(pages.time, "sleep"), patch("sys.stderr"):
+                for i in range(len(seq)):
+                    pages.fetch_page("DJ_ZCO", f"k{i}", "u", "cp950")
+                self.assertFalse(dj_state["offline"])
+
+            # Now DJ_GIVE_UP consecutive failures trip the breaker; subsequent calls issue 0 requests.
+            req_count = {"n": 0}
+
+            def counting_410(*a, **k):
+                req_count["n"] += 1
+                return resp_410(*a, **k)
+
+            dj_state = {"sleep": pages.DJ_SLEEP, "ok": 0, "backed_off_at": 0.0, "failed": 0, "offline": False}
+            with patch.object(fetch_data.SESSION, "get", side_effect=counting_410), \
+                 patch.object(fetch_data, "_cache_path",
+                              side_effect=lambda s, k: os.path.join(tmp, f"{s}_{k}.json")), \
+                 patch.object(pages, "_dj", dj_state), \
+                 patch.object(pages.time, "sleep"), patch("sys.stderr"):
+                for i in range(pages.DJ_GIVE_UP + 5):
+                    pages.fetch_page("DJ_ZCO", f"miss{i}", "u", "cp950")
+                self.assertTrue(dj_state["offline"])
+                self.assertEqual(req_count["n"], pages.DJ_GIVE_UP)
+                # Stale cached page is still served without hitting the network.
+                self.assertEqual(pages.fetch_page("DJ_ZCO", "cached", "u", "cp950"), "cached-fallback")
+                self.assertEqual(req_count["n"], pages.DJ_GIVE_UP)
+
 
 class TestPrefetchBrokers(Base):
     """prefetch_brokers fetches only uncached/stale DJ pages concurrently."""
@@ -656,6 +762,54 @@ class TestPrefetchBrokers(Base):
                     saved = json.load(f)
         self.assertEqual(sorted(saved.keys()), days)
         self.assertEqual(saved["2026-10-12"]["totalBuy"], 120)
+
+    def test_prefetch_aborts_after_dj_circuit_breaker_trips(self):
+        import tempfile
+        from unittest.mock import MagicMock
+        import requests
+
+        codes = [f"{2000 + i}" for i in range(15)]
+        days = ["2026-12-30"]
+        market = {d: ({c: [1, 2, 1, 2, 1000] for c in codes}, {}, {}) for d in days}
+        req_count = {"n": 0}
+
+        def fake_get(_sess, _url, **_kw):
+            req_count["n"] += 1
+            resp = MagicMock(status_code=410)
+            resp.raise_for_status.side_effect = requests.HTTPError("410 Gone", response=resp)
+            return resp
+
+        dj_state = {"sleep": pages.DJ_SLEEP, "ok": 0, "backed_off_at": 0.0, "failed": 0, "offline": False}
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(fetch_data, "RAW_DIR", tmp), \
+             patch.object(pages.requests.Session, "get", fake_get), \
+             patch.object(pages, "_dj", dj_state), \
+             patch.object(pages.time, "sleep"), patch("sys.stderr"):
+            # 15 stocks x 3 pages = 45 queued tasks; workers=1 must stop at exactly DJ_GIVE_UP.
+            n = pages.prefetch_brokers(codes, days, market, broker_from="2026-01-01", workers=1)
+            self.assertEqual(n, 45)
+            self.assertTrue(dj_state["offline"])
+            self.assertEqual(req_count["n"], pages.DJ_GIVE_UP)
+
+    def test_build_stock_dj_rebuild_only_skips_network_after_prefetch(self):
+        days = ["2026-12-29", "2026-12-30"]
+        market = {d: ({"2330": [100, 105, 99, 104, 1000]}, {}, {}) for d in days}
+        calls = []
+
+        def fake_fetch_page(source, key, url, encoding, rebuild_only=False, permanent=False,
+                            fresh_since=None):
+            calls.append((source, key, rebuild_only))
+            return None
+
+        with patch.object(files, "load_previous", return_value={}), \
+             patch.object(pages, "fetch_page", side_effect=fake_fetch_page), \
+             patch.object(pages, "_load_broker_store", return_value={}), \
+             patch.object(pages, "release_broker_store"):
+            fs.build_stock("2330", "TSMC", days, market, tracked=True,
+                           rebuild_only=False, broker_from="2026-01-01",
+                           dj_rebuild_only=True)
+        self.assertTrue(calls)
+        self.assertTrue(all(ro for _src, _k, ro in calls))
 
 
 class TestCompactBrokerStore(Base):

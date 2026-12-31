@@ -181,7 +181,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
                 broker_from=None, adjustments=None, dividends=None, reference=None,
                 valuations=None, notices=None, punishes=None, margin_warmup=None,
                 dealer_splits=None, credits=None, sbl=None, daytrades=None,
-                qfii=None, altered_codes=None, sector_map=None, tdcc_holders=None):
+                qfii=None, altered_codes=None, sector_map=None, tdcc_holders=None,
+                dj_rebuild_only=None):
     """
     market: {date: (quotes, t86_rows, margin_rows)} shared across stocks.
     `tracked` adds the per-stock broker data (main force, broker tables).
@@ -203,6 +204,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
     lots = lambda v: round(v / tables.LOTS) if v is not None else None  # noqa: E731
 
     main, broker_daily, brokers = {}, {}, {}
+    dj_cache_only = rebuild_only if dj_rebuild_only is None else dj_rebuild_only
     if tracked:
         try:
             main = {r["date"]: r.get("mainForce") for r in prev.get("daily") or []
@@ -212,8 +214,8 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
             # (one request a day); after that only new days are asked. Days before
             # the window are used if cached and never fetched.
             for i, d in enumerate(reversed(days), 1):
-                b = pages.fetch_broker_day(code, d, rebuild_only or (broker_from is not None
-                                                               and d < broker_from))
+                b = pages.fetch_broker_day(code, d, dj_cache_only or (broker_from is not None
+                                                                      and d < broker_from))
                 if b is not None:
                     broker_daily[d] = pages.compact_brokers(b)
                     if b["totalBuy"] is not None and b["totalSell"] is not None:
@@ -225,7 +227,7 @@ def build_stock(code, name, days, market, tracked, rebuild_only=False, exchange=
         for label, suffix in pages.DJ_BROKER_PERIODS.items():
             b = pages.parse_brokers(pages.fetch_page("DJ_ZCO", f"{code}{suffix or '_1'}",
                                          pages.DJ_BROKER_URL.format(code=code, suffix=suffix),
-                                         "cp950", rebuild_only))
+                                         "cp950", dj_cache_only))
             if b is None:
                 b = (prev.get("brokers") or {}).get(label)
             if b is not None:
@@ -799,9 +801,11 @@ def main():
     print(f"  building {len(codes)} stock(s), {len(tracked & set(codes))} with broker data "
           f"(day tables fetched from {broker_from})")
 
+    dj_prefetched = False
     if not args.rebuild and tracked:
         pages.prefetch_brokers([c for c in codes if c in tracked],
                                calendar, market, broker_from)
+        dj_prefetched = True
     tdcc_holders = pages.fetch_tdcc_holders(rebuild_only=args.rebuild)
 
     def reference(d, code, exchange):
@@ -828,7 +832,8 @@ def main():
                             dealer_splits=dealer_splits, credits=credits,
                             sbl=sbl, daytrades=daytrades, qfii=qfii,
                             altered_codes=altered_codes, sector_map=sector_map,
-                            tdcc_holders=tdcc_holders.get(code))
+                            tdcc_holders=tdcc_holders.get(code),
+                            dj_rebuild_only=args.rebuild or dj_prefetched)
         except Exception as e:  # noqa: BLE001 - one bad page must not sink the run
             failed += 1
             print(f"  !! {code} failed: {e}", file=sys.stderr)

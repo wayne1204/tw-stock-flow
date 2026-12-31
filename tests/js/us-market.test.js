@@ -113,7 +113,34 @@ module.exports = {
     t.eq("equity pre-market",  deriveMarketState(eqMeta, 1797940000), "pre");
     t.eq("equity regular",     deriveMarketState(eqMeta, 1797955000), "regular");
     t.eq("equity post-market", deriveMarketState(eqMeta, 1797980000), "post");
-    t.eq("equity closed",      deriveMarketState(eqMeta, 1797995000), "closed");
+    t.eq("equity closed without overnight data", deriveMarketState(eqMeta, 1797995000), "closed");
+
+    // Overnight (Blue Ocean 24H) state derivation: Sun 20:00 ET – Fri 04:00 ET only when upstream has overnight/extended quote
+    const ovMeta = {
+      ...eqMeta,
+      hasPrePostMarketData: true,
+      regularMarketPrice: 341.38,
+      fulldayPrice: 346.57,
+      regularMarketTime: 1797973200, // Tue 16:00 EST
+    };
+    const wedEarlyAm = 1798011000;   // Wed 02:30 EST
+    const friNight   = 1798250400;   // Fri 21:00 EST (weekend)
+    const satNight   = 1798340400;   // Sat 22:00 EST (weekend)
+    const sunNoon    = 1798390800;   // Sun 12:00 EST (weekend)
+    const sunNight   = 1798423200;   // Sun 21:00 EST (overnight open)
+    t.eq("equity overnight Tue 22:03 EST with fulldayPrice != regularPrice",
+      deriveMarketState(ovMeta, 1797995000), "overnight");
+    t.eq("equity overnight Wed 02:30 EST with fulldayPrice != regularPrice",
+      deriveMarketState(ovMeta, wedEarlyAm), "overnight");
+    t.eq("equity overnight Sun 21:00 EST with fresh Friday regularMarketTime",
+      deriveMarketState({ ...ovMeta, regularMarketTime: 1798232400 }, sunNight), "overnight");
+    t.eq("equity overnight with explicit overnightMarketPrice",
+      deriveMarketState({ ...eqMeta, overnightMarketPrice: 346.5 }, 1797995000), "overnight");
+    t.eq("equity stays closed during overnight window when fulldayPrice === regularPrice (no overnight tick)",
+      deriveMarketState({ ...ovMeta, fulldayPrice: 341.38 }, 1797995000), "closed");
+    t.eq("equity stays closed on Fri night, Sat night, Sun noon even with extended fulldayPrice",
+      [deriveMarketState(ovMeta, friNight), deriveMarketState(ovMeta, satNight), deriveMarketState(ovMeta, sunNoon)],
+      ["closed", "closed", "closed"]);
 
     // ── Payload parsing: tick folding & previousClose rules ──────────────
     {
@@ -162,19 +189,45 @@ module.exports = {
       t.eq("1d change is computed from penultimate bar close", parsed.quote.change, -7.5);
     }
 
-    // Null OHLC bars are skipped cleanly
+    // Corrupt / zero / non-positive / inverted OHLC bars are dropped cleanly (Issue 1 regression: ES=F / NQ=F trailing 0.0 bar)
+    {
+      const raw = yahooPayload({
+        symbol: "ES=F",
+        isCMEFuture: true,
+        instrumentType: "FUTURE",
+        regularMarketPrice: 7381.25,
+        fulldayPrice: 7381.25,
+        previousClose: null,
+        chartPreviousClose: 7715.5,
+        regularMarketTime: 1798682698, // 2026-12-30 21:04 EST
+        timestamps: [1798520400, 1798606800, 1798682698], // Dec 29, Dec 30, Dec 30 21:04 live stub
+        opens:  [7483, 7450, 0],
+        highs:  [7488, 7472, 0],
+        lows:   [7438, 7359, 0],
+        closes: [7455, 7391.5, 7381.25],
+        volumes: [878963, 878963, 0],
+      });
+      const parsed = parseChartPayload(raw, { symbol: "ES=F", interval: "1d", nowSec: 1798682700 });
+      t.eq("Issue 1: trailing CME futures 1d bar with o=h=l=0 is dropped without fabricating OHLC",
+        parsed.bars.length, 2);
+      t.ok("Issue 1: every emitted bar has strictly positive OHLC",
+        parsed.bars.every(b => b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0 && b.h >= b.l));
+      t.eq("Issue 1: dropping trailing zero bar restores accurate penultimate previousClose (7455)",
+        parsed.quote.previousClose, 7455);
+    }
     {
       const raw = yahooPayload({
         symbol: "TSM",
-        timestamps: [1797940800, 1797944400, 1797948000],
-        opens:  [190, null, 192],
-        highs:  [192, null, 195],
-        lows:   [189, null, 191],
-        closes: [191, null, 194],
-        volumes: [1000, null, 2000],
+        timestamps: [1797940800, 1797944400, 1797948000, 1797951600, 1797955200, 1797958800],
+        opens:  [190, null, 0,   -5,  193, 194],
+        highs:  [192, null, 195, 195, 191, 193], // bar 4: h < l; bar 5: h < o
+        lows:   [189, null, 0,   -10, 192, 190],
+        closes: [191, null, 194, 194, 192, 192],
+        volumes: [1000, null, 0, 500, 100, -5],
       });
-      const parsed = parseChartPayload(raw, { symbol: "TSM", interval: "1h", nowSec: 1797955000 });
-      t.eq("null OHLC bars are dropped", parsed.bars.length, 2);
+      const parsed = parseChartPayload(raw, { symbol: "TSM", interval: "1h", nowSec: 1797959000 });
+      t.eq("null, zero, negative, and inverted OHLC bars are all dropped", parsed.bars.length, 1);
+      t.eq("only the structurally valid bar survives", parsed.bars[0].c, 191);
     }
 
     // H1: pre, post, and closed extended-hours quotes use fulldayChange/fulldayChangePercent (or fulldayPrice - regularPrice)
@@ -212,16 +265,52 @@ module.exports = {
       t.eq("H1 post-market: regularChange/regularChangePct remain regularPrice - previousClose",
         [post.regularPrice, post.regularChange, post.regularChangePct], [228, -2, -0.8696]);
 
+      const overnightRaw = yahooPayload({
+        symbol: "TSM",
+        previousClose: 195,
+        regularMarketPrice: 200,
+        fulldayPrice: 202,
+        hasPrePostMarketData: true,
+        regularMarketTime: 1797973200, // Tue 16:00 EST
+      });
+      const overnight = parseChartPayload(overnightRaw, { symbol: "TSM", interval: "1h", nowSec: 1797995000 }).quote;
+      t.eq("H1 overnight fallback: Tue 22:03 EST with extended fulldayPrice is overnight and falls back to fulldayPrice - regularPrice",
+        [overnight.state, overnight.price, overnight.change, overnight.changePct], ["overnight", 202, 2, 1]);
+      t.eq("H1 overnight fallback: regularChange/regularChangePct remain regularPrice - previousClose",
+        [overnight.regularPrice, overnight.regularChange, overnight.regularChangePct], [200, 5, 2.5641]);
+
+      const overnightLiveRaw = yahooPayload({
+        symbol: "TSM",
+        previousClose: 342.59,
+        regularMarketPrice: 341.38,
+        fulldayPrice: 346.57,
+        fulldayChange: 3.98,
+        fulldayChangePercent: 1.162,
+        hasPrePostMarketData: true,
+        regularMarketTime: 1797973200,
+        timestamps: [1797973200, 1797987587], // post-market ended 19:59:47 EST
+        opens:  [341.38, 341.03],
+        highs:  [341.5,  341.03],
+        lows:   [341.0,  341.03],
+        closes: [341.17, 341.03],
+        volumes: [0, 0],
+      });
+      const overnightLive = parseChartPayload(overnightLiveRaw, { symbol: "TSM", interval: "5m", nowSec: 1797995000 }).quote;
+      t.eq("overnight 5m/1d quote uses live fulldayPrice/fulldayChange/fulldayChangePercent and advances time to latest bar",
+        [overnightLive.state, overnightLive.price, overnightLive.change, overnightLive.changePct, overnightLive.time],
+        ["overnight", 346.57, 3.98, 1.162, 1797987587]);
+
       const closedRaw = yahooPayload({
         symbol: "TSM",
         previousClose: 195,
         regularMarketPrice: 200,
         fulldayPrice: 202,
         hasPrePostMarketData: true,
-        regularMarketTime: 1797995000,
+        regularMarketTime: 1797973200,
       });
-      const closed = parseChartPayload(closedRaw, { symbol: "TSM", interval: "1h", nowSec: 1797995000 }).quote;
-      t.eq("H1 closed fallback: change falls back to fulldayPrice - regularPrice when fulldayChange* absent",
+      const satNoon = 1798304400; // Sat 12:00 EST
+      const closed = parseChartPayload(closedRaw, { symbol: "TSM", interval: "1h", nowSec: satNoon }).quote;
+      t.eq("H1 closed fallback: weekend stays closed and falls back to fulldayPrice - regularPrice when fulldayChange* absent",
         [closed.state, closed.price, closed.change, closed.changePct], ["closed", 202, 2, 1]);
       t.eq("H1 closed fallback: regularChange/regularChangePct remain regularPrice - previousClose",
         [closed.regularPrice, closed.regularChange, closed.regularChangePct], [200, 5, 2.5641]);
@@ -350,15 +439,26 @@ module.exports = {
       );
       t.eq("intradaySparkOf clamps early mid-session sparkProgress to >= 0.08", earlyReg.sparkProgress, 0.08);
 
-      // Closed / post-market sets sparkProgress = 1
-      const closedEq = intradaySparkOf(eqBars, eqMeta, {
+      // Closed / post-market / overnight set sparkProgress = 1, and post/overnight include post bars + live price
+      const eqBarsWithPost = [
+        ...eqBars,
+        { t: regEnd + 1800, c: 230.2 }, // post-market bar
+        { t: regEnd + 3600, c: 0 },     // corrupt zero close (must be ignored)
+      ];
+      const closedEq = intradaySparkOf(eqBarsWithPost, eqMeta, {
         price: 232, regularPrice: 231, previousClose: 227, state: "closed", kind: "etf",
       });
-      const postEq = intradaySparkOf(eqBars, eqMeta, {
+      const postEq = intradaySparkOf(eqBarsWithPost, eqMeta, {
         price: 232, regularPrice: 231, previousClose: 227, state: "post", kind: "etf",
       });
-      t.eq("intradaySparkOf sets sparkProgress=1 when closed or post-market",
-        [closedEq.sparkProgress, postEq.sparkProgress], [1, 1]);
+      const overnightEq = intradaySparkOf(eqBarsWithPost, eqMeta, {
+        price: 234.5, regularPrice: 231, previousClose: 227, state: "overnight", kind: "etf",
+      });
+      t.eq("intradaySparkOf sets sparkProgress=1 when closed, post-market, or overnight",
+        [closedEq.sparkProgress, postEq.sparkProgress, overnightEq.sparkProgress], [1, 1, 1]);
+      t.eq("intradaySparkOf includes post-market bars and appends live price in post & overnight (ignoring zero closes)",
+        [postEq.spark, overnightEq.spark],
+        [[228, 229.5, 231, 230.2, 232], [228, 229.5, 231, 230.2, 234.5]]);
 
       // Pre-market fallback (fewer than 2 regular bars -> uses all 1d bars)
       const preOnly = intradaySparkOf(
