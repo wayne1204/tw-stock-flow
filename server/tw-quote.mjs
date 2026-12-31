@@ -24,6 +24,14 @@ export const INDEX_SYMBOLS = Object.freeze({
   tpex: "^TWOII",
 });
 
+// Yahoo Finance deprecated ^TWOII (returns HTTP 404); IX0043.TWO is the live
+// TPEx Capitalization Weighted Stock Index on Yahoo v8 chart (1d range gives
+// exact chartPreviousClose matching TWSE MIS otc_o00.tw).
+const YAHOO_INDEX_FALLBACKS = Object.freeze({
+  taiex: Object.freeze({ symbol: "^TWII", range: "5d" }),
+  tpex: Object.freeze({ symbol: "IX0043.TWO", range: "1d" }),
+});
+
 const MIS_INDEX_ITEMS = Object.freeze([
   Object.freeze({ code: "t00", ex: "tse" }),
   Object.freeze({ code: "o00", ex: "otc" }),
@@ -48,11 +56,19 @@ const HEATMAP_CACHE_TTL_SEC = 60;
 const HEATMAP_TOP_N = 300;
 const MOVER_LIMIT = 25;
 const MIS_CHUNK_SIZE = 75;
-const MIS_CONCURRENCY = 6;
+const MIS_CONCURRENCY = 4;
+const MIS_CHUNK_TIMEOUT_MS = 4000;
+const MIS_INDEX_TIMEOUT_MS = 3500;
+const MIS_BATCH_BUDGET_MS = 14000;
+const MIS_RETRY_DELAY_MS = 250;
+const MIS_MAX_RETRIES = 2;
+const BREADTH_MIN_COVERAGE = 0.85;
+const YAHOO_TIMEOUT_MS = 5000;
+const STOCK_LIST_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MIS_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp";
 
-let cachedTopStocks = null;
-let cachedOrdinaryStocks = null;
+let cachedTopStocks = { list: null, fetchedAtMs: 0 };
+let cachedOrdinaryStocks = { list: null, fetchedAtMs: 0 };
 
 const YAHOO_HOSTS = [
   "https://query1.finance.yahoo.com",
@@ -64,6 +80,14 @@ const UPSTREAM_HEADERS = {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
   Accept: "application/json",
+};
+
+const MIS_HEADERS = {
+  ...UPSTREAM_HEADERS,
+  Accept: "application/json, text/javascript, */*; q=0.01",
+  "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+  Referer: "https://mis.twse.com.tw/stock/fibest.jsp",
+  "X-Requested-With": "XMLHttpRequest",
 };
 
 const isNum = v => typeof v === "number" && Number.isFinite(v);
@@ -187,6 +211,15 @@ export function classifyBreadthBin(close, prevClose, chgPctRaw, { limitUp = fals
   return ">6%";
 }
 
+function firstPosInOrderBook(book) {
+  if (typeof book !== "string") return null;
+  for (const part of book.split("_")) {
+    const n = parsePosNum(part);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
 export function detectLimitMove(item) {
   const { price, prevClose, high, low } = item || {};
   if (!isNum(price) || price <= 0 || !isNum(prevClose) || prevClose <= 0) {
@@ -204,8 +237,16 @@ export function detectLimitMove(item) {
   const atUp = isNum(upTarget) && upTarget > ref && Math.abs(price - upTarget) <= 1e-4;
   const atDn = isNum(dnTarget) && dnTarget < ref && Math.abs(price - dnTarget) <= 1e-4;
 
-  const limitUp = atUp && (!isNum(high) || (explicitUp !== null ? high <= upTarget + 1e-4 : Math.abs(price - high) <= 1e-4));
-  const limitDown = atDn && (!isNum(low) || (explicitDn !== null ? low >= dnTarget - 1e-4 : Math.abs(price - low) <= 1e-4));
+  // For quote-only MIS rows (z === "-"), only count a limit lock when the opposite
+  // side of the book is empty (bid-only for limit-up, ask-only for limit-down) so
+  // a lone lowball bid or highball ask never inflates 漲停/跌停 counts.
+  const quoteLockUpOk = !item.quoteOnly || (Boolean(item.hasBid) && !item.hasAsk);
+  const quoteLockDnOk = !item.quoteOnly || (Boolean(item.hasAsk) && !item.hasBid);
+
+  const limitUp = atUp && quoteLockUpOk
+    && (!isNum(high) || (explicitUp !== null ? high <= upTarget + 1e-4 : Math.abs(price - high) <= 1e-4));
+  const limitDown = atDn && quoteLockDnOk
+    && (!isNum(low) || (explicitDn !== null ? low >= dnTarget - 1e-4 : Math.abs(price - low) <= 1e-4));
 
   return { limitUp, limitDown };
 }
@@ -278,13 +319,14 @@ export function parseMisItem(item) {
   if (!item || typeof item !== "object") return null;
   const code = String(item.c || "").trim().toUpperCase();
   if (!CODE_RE.test(code)) return null;
-  const firstBid = typeof item.b === "string" ? item.b.split("_")[0] : null;
-  const firstAsk = typeof item.a === "string" ? item.a.split("_")[0] : null;
-  const price = parsePosNum(item.z)
+  const firstBid = firstPosInOrderBook(item.b);
+  const firstAsk = firstPosInOrderBook(item.a);
+  const tradePrice = parsePosNum(item.z)
     ?? parsePosNum(item.trade?.z)
-    ?? parsePosNum(item.pz)
-    ?? parsePosNum(firstBid)
-    ?? parsePosNum(firstAsk)
+    ?? parsePosNum(item.pz);
+  const price = tradePrice
+    ?? firstBid
+    ?? firstAsk
     ?? parsePosNum(item.o);
   const prevClose = parsePosNum(item.y);
   if (!isNum(price)) return null;
@@ -314,18 +356,34 @@ export function parseMisItem(item) {
     low: round(low, 2),
     limitUpPrice: round(limUp, 2),
     limitDownPrice: round(limDn, 2),
+    quoteOnly: tradePrice === null,
+    hasBid: firstBid !== null,
+    hasAsk: firstAsk !== null,
     date,
     timeText,
   };
 }
 
-function isTwMarketLive(quoteDate, now = new Date()) {
+export function isTwMarketLive(quoteDate, now = new Date()) {
   if (!isTwMarketHours(now)) return false;
   if (quoteDate) {
     const today = formatTaipei(Math.floor(now.getTime() / 1000)).date;
     if (today && quoteDate !== today) return false;
   }
   return true;
+}
+
+function mergeLatestDateTime(latest, parsed) {
+  if (parsed.date) {
+    if (!latest.date || parsed.date > latest.date) {
+      latest.date = parsed.date;
+      latest.timeText = parsed.timeText || null;
+    } else if (parsed.date === latest.date && parsed.timeText && (!latest.timeText || parsed.timeText > latest.timeText)) {
+      latest.timeText = parsed.timeText;
+    }
+  } else if (!latest.date && parsed.timeText && (!latest.timeText || parsed.timeText > latest.timeText)) {
+    latest.timeText = parsed.timeText;
+  }
 }
 
 /**
@@ -426,58 +484,128 @@ export function parseTopStocksFromIndexJs(text, limit = HEATMAP_TOP_N) {
   }
 }
 
-async function loadTopStocks(context) {
-  if (cachedTopStocks && cachedTopStocks.length) return cachedTopStocks;
-  if (!context?.env?.ASSETS?.fetch) return [];
+async function loadTopStocks(context, nowMs = Date.now()) {
+  if (cachedTopStocks.list && cachedTopStocks.list.length && (nowMs - cachedTopStocks.fetchedAtMs) < STOCK_LIST_CACHE_TTL_MS) {
+    return cachedTopStocks.list;
+  }
+  if (!context?.env?.ASSETS?.fetch) return cachedTopStocks.list || [];
   try {
     const idxUrl = new URL("/data/stocks/index.js", context.request.url);
     const res = await context.env.ASSETS.fetch(new Request(idxUrl.toString()));
-    if (!res.ok) return [];
+    if (!res.ok) return cachedTopStocks.list || [];
     const list = parseTopStocksFromIndexJs(await res.text());
-    if (list.length) cachedTopStocks = list;
-    return list;
+    if (list.length) {
+      cachedTopStocks = { list, fetchedAtMs: nowMs };
+      return list;
+    }
+    return cachedTopStocks.list || [];
   } catch {
-    return [];
+    return cachedTopStocks.list || [];
   }
 }
 
-async function loadOrdinaryStocks(context) {
-  if (cachedOrdinaryStocks && cachedOrdinaryStocks.length) return cachedOrdinaryStocks;
-  if (!context?.env?.ASSETS?.fetch) return [];
+async function loadOrdinaryStocks(context, nowMs = Date.now()) {
+  if (cachedOrdinaryStocks.list && cachedOrdinaryStocks.list.length && (nowMs - cachedOrdinaryStocks.fetchedAtMs) < STOCK_LIST_CACHE_TTL_MS) {
+    return cachedOrdinaryStocks.list;
+  }
+  if (!context?.env?.ASSETS?.fetch) return cachedOrdinaryStocks.list || [];
   try {
     const idxUrl = new URL("/data/stocks/index.js", context.request.url);
     const res = await context.env.ASSETS.fetch(new Request(idxUrl.toString()));
-    if (!res.ok) return [];
+    if (!res.ok) return cachedOrdinaryStocks.list || [];
     const list = parseOrdinaryStocksFromIndexJs(await res.text());
-    if (list.length) cachedOrdinaryStocks = list;
-    return list;
+    if (list.length) {
+      cachedOrdinaryStocks = { list, fetchedAtMs: nowMs };
+      return list;
+    }
+    return cachedOrdinaryStocks.list || [];
   } catch {
-    return [];
+    return cachedOrdinaryStocks.list || [];
   }
 }
 
-async function fetchMisChunk(items, fetchImpl = fetch) {
+function withTimeoutSignal(init, timeoutMs) {
+  if (isNum(timeoutMs) && timeoutMs > 0 && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { ...init, signal: AbortSignal.timeout(timeoutMs) };
+  }
+  return init;
+}
+
+async function fetchMisChunk(items, fetchImpl = fetch, { timeoutMs = MIS_CHUNK_TIMEOUT_MS } = {}) {
   const exCh = items.map(s => `${s.ex}_${s.code}.tw`).join("|");
   const url = `${MIS_URL}?ex_ch=${encodeURIComponent(exCh)}&json=1&delay=0`;
-  const res = await fetchImpl(url, {
-    headers: { ...UPSTREAM_HEADERS, Referer: "https://mis.twse.com.tw/stock/fibest.jsp" },
-  });
+  const res = await fetchImpl(url, withTimeoutSignal({ headers: MIS_HEADERS }, timeoutMs));
   if (!res.ok) throw new Error(`TWSE MIS HTTP ${res.status}`);
   const data = await res.json();
-  return Array.isArray(data?.msgArray) ? data.msgArray : [];
+  const msgArray = Array.isArray(data?.msgArray) ? data.msgArray : [];
+  if (data?.rtcode && data.rtcode !== "0000" && !msgArray.length) {
+    throw new Error(`TWSE MIS rtcode ${data.rtcode}`);
+  }
+  return msgArray;
 }
 
-async function fetchMisChunksBatched(items, fetchImpl = fetch, concurrency = MIS_CONCURRENCY) {
+async function fetchMisChunksBatched(
+  items,
+  fetchImpl = fetch,
+  {
+    concurrency = MIS_CONCURRENCY,
+    chunkTimeoutMs = MIS_CHUNK_TIMEOUT_MS,
+    budgetMs = MIS_BATCH_BUDGET_MS,
+    retryDelayMs = MIS_RETRY_DELAY_MS,
+  } = {},
+) {
   const chunks = [];
   for (let i = 0; i < items.length; i += MIS_CHUNK_SIZE) {
     chunks.push(items.slice(i, i + MIS_CHUNK_SIZE));
   }
+  const deadline = Date.now() + budgetMs;
   const results = [];
+  const failedIndices = [];
+
+  const minWaveMs = Math.min(300, chunkTimeoutMs);
   for (let i = 0; i < chunks.length; i += concurrency) {
+    const remaining = deadline - Date.now();
+    if (remaining < minWaveMs) break;
+    const timeoutMs = Math.min(chunkTimeoutMs, remaining);
     const batch = chunks.slice(i, i + concurrency);
-    const settled = await Promise.allSettled(batch.map(ch => fetchMisChunk(ch, fetchImpl)));
-    results.push(...settled);
+    const settled = await Promise.allSettled(batch.map(ch => fetchMisChunk(ch, fetchImpl, { timeoutMs })));
+    for (let j = 0; j < settled.length; j++) {
+      const idx = i + j;
+      results[idx] = settled[j];
+      if (settled[j].status !== "fulfilled") failedIndices.push(idx);
+    }
   }
+
+  // Bounded retry passes for transiently throttled chunks while budget allows.
+  let pendingRetry = failedIndices;
+  for (let attempt = 1; attempt <= MIS_MAX_RETRIES && pendingRetry.length && retryDelayMs >= 0; attempt++) {
+    const delayMs = retryDelayMs * attempt;
+    const remainingBeforeWait = deadline - Date.now();
+    if (remainingBeforeWait < delayMs + 1000) break;
+    if (delayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+    const nextFailed = [];
+    const retryConcurrency = Math.min(2, concurrency);
+    for (let i = 0; i < pendingRetry.length; i += retryConcurrency) {
+      const remaining = deadline - Date.now();
+      if (remaining < 500) break;
+      const timeoutMs = Math.min(chunkTimeoutMs, remaining);
+      const batchIndices = pendingRetry.slice(i, i + retryConcurrency);
+      const settled = await Promise.allSettled(
+        batchIndices.map(idx => fetchMisChunk(chunks[idx], fetchImpl, { timeoutMs })),
+      );
+      for (let j = 0; j < settled.length; j++) {
+        if (settled[j].status === "fulfilled") {
+          results[batchIndices[j]] = settled[j];
+        } else {
+          nextFailed.push(batchIndices[j]);
+        }
+      }
+    }
+    pendingRetry = nextFailed;
+  }
+
   return results;
 }
 
@@ -601,7 +729,8 @@ export function parseTwQuotePayload(payload, { symbol, nowSec = Math.floor(Date.
     : null;
 
   let volumeLots = null;
-  if (!sym.startsWith("^")) {
+  const isIndex = sym.startsWith("^") || String(meta.instrumentType || "").toUpperCase() === "INDEX";
+  if (!isIndex) {
     let rawVol = null;
     if (isPosNum(meta.regularMarketVolume)) {
       rawVol = meta.regularMarketVolume;
@@ -630,19 +759,23 @@ export function parseTwQuotePayload(payload, { symbol, nowSec = Math.floor(Date.
   };
 }
 
-async function fetchYahooQuote(symbol, fetchImpl = fetch) {
+async function fetchYahooQuote(
+  symbol,
+  fetchImpl = fetch,
+  { range = "5d", timeoutMs = YAHOO_TIMEOUT_MS, outputSymbol } = {},
+) {
   let lastErr = null;
   const encoded = encodeURIComponent(symbol);
   for (const host of YAHOO_HOSTS) {
-    const url = `${host}/v8/finance/chart/${encoded}?interval=1d&range=5d&includePrePost=false`;
+    const url = `${host}/v8/finance/chart/${encoded}?interval=1d&range=${encodeURIComponent(range)}&includePrePost=false`;
     try {
-      const res = await fetchImpl(url, { headers: UPSTREAM_HEADERS });
+      const res = await fetchImpl(url, withTimeoutSignal({ headers: UPSTREAM_HEADERS }, timeoutMs));
       if (!res.ok) {
         lastErr = new Error(`HTTP ${res.status} for ${symbol}`);
         continue;
       }
       const data = await res.json();
-      return parseTwQuotePayload(data, { symbol });
+      return parseTwQuotePayload(data, { symbol: outputSymbol || symbol });
     } catch (err) {
       lastErr = err;
     }
@@ -687,25 +820,31 @@ export async function handleTwQuote(context, deps = {}) {
     } catch { /* ignore cache errors */ }
   }
 
+  const now = deps.now || new Date();
+  const nowMs = now.getTime();
   const fetchedAt = new Date().toISOString();
   const headers = { "Cache-Control": `public, max-age=${CACHE_TTL_SEC}` };
+  const misBatchOpts = {
+    chunkTimeoutMs: deps.misChunkTimeoutMs ?? MIS_CHUNK_TIMEOUT_MS,
+    budgetMs: deps.misBatchBudgetMs ?? MIS_BATCH_BUDGET_MS,
+    retryDelayMs: deps.misRetryDelayMs ?? MIS_RETRY_DELAY_MS,
+  };
   let resp = null;
 
   if (type === "breadth") {
     const ordinaryStocks = Array.isArray(deps.ordinaryStocks)
       ? deps.ordinaryStocks
-      : await loadOrdinaryStocks(context);
+      : await loadOrdinaryStocks(context, nowMs);
     if (!ordinaryStocks.length) {
       return fail(503, "Stock list unavailable for live breadth");
     }
     const metaByCode = new Map(ordinaryStocks.map(s => [s.code, s]));
-    const results = await fetchMisChunksBatched(ordinaryStocks, fetchImpl);
+    const results = await fetchMisChunksBatched(ordinaryStocks, fetchImpl, misBatchOpts);
     const seen = new Set();
     const liveRows = [];
-    let date = null;
-    let timeText = null;
+    const latest = { date: null, timeText: null };
     for (const r of results) {
-      if (r.status !== "fulfilled") continue;
+      if (!r || r.status !== "fulfilled") continue;
       for (const raw of r.value) {
         const parsed = parseMisItem(raw);
         if (!parsed || seen.has(parsed.code)) continue;
@@ -716,42 +855,33 @@ export async function handleTwQuote(context, deps = {}) {
           ...parsed,
           otc: info.otc ? 1 : 0,
         });
-        if (parsed.date) {
-          if (!date || parsed.date > date) {
-            date = parsed.date;
-            timeText = parsed.timeText || null;
-          } else if (parsed.date === date && parsed.timeText && (!timeText || parsed.timeText > timeText)) {
-            timeText = parsed.timeText;
-          }
-        } else if (!date && parsed.timeText && (!timeText || parsed.timeText > timeText)) {
-          timeText = parsed.timeText;
-        }
+        mergeLatestDateTime(latest, parsed);
       }
     }
-    if (!liveRows.length) {
-      return fail(502, "Failed to fetch live full-market breadth");
+    const minRequired = Math.ceil(ordinaryStocks.length * BREADTH_MIN_COVERAGE);
+    if (!liveRows.length || liveRows.length < minRequired) {
+      return fail(502, `Incomplete live full-market breadth (${liveRows.length}/${ordinaryStocks.length})`);
     }
     const breadth = buildLiveBreadth(liveRows);
-    const state = isTwMarketLive(date, deps.now || new Date()) ? "regular" : "closed";
+    const state = isTwMarketLive(latest.date, now) ? "regular" : "closed";
     resp = json(
-      { fetchedAt, date, timeText, state, scanned: breadth.total, breadth },
+      { fetchedAt, date: latest.date, timeText: latest.timeText, state, scanned: breadth.total, breadth },
       200,
       { "Cache-Control": `public, max-age=${HEATMAP_CACHE_TTL_SEC}` },
     );
   } else if (type === "movers") {
     const ordinaryStocks = Array.isArray(deps.ordinaryStocks)
       ? deps.ordinaryStocks
-      : await loadOrdinaryStocks(context);
+      : await loadOrdinaryStocks(context, nowMs);
     if (!ordinaryStocks.length) {
       return fail(503, "Stock list unavailable for live movers");
     }
     const metaByCode = new Map(ordinaryStocks.map(s => [s.code, s]));
-    const results = await fetchMisChunksBatched(ordinaryStocks, fetchImpl);
+    const results = await fetchMisChunksBatched(ordinaryStocks, fetchImpl, misBatchOpts);
     const liveRows = [];
-    let date = null;
-    let timeText = null;
+    const latest = { date: null, timeText: null };
     for (const r of results) {
-      if (r.status !== "fulfilled") continue;
+      if (!r || r.status !== "fulfilled") continue;
       for (const raw of r.value) {
         const parsed = parseMisItem(raw);
         if (!parsed) continue;
@@ -772,35 +902,29 @@ export async function handleTwQuote(context, deps = {}) {
           turnoverRate,
           ampPct: parsed.ampPct,
         });
-        if (parsed.date && (!date || parsed.date > date)) date = parsed.date;
-        if (parsed.timeText && (!timeText || parsed.timeText > timeText)) timeText = parsed.timeText;
+        mergeLatestDateTime(latest, parsed);
       }
     }
     if (!liveRows.length) {
       return fail(502, "Failed to fetch live full-market movers");
     }
-    const state = isTwMarketHours(deps.now || new Date()) ? "regular" : "closed";
+    const state = isTwMarketLive(latest.date, now) ? "regular" : "closed";
     resp = json(
-      { fetchedAt, date, timeText, state, scanned: liveRows.length, movers: buildLiveMoversRankings(liveRows) },
+      { fetchedAt, date: latest.date, timeText: latest.timeText, state, scanned: liveRows.length, movers: buildLiveMoversRankings(liveRows) },
       200,
       { "Cache-Control": `public, max-age=${HEATMAP_CACHE_TTL_SEC}` },
     );
   } else if (type === "heatmap") {
-    const topStocks = Array.isArray(deps.topStocks) ? deps.topStocks : await loadTopStocks(context);
+    const topStocks = Array.isArray(deps.topStocks) ? deps.topStocks : await loadTopStocks(context, nowMs);
     if (!topStocks.length) {
       return fail(503, "Stock list unavailable for heatmap snapshot");
     }
-    const chunks = [];
-    for (let i = 0; i < topStocks.length; i += MIS_CHUNK_SIZE) {
-      chunks.push(topStocks.slice(i, i + MIS_CHUNK_SIZE));
-    }
-    const results = await Promise.allSettled(chunks.map(ch => fetchMisChunk(ch, fetchImpl)));
+    const results = await fetchMisChunksBatched(topStocks, fetchImpl, misBatchOpts);
     const quotes = {};
-    let date = null;
-    let timeText = null;
+    const latest = { date: null, timeText: null };
     let count = 0;
     for (const r of results) {
-      if (r.status !== "fulfilled") continue;
+      if (!r || r.status !== "fulfilled") continue;
       for (const raw of r.value) {
         const parsed = parseMisItem(raw);
         if (!parsed) continue;
@@ -808,25 +932,25 @@ export async function handleTwQuote(context, deps = {}) {
           ? [parsed.price, parsed.chgPct, parsed.ampPct, parsed.volLots]
           : [parsed.price, parsed.chgPct];
         count++;
-        if (parsed.date && (!date || parsed.date > date)) date = parsed.date;
-        if (parsed.timeText && (!timeText || parsed.timeText > timeText)) timeText = parsed.timeText;
+        mergeLatestDateTime(latest, parsed);
       }
     }
     if (!count) {
       return fail(502, "Failed to fetch live heatmap batch snapshot");
     }
-    const state = isTwMarketHours(deps.now || new Date()) ? "regular" : "closed";
+    const state = isTwMarketLive(latest.date, now) ? "regular" : "closed";
     resp = json(
-      { fetchedAt, date, timeText, state, count, quotes },
+      { fetchedAt, date: latest.date, timeText: latest.timeText, state, count, quotes },
       200,
       { "Cache-Control": `public, max-age=${HEATMAP_CACHE_TTL_SEC}` },
     );
   } else if (type === "index") {
-    const now = deps.now || new Date();
     let taiex = null;
     let tpex = null;
     try {
-      const misItems = await fetchMisChunk(MIS_INDEX_ITEMS, fetchImpl);
+      const misItems = await fetchMisChunk(MIS_INDEX_ITEMS, fetchImpl, {
+        timeoutMs: deps.misIndexTimeoutMs ?? MIS_INDEX_TIMEOUT_MS,
+      });
       for (const raw of misItems) {
         const c = String(raw?.c || "").trim().toLowerCase();
         if (c === "t00" && !taiex) {
@@ -840,12 +964,18 @@ export async function handleTwQuote(context, deps = {}) {
     const fallbacks = [];
     if (!taiex) {
       fallbacks.push(
-        fetchYahooQuote(INDEX_SYMBOLS.taiex, fetchImpl).then(q => { taiex = q; }).catch(() => {}),
+        fetchYahooQuote(YAHOO_INDEX_FALLBACKS.taiex.symbol, fetchImpl, {
+          range: YAHOO_INDEX_FALLBACKS.taiex.range,
+          outputSymbol: INDEX_SYMBOLS.taiex,
+        }).then(q => { taiex = q; }).catch(() => {}),
       );
     }
     if (!tpex) {
       fallbacks.push(
-        fetchYahooQuote(INDEX_SYMBOLS.tpex, fetchImpl).then(q => { tpex = q; }).catch(() => {}),
+        fetchYahooQuote(YAHOO_INDEX_FALLBACKS.tpex.symbol, fetchImpl, {
+          range: YAHOO_INDEX_FALLBACKS.tpex.range,
+          outputSymbol: INDEX_SYMBOLS.tpex,
+        }).then(q => { tpex = q; }).catch(() => {}),
       );
     }
     if (fallbacks.length) await Promise.all(fallbacks);

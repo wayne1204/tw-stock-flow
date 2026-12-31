@@ -125,7 +125,7 @@
         ? `<span class="sub-chg ${cls(dispTpChg)}">${sgn(dispTpChg, 2)}${has(dispTpChgPct) ? ` (${sgn(dispTpChgPct, 2)}%)` : ''}</span>` : '');
       const tpSub = (tpTurn ? `成交 ${yi(tpTurn.v, 0)}${tpTurnLag} · ` : '') +
         `<a href="tpex.html">詳細 →</a>` + (liveTpex ? '' : lag(tp));
-      return tile('櫃買指數 · TPEx' + liveBadge(liveTpex), tpVal, tpSub, '', 'kpi-tpex');
+      return tile('櫃買指數' + liveBadge(liveTpex), tpVal, tpSub, '', 'kpi-tpex');
     })() : null;
 
     document.getElementById('t-index').innerHTML = [
@@ -562,25 +562,61 @@
     if(window.USMarket) window.USMarket.redraw();
   });
 
+  // Taipei is UTC+8 year-round (no DST).
+  function twClock(nowMs = Date.now()){
+    const d = new Date(nowMs + 8 * 3600000);
+    const day = d.getUTCDay();
+    const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+    const msInDay = ((d.getUTCHours() * 60 + d.getUTCMinutes()) * 60 + d.getUTCSeconds()) * 1000 + d.getUTCMilliseconds();
+    return { day, mins, msInDay, date: d.toISOString().slice(0, 10) };
+  }
+  function isTwMarketHours(nowMs = Date.now()){
+    const { day, mins } = twClock(nowMs);
+    return day >= 1 && day <= 5 && mins >= 9 * 60 && mins <= 13 * 60 + 35;
+  }
+  function msUntilTwOpen(nowMs = Date.now()){
+    const { day, mins, msInDay } = twClock(nowMs);
+    if(day < 1 || day > 5 || mins >= 9 * 60) return null;
+    return Math.max(1000, (9 * 60 * 60 + 2) * 1000 - msInDay);
+  }
+  const todayTpe = (nowMs = Date.now()) => twClock(nowMs).date;
+
   // Live price-only polling for TAIEX & TPEx during Taiwan market hours.
   (function initLiveIndexQuotes(){
     if(location.protocol === 'file:' || typeof fetch !== 'function') return;
     let timer = null;
     let inFlight = false;
+    let lastFailed = false;
     const clearTimer = () => { if(timer){ clearTimeout(timer); timer = null; } };
+    const anyLive = () => !!(liveQuotes &&
+      ((liveQuotes.taiex && liveQuotes.taiex.state === 'regular') ||
+       (liveQuotes.tpex && liveQuotes.tpex.state === 'regular')));
+    const needsOpenCheck = () => !liveQuotes || [liveQuotes.taiex, liveQuotes.tpex].some(q =>
+      !q || (q.state === 'closed' && (!q.date || q.date < todayTpe())));
     const schedule = () => {
       clearTimer();
-      const anyLive = !!(liveQuotes &&
-        ((liveQuotes.taiex && liveQuotes.taiex.state === 'regular') ||
-         (liveQuotes.tpex && liveQuotes.tpex.state === 'regular')));
-      if(!anyLive || document.hidden) return;
-      timer = setTimeout(poll, 15000);
+      if(document.hidden) return;
+      if(anyLive()){
+        timer = setTimeout(poll, 15000);
+        return;
+      }
+      if(needsOpenCheck() && lastFailed && isTwMarketHours()){
+        timer = setTimeout(poll, 30000);
+        return;
+      }
+      const untilOpen = msUntilTwOpen();
+      if(untilOpen !== null) timer = setTimeout(poll, untilOpen);
     };
     const poll = () => {
       if(inFlight || document.hidden) return;
       inFlight = true;
+      let retryableErr = false;
       fetch('/api/tw-quote?type=index', { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => {
+          if(r.ok) return r.json();
+          if(r.status >= 500 || r.status === 429) retryableErr = true;
+          return null;
+        })
         .then(data => {
           if(data && (data.taiex || data.tpex)){
             liveQuotes = { taiex: data.taiex || null, tpex: data.tpex || null };
@@ -588,12 +624,13 @@
             syncLiveChart();
           }
         })
-        .catch(() => {})
-        .finally(() => { inFlight = false; schedule(); });
+        .catch(() => { retryableErr = true; })
+        .finally(() => { inFlight = false; lastFailed = retryableErr; schedule(); });
     };
     document.addEventListener('visibilitychange', () => {
       if(document.hidden) clearTimer();
-      else poll();
+      else if(anyLive() || (isTwMarketHours() && needsOpenCheck())) poll();
+      else schedule();
     });
     poll();
   })();
@@ -603,29 +640,48 @@
     if(location.protocol === 'file:' || typeof fetch !== 'function') return;
     let timer = null;
     let inFlight = false;
+    let lastFailed = false;
     const clearTimer = () => { if(timer){ clearTimeout(timer); timer = null; } };
+    const isLive = () => !!(liveBreadth && liveBreadth.state === 'regular');
+    const needsOpenCheck = () => !liveBreadth ||
+      (liveBreadth.state === 'closed' && (!liveBreadth.date || liveBreadth.date < todayTpe()));
     const schedule = () => {
       clearTimer();
-      if(!liveBreadth || liveBreadth.state !== 'regular' || document.hidden) return;
-      timer = setTimeout(poll, 60000);
+      if(document.hidden) return;
+      if(isLive()){
+        timer = setTimeout(poll, 60000);
+        return;
+      }
+      if(needsOpenCheck() && lastFailed && isTwMarketHours()){
+        timer = setTimeout(poll, 30000);
+        return;
+      }
+      const untilOpen = msUntilTwOpen();
+      if(untilOpen !== null) timer = setTimeout(poll, untilOpen);
     };
     const poll = () => {
       if(inFlight || document.hidden) return;
       inFlight = true;
+      let retryableErr = false;
       fetch('/api/tw-quote?type=breadth', { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => {
+          if(r.ok) return r.json();
+          if(r.status >= 500 || r.status === 429) retryableErr = true;
+          return null;
+        })
         .then(data => {
           if(data && data.breadth && Array.isArray(data.breadth.bins) && data.breadth.bins.length && Number(data.breadth.total) > 0){
             liveBreadth = data;
             renderBreadthSection();
           }
         })
-        .catch(() => {})
-        .finally(() => { inFlight = false; schedule(); });
+        .catch(() => { retryableErr = true; })
+        .finally(() => { inFlight = false; lastFailed = retryableErr; schedule(); });
     };
     document.addEventListener('visibilitychange', () => {
       if(document.hidden) clearTimer();
-      else poll();
+      else if(isLive() || (isTwMarketHours() && needsOpenCheck())) poll();
+      else schedule();
     });
     poll();
   })();

@@ -2078,22 +2078,59 @@
     renderActiveTab();
   });
 
+  // Taipei is UTC+8 year-round (no DST).
+  function twClock(nowMs = Date.now()) {
+    const d = new Date(nowMs + 8 * 3600000);
+    const day = d.getUTCDay();
+    const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+    const msInDay = ((d.getUTCHours() * 60 + d.getUTCMinutes()) * 60 + d.getUTCSeconds()) * 1000 + d.getUTCMilliseconds();
+    return { day, mins, msInDay, date: d.toISOString().slice(0, 10) };
+  }
+  function isTwMarketHours(nowMs = Date.now()) {
+    const { day, mins } = twClock(nowMs);
+    return day >= 1 && day <= 5 && mins >= 9 * 60 && mins <= 13 * 60 + 35;
+  }
+  function msUntilTwOpen(nowMs = Date.now()) {
+    const { day, mins, msInDay } = twClock(nowMs);
+    if (day < 1 || day > 5 || mins >= 9 * 60) return null;
+    return Math.max(1000, (9 * 60 * 60 + 2) * 1000 - msInDay);
+  }
+  const todayTpe = (nowMs = Date.now()) => twClock(nowMs).date;
+
   // 1-minute live batch snapshot for the top market-cap stocks in the heatmap.
   (function initLiveHeatmapSnapshot() {
     if (location.protocol === "file:" || typeof fetch !== "function" || STOCK_MAP.size === 0) return;
     let timer = null;
     let inFlight = false;
+    let lastFailed = false;
     const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const isLive = () => !!(liveHeatmap && liveHeatmap.state === "regular");
+    const needsOpenCheck = () => !liveHeatmap ||
+      (liveHeatmap.state === "closed" && (!liveHeatmap.date || liveHeatmap.date < todayTpe()));
     const schedule = () => {
       clearTimer();
-      if (!liveHeatmap || liveHeatmap.state !== "regular" || document.hidden) return;
-      timer = setTimeout(poll, 60000);
+      if (document.hidden) return;
+      if (isLive()) {
+        timer = setTimeout(poll, 60000);
+        return;
+      }
+      if (needsOpenCheck() && lastFailed && isTwMarketHours()) {
+        timer = setTimeout(poll, 30000);
+        return;
+      }
+      const untilOpen = msUntilTwOpen();
+      if (untilOpen !== null) timer = setTimeout(poll, untilOpen);
     };
     const poll = () => {
       if (inFlight || document.hidden) return;
       inFlight = true;
+      let retryableErr = false;
       fetch("/api/tw-quote?type=heatmap", { cache: "no-store" })
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => {
+          if (r.ok) return r.json();
+          if (r.status >= 500 || r.status === 429) retryableErr = true;
+          return null;
+        })
         .then(data => {
           if (data && data.quotes && data.count > 0) {
             liveHeatmap = data;
@@ -2101,12 +2138,13 @@
             else if (state.tab === "movers") renderMovers();
           }
         })
-        .catch(() => {})
-        .finally(() => { inFlight = false; schedule(); });
+        .catch(() => { retryableErr = true; })
+        .finally(() => { inFlight = false; lastFailed = retryableErr; schedule(); });
     };
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) clearTimer();
-      else if (liveHeatmap && liveHeatmap.state === "regular") poll();
+      else if (isLive() || (isTwMarketHours() && needsOpenCheck())) poll();
+      else schedule();
     });
     poll();
   })();
@@ -2116,19 +2154,38 @@
     if (location.protocol === "file:" || typeof fetch !== "function") return;
     let timer = null;
     let inFlight = false;
+    let lastFailed = false;
     let lastFetchedAt = 0;
     const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const isLive = () => !!(liveMovers && liveMovers.state === "regular");
+    const needsOpenCheck = () => !liveMovers ||
+      (liveMovers.state === "closed" && (!liveMovers.date || liveMovers.date < todayTpe()));
     const schedule = () => {
       clearTimer();
-      if (state.tab !== "movers" || !liveMovers || liveMovers.state !== "regular" || document.hidden) return;
-      timer = setTimeout(poll, 60000);
+      if (state.tab !== "movers" || document.hidden) return;
+      if (isLive()) {
+        timer = setTimeout(poll, 60000);
+        return;
+      }
+      if (needsOpenCheck() && lastFailed && isTwMarketHours()) {
+        timer = setTimeout(poll, 30000);
+        return;
+      }
+      const untilOpen = msUntilTwOpen();
+      if (untilOpen !== null) timer = setTimeout(poll, untilOpen);
     };
     const poll = () => {
       if (inFlight || document.hidden || state.tab !== "movers") return;
-      if (lastFetchedAt && Date.now() - lastFetchedAt < 55000 && (!liveMovers || liveMovers.state !== "regular")) return;
+      const openTransition = isTwMarketHours() && needsOpenCheck();
+      if (lastFetchedAt && Date.now() - lastFetchedAt < 55000 && !isLive() && !openTransition) return;
       inFlight = true;
+      let retryableErr = false;
       fetch("/api/tw-quote?type=movers", { cache: "no-store" })
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => {
+          if (r.ok) return r.json();
+          if (r.status >= 500 || r.status === 429) retryableErr = true;
+          return null;
+        })
         .then(data => {
           if (data && data.movers && data.scanned > 0) {
             liveMovers = data;
@@ -2136,16 +2193,18 @@
             if (state.tab === "movers") renderMovers();
           }
         })
-        .catch(() => {})
-        .finally(() => { inFlight = false; schedule(); });
+        .catch(() => { retryableErr = true; })
+        .finally(() => { inFlight = false; lastFailed = retryableErr; schedule(); });
     };
     pollLiveMovers = () => {
-      if (!lastFetchedAt || Date.now() - lastFetchedAt >= 55000) poll();
+      if (!lastFetchedAt || Date.now() - lastFetchedAt >= 55000 || (isTwMarketHours() && needsOpenCheck())) poll();
       else schedule();
     };
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) clearTimer();
-      else if (state.tab === "movers" && liveMovers && liveMovers.state === "regular") poll();
+      else if (state.tab !== "movers") return;
+      else if (isLive() || (isTwMarketHours() && needsOpenCheck())) poll();
+      else schedule();
     });
     if (state.tab === "movers") poll();
   })();

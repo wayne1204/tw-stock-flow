@@ -1028,9 +1028,16 @@ module.exports = {
           [deferredEs1h.length, statusEl.hidden, statusEl.textContent],
           [1, false, "載入 K 線資料中…"]);
 
-        // Trigger the timer while ES=F:1h is still pending (activeSeriesKey !== "ES=F:1h"), then fail timer fetch
+        // Trigger the timer while ES=F:1h is still pending -> in-flight guard prevents duplicate fetch
         timerCb();
-        t.eq("R2-L1: timer fires a second ES=F:1h fetch", deferredEs1h.length, 2);
+        t.eq("R2-L1: timer does not fire duplicate ES=F:1h fetch while initial load is in flight",
+          deferredEs1h.length, 1);
+
+        // Once initial pending ES=F:1h fails, next timer tick retries silently; failing it still surfaces error
+        deferredEs1h[0]({ ok: false, status: 500, json: async () => ({}) });
+        await sleep(40);
+        timerCb();
+        t.eq("R2-L1: timer retries ES=F:1h once prior in-flight load finishes", deferredEs1h.length, 2);
         deferredEs1h[1]({ ok: false, status: 500, json: async () => ({}) });
         await sleep(40);
         t.eq("R2-L1: failed silent refresh for unloaded ES=F:1h surfaces error instead of leaving loading stuck",

@@ -225,17 +225,23 @@ module.exports = {
 
     // Index endpoint
     const fetchedUrls = [];
-    const mockFetch = async url => {
+    const fetchedInits = [];
+    const mockFetch = async (url, init) => {
       fetchedUrls.push(String(url));
+      fetchedInits.push(init || {});
       if (String(url).includes("%5ETWII")) {
         return new Response(JSON.stringify(makeYahooPayload({
           symbol: "^TWII", price: 23456.78, prevClose: 23300, marketTime: tLive, regStart, regEnd,
         })), { status: 200 });
       }
-      if (String(url).includes("%5ETWOII")) {
-        return new Response(JSON.stringify(makeYahooPayload({
-          symbol: "^TWOII", price: 265.4, prevClose: 264.0, marketTime: tLive, regStart, regEnd,
-        })), { status: 200 });
+      if (String(url).includes("IX0043.TWO")) {
+        const tpexPayload = makeYahooPayload({
+          symbol: "IX0043.TWO", price: 265.4, prevClose: 264.0, marketTime: tLive, regStart, regEnd,
+          volume: 0,
+        });
+        tpexPayload.chart.result[0].meta.instrumentType = "INDEX";
+        tpexPayload.chart.result[0].meta.range = "1d";
+        return new Response(JSON.stringify(tpexPayload), { status: 200 });
       }
       if (String(url).includes("6488.TWO")) {
         return new Response(JSON.stringify(makeYahooPayload({
@@ -261,11 +267,52 @@ module.exports = {
     t.eq("type=index returns 200", idxRes.status, 200);
     t.eq("type=index sets 10s Cache-Control", idxRes.headers.get("Cache-Control"), "public, max-age=10");
     const idxBody = await idxRes.json();
-    t.eq("type=index falls back to Yahoo when MIS is unavailable and returns taiex & tpex prices",
-      [idxBody.taiex.price, idxBody.tpex.price], [23456.78, 265.4]);
-    const yahooUrls = fetchedUrls.filter(u => u.includes("finance.yahoo.com"));
-    t.ok("handleTwQuote fetches Yahoo 1d/5d bars for accurate previousClose",
-      yahooUrls.length >= 2 && yahooUrls.every(u => u.includes("interval=1d&range=5d")));
+    t.eq("type=index falls back to Yahoo (^TWII 5d + IX0043.TWO 1d) when MIS is unavailable",
+      [idxBody.taiex.price, idxBody.tpex.symbol, idxBody.tpex.price, idxBody.tpex.prevClose, idxBody.tpex.volumeLots],
+      [23456.78, "^TWOII", 265.4, 264, null]);
+    const taiexYahooUrl = fetchedUrls.find(u => u.includes("%5ETWII"));
+    const tpexYahooUrl = fetchedUrls.find(u => u.includes("IX0043.TWO"));
+    t.ok("handleTwQuote fetches ^TWII with 1d/5d and IX0043.TWO with 1d/1d",
+      Boolean(taiexYahooUrl && taiexYahooUrl.includes("interval=1d&range=5d")
+        && tpexYahooUrl && tpexYahooUrl.includes("interval=1d&range=1d")));
+    t.ok("fetchMisChunk and fetchYahooQuote attach AbortSignal timeout",
+      fetchedInits.length >= 3 && fetchedInits.every(init => init.signal instanceof AbortSignal));
+
+    // When TPEx Yahoo fallback is unavailable (404), type=index degrades cleanly with tpex: null
+    const taiexOnlyFetch = async url => {
+      if (String(url).includes("%5ETWII")) return mockFetch(url);
+      return new Response("not found", { status: 404 });
+    };
+    const degradedIdxRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=index"),
+      { fetch: taiexOnlyFetch, cache: null },
+    );
+    const degradedIdxBody = await degradedIdxRes.json();
+    t.eq("type=index degrades cleanly to 200 with tpex=null when TPEx fallback returns 404",
+      [degradedIdxRes.status, degradedIdxBody.taiex.price, degradedIdxBody.tpex],
+      [200, 23456.78, null]);
+
+    // Hung MIS request aborts via timeout signal and falls back to Yahoo for type=index
+    const hungMisThenYahooFetch = (url, init) => {
+      if (String(url).includes("mis.twse.com.tw")) {
+        return new Promise((_, reject) => {
+          const keepAlive = setTimeout(() => reject(new Error("test timeout")), 5000);
+          init.signal.addEventListener("abort", () => {
+            clearTimeout(keepAlive);
+            reject(init.signal.reason || new Error("aborted"));
+          });
+        });
+      }
+      return mockFetch(url, init);
+    };
+    const timedOutIdxRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=index"),
+      { fetch: hungMisThenYahooFetch, cache: null, misIndexTimeoutMs: 30 },
+    );
+    const timedOutIdxBody = await timedOutIdxRes.json();
+    t.eq("type=index aborts hung MIS request via timeout and falls back to Yahoo",
+      [timedOutIdxRes.status, timedOutIdxBody.taiex.price, timedOutIdxBody.tpex.price],
+      [200, 23456.78, 265.4]);
 
     // TWSE MIS primary path for type=index (realtime TAIEX t00 + TPEx o00)
     const misIdxItem = parseMisIndexItem({
@@ -414,9 +461,109 @@ module.exports = {
 
     const heatFail = await handleTwQuote(
       makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=heatmap"),
-      { fetch: async () => new Response("err", { status: 503 }), cache: null, topStocks: [{ code: "2330", ex: "tse" }] },
+      { fetch: async () => new Response("err", { status: 503 }), cache: null, topStocks: [{ code: "2330", ex: "tse" }], misRetryDelayMs: 0 },
     );
     t.eq("type=heatmap returns 502 when all MIS chunks fail", heatFail.status, 502);
+
+    // Holiday false-positive & date/timeText pairing in heatmap
+    const heatHolidayRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=heatmap"),
+      {
+        fetch: async () => new Response(JSON.stringify({
+          msgArray: [{ c: "2330", z: "2145.00", y: "2120.00", d: "20261230", t: "13:30:00" }],
+        }), { status: 200 }),
+        cache: null,
+        topStocks: [{ code: "2330", ex: "tse" }],
+        now: new Date("2026-12-31T10:30:00+08:00"),
+      },
+    );
+    const heatHolidayBody = await heatHolidayRes.json();
+    t.eq("type=heatmap marks stale prior-day date as closed on weekday holiday",
+      [heatHolidayRes.status, heatHolidayBody.state, heatHolidayBody.date],
+      [200, "closed", "2026-12-30"]);
+
+    const heatMixedDateRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=heatmap"),
+      {
+        fetch: async () => new Response(JSON.stringify({
+          msgArray: [
+            { c: "2330", z: "2145.00", y: "2120.00", d: "20261230", t: "13:30:00" },
+            { c: "6488", z: "510.00", y: "500.00", d: "20261231", t: "09:15:00" },
+          ],
+        }), { status: 200 }),
+        cache: null,
+        topStocks: [{ code: "2330", ex: "tse" }, { code: "6488", ex: "otc" }],
+        now: new Date("2026-12-31T09:15:30+08:00"),
+      },
+    );
+    const heatMixedBody = await heatMixedDateRes.json();
+    t.eq("type=heatmap resets timeText on newer date so halted stock 13:30 does not override 09:15",
+      [heatMixedBody.date, heatMixedBody.timeText, heatMixedBody.state],
+      ["2026-12-31", "09:15", "regular"]);
+
+    // MIS transient retry (rtcode != 0000 on attempt 1, succeeds on retry) + headers check
+    let retryAttempts = 0;
+    let sawXhrHeader = false;
+    const retryMisFetch = async (_url, init) => {
+      retryAttempts++;
+      if (init?.headers?.["X-Requested-With"] === "XMLHttpRequest") sawXhrHeader = true;
+      if (retryAttempts === 1) {
+        return new Response(JSON.stringify({ rtcode: "5000", msgArray: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        rtcode: "0000",
+        msgArray: [{ c: "2330", z: "2155.00", y: "2120.00", d: "20261231", t: "10:20:00" }],
+      }), { status: 200 });
+    };
+    const heatRetryRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=heatmap"),
+      {
+        fetch: retryMisFetch,
+        cache: null,
+        topStocks: [{ code: "2330", ex: "tse" }],
+        now: new Date("2026-12-31T10:20:30+08:00"),
+        misRetryDelayMs: 0,
+      },
+    );
+    const heatRetryBody = await heatRetryRes.json();
+    t.eq("type=heatmap retries transient MIS rtcode!=0000 error and sends hardened headers",
+      [heatRetryRes.status, retryAttempts, sawXhrHeader, heatRetryBody.quotes["2330"][0]],
+      [200, 2, true, 2155]);
+
+    // Isolate cache TTL for cachedTopStocks (reuses within 6h, refreshes after 6h)
+    let topAssetFetches = 0;
+    const makeTopAssetsCtx = () => ({
+      request: new Request("https://tw-stock-flow.pages.dev/api/tw-quote?type=heatmap", { method: "GET" }),
+      env: {
+        ASSETS: {
+          async fetch() {
+            topAssetFetches++;
+            const code = topAssetFetches === 1 ? "2330" : "2317";
+            return new Response(
+              `window.STOCK_LIST=[{"code":"${code}","exchange":"TWSE","cap":900}];`,
+              { status: 200 },
+            );
+          },
+        },
+      },
+    });
+    const echoMisFetch = async url => {
+      const m = decodeURIComponent(String(url)).match(/tse_(\d+)\.tw/);
+      const code = m ? m[1] : "2330";
+      return new Response(JSON.stringify({
+        msgArray: [{ c: code, z: "100.00", y: "100.00", d: "20261231", t: "10:00:00" }],
+      }), { status: 200 });
+    };
+    const t0 = new Date("2026-12-31T09:00:00+08:00");
+    const tWithinTtl = new Date("2026-12-31T11:00:00+08:00");
+    const tAfterTtl = new Date("2026-12-31T15:05:00+08:00");
+    const ttlRes1 = await handleTwQuote(makeTopAssetsCtx(), { fetch: echoMisFetch, cache: null, now: t0 });
+    const ttlRes2 = await handleTwQuote(makeTopAssetsCtx(), { fetch: echoMisFetch, cache: null, now: tWithinTtl });
+    const ttlRes3 = await handleTwQuote(makeTopAssetsCtx(), { fetch: echoMisFetch, cache: null, now: tAfterTtl });
+    const [ttlB1, ttlB2, ttlB3] = await Promise.all([ttlRes1.json(), ttlRes2.json(), ttlRes3.json()]);
+    t.eq("cachedTopStocks reuses isolate cache within TTL and refreshes after 6h TTL",
+      [topAssetFetches, Object.keys(ttlB1.quotes), Object.keys(ttlB2.quotes), Object.keys(ttlB3.quotes)],
+      [2, ["2330"], ["2330"], ["2317"]]);
 
     // 5. Full-market live movers (all ordinary TWSE + TPEx stocks via TWSE MIS)
     const parsedOrd = parseOrdinaryStocksFromIndexJs(
@@ -465,8 +612,47 @@ module.exports = {
 
     const moversFail = await handleTwQuote(
       makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=movers"),
-      { fetch: async () => new Response("err", { status: 503 }), cache: null, ordinaryStocks: [{ code: "2330", name: "台積電", otc: 0, ex: "tse", cap: 550000 }] },
+      { fetch: async () => new Response("err", { status: 503 }), cache: null, ordinaryStocks: [{ code: "2330", name: "台積電", otc: 0, ex: "tse", cap: 550000 }], misRetryDelayMs: 0 },
     );
     t.eq("type=movers returns 502 when all MIS chunks fail", moversFail.status, 502);
+
+    // Holiday false-positive & date/timeText pairing in movers
+    const moversHolidayRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=movers"),
+      {
+        fetch: async () => new Response(JSON.stringify({
+          msgArray: [{ c: "2330", z: "2160.00", y: "2140.00", d: "20261230", t: "13:30:00" }],
+        }), { status: 200 }),
+        cache: null,
+        ordinaryStocks: [{ code: "2330", name: "台積電", otc: 0, ex: "tse", cap: 550000 }],
+        now: new Date("2026-12-31T10:30:00+08:00"),
+      },
+    );
+    const moversHolidayBody = await moversHolidayRes.json();
+    t.eq("type=movers marks stale prior-day date as closed on weekday holiday",
+      [moversHolidayRes.status, moversHolidayBody.state, moversHolidayBody.date],
+      [200, "closed", "2026-12-30"]);
+
+    const moversMixedRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=movers"),
+      {
+        fetch: async () => new Response(JSON.stringify({
+          msgArray: [
+            { c: "2330", z: "2160.00", y: "2140.00", d: "20261230", t: "13:30:00" },
+            { c: "3529", z: "110.00", y: "100.00", d: "20261231", t: "09:10:00" },
+          ],
+        }), { status: 200 }),
+        cache: null,
+        ordinaryStocks: [
+          { code: "2330", name: "台積電", otc: 0, ex: "tse", cap: 550000 },
+          { code: "3529", name: "力旺", otc: 1, ex: "otc", cap: 100 },
+        ],
+        now: new Date("2026-12-31T09:12:00+08:00"),
+      },
+    );
+    const moversMixedBody = await moversMixedRes.json();
+    t.eq("type=movers resets timeText on newer date so prior-day 13:30 does not override 09:10",
+      [moversMixedBody.date, moversMixedBody.timeText, moversMixedBody.state],
+      ["2026-12-31", "09:10", "regular"]);
   },
 };

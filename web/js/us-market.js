@@ -25,7 +25,9 @@
 
   const API_URL = '/api/us-market';
   const CLIENT_CACHE_MS = 10000;
-  const REFRESH_MS = 15000;   // the API's edge cache holds quotes for 10 s (server/us-market.mjs)
+  const REFRESH_MS = 15000;        // the API's edge cache holds quotes for 10 s (server/us-market.mjs)
+  const CLOSED_REFRESH_MS = 300000; // 5m slow re-check while all symbols are closed (e.g. weekends)
+  const RETRY_MS = 30000;          // 30s retry when initial fetch fails with a transient error
 
   const STATE_LABEL = {
     futures:   { text: '23H 期貨', cls: 'live' },
@@ -45,6 +47,8 @@
   let chart = null;
   let reqSeq = 0;
   let quoteSeq = 0;
+  let chartInFlight = false;
+  let initialRetryable = false;
   let lastZoom = null;
   const cache = new Map();      // `${symbol}:${interval}` -> { at, data }
 
@@ -501,6 +505,7 @@
 
     const hit = !force && cache.get(key);
     if(hit && Date.now() - hit.at < CLIENT_CACHE_MS){
+      chartInFlight = false;
       activeSeries = hit.data;
       activeSeriesKey = key;
       setStatus('');
@@ -510,6 +515,7 @@
     }
 
     if(!silent) setStatus('載入 K 線資料中…', false);
+    chartInFlight = true;
 
     try {
       const res = await fetch(`${API_URL}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(tf)}`, {
@@ -544,6 +550,8 @@
       if(!(silent && sameChart)){
         setStatus('無法載入 K 線資料，請稍後再試。', true);
       }
+    } finally {
+      if(seq === reqSeq) chartInFlight = false;
     }
   }
 
@@ -563,6 +571,7 @@
     const wasInPanel = panelEl && typeof document !== 'undefined' &&
       document.activeElement && panelEl.contains(document.activeElement);
     reqSeq++;
+    chartInFlight = false;
     activeSymbol = null;
     activeSeries = null;
     activeSeriesKey = null;
@@ -591,15 +600,26 @@
     cardsEl.innerHTML = SKEL_CARD.repeat(4);
   }
 
+  const isHidden = () => typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
+  const allClosed = () => quotes.length > 0 && quotes.every(q => q.state === 'closed');
+
   async function fetchQuotes({ force = false } = {}){
     if(!canFetch) return false;
     const seq = ++quoteSeq;
+    let retryable = false;
     try {
       const res = await fetch(API_URL, { cache: force ? 'no-cache' : 'default' });
-      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      if(!res.ok){
+        if(res.status >= 500 || res.status === 429) retryable = true;
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       if(seq !== quoteSeq) return false;
-      if(!data || !Array.isArray(data.quotes) || !data.quotes.length) throw new Error('empty');
+      if(!data || !Array.isArray(data.quotes) || !data.quotes.length){
+        retryable = true;
+        throw new Error('empty');
+      }
+      initialRetryable = false;
       quotes = data.quotes;
       fetchedAt = data.fetchedAt || null;
       section.hidden = false;
@@ -608,14 +628,20 @@
         const q = quotes.find(x => x.symbol === activeSymbol);
         if(q) renderChartHeader(q);
       }
-      startTimer();
+      syncTimer(allClosed() ? CLOSED_REFRESH_MS : REFRESH_MS);
       return true;
-    } catch {
+    } catch (err) {
       if(seq !== quoteSeq) return false;
+      if(!(err && typeof err.message === 'string' && err.message.startsWith('HTTP '))){
+        retryable = true;
+      }
       if(quotes.length === 0){
         section.hidden = true;
         cardsEl.innerHTML = '';
         if(metaEl) metaEl.textContent = '';
+        initialRetryable = retryable;
+        if(retryable) syncTimer(RETRY_MS);
+        else clearTimer();
       }
       return false;
     }
@@ -677,21 +703,44 @@
   };
 
   let timer = null;
-  function startTimer(){
-    if(timer) return;
-    let busy = false;
-    timer = setInterval(() => {
-      if(typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      // A slow answer is waited for: asking again would discard it, every time
-      if(!busy){
-        busy = true;
-        fetchQuotes({ force: true }).finally(() => { busy = false; });
-      }
-      if(activeSymbol && !panelEl.hidden && interval === '1h'){
-        loadChart(activeSymbol, interval, { force: true, resetZoom: false, silent: true });
-      }
-    }, REFRESH_MS);
+  let timerMs = 0;
+  let quotesBusy = false;
+  function clearTimer(){
+    if(timer){ clearInterval(timer); timer = null; timerMs = 0; }
+  }
+  function pollTick(){
+    if(isHidden()) return;
+    // A slow answer is waited for: asking again would discard it, every time
+    if(!quotesBusy){
+      quotesBusy = true;
+      fetchQuotes({ force: true }).finally(() => { quotesBusy = false; });
+    }
+    if(activeSymbol && !panelEl.hidden && interval === '1h' && !chartInFlight && !allClosed()){
+      loadChart(activeSymbol, interval, { force: true, resetZoom: false, silent: true });
+    }
+  }
+  function syncTimer(ms){
+    if(timer && timerMs === ms) return;
+    clearTimer();
+    if(!ms || isHidden()) return;
+    timerMs = ms;
+    timer = setInterval(pollTick, ms);
     if(timer && typeof timer.unref === 'function') timer.unref();
+  }
+  if(canFetch && typeof document !== 'undefined'){
+    document.addEventListener('visibilitychange', () => {
+      if(isHidden()){
+        clearTimer();
+        return;
+      }
+      if(quotes.length > 0 || initialRetryable){
+        syncTimer(quotes.length > 0 ? (allClosed() ? CLOSED_REFRESH_MS : REFRESH_MS) : RETRY_MS);
+        if(!quotesBusy){
+          quotesBusy = true;
+          fetchQuotes({ force: true }).finally(() => { quotesBusy = false; });
+        }
+      }
+    });
   }
 
   // A card can be opened before ECharts, the page's last script, is there

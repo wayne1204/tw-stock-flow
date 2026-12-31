@@ -129,6 +129,26 @@ module.exports = {
       [lockedDn.price, lockedDn.chgPct, detectLimitMove(lockedDn).limitDown],
       [90, -10, true]);
 
+    const lockedUp = parseMisItem({
+      c: "3529", z: "-", b: "0.0000_110.0000_109.5000_", a: "-", y: "100.0000",
+      u: "110.0000", w: "90.0000", d: "20261231", t: "09:05:00",
+    });
+    t.eq("parseMisItem skips leading 0.0000 in bid book and detects locked limit-up",
+      [lockedUp.price, lockedUp.chgPct, detectLimitMove(lockedUp).limitUp],
+      [110, 10, true]);
+
+    const falseLowballBid = parseMisItem({
+      c: "9101", z: "-", b: "90.0000_", a: "101.0000_", y: "100.0000",
+      u: "110.0000", w: "90.0000", d: "20261231", t: "09:05:00",
+    });
+    const falseHighballAsk = parseMisItem({
+      c: "9102", z: "-", b: "-", a: "110.0000_", y: "100.0000",
+      u: "110.0000", w: "90.0000", d: "20261231", t: "09:05:00",
+    });
+    t.eq("detectLimitMove does not mark unlocked quote-only lowball bid or lone highball ask as limit moves",
+      [detectLimitMove(falseLowballBid), detectLimitMove(falseHighballAsk)],
+      [{ limitUp: false, limitDown: false }, { limitUp: false, limitDown: false }]);
+
     // 5. buildLiveBreadth aggregation: bins, odd/even median, TWSE vs TPEx split, invalid row filtering
     const sampleRows = [
       // TWSE (5 stocks -> odd median: [-10, -4, 0, 2, 10] -> median 0)
@@ -283,7 +303,7 @@ module.exports = {
       [resMixed.status, bodyMixed.date, bodyMixed.timeText, bodyMixed.state],
       [200, "2026-12-31", "09:15", "regular"]);
 
-    // Partial chunk failure: chunk 1 fails, chunk 2 succeeds (> 75 stocks triggers 2 chunks)
+    // Partial chunk failure: >=85% coverage succeeds gracefully; severely incomplete (<85%) returns 502 no-store
     const bigUniverse = Array.from({ length: 80 }, (_, i) => ({
       code: String(1100 + i),
       name: `S${i}`,
@@ -291,30 +311,108 @@ module.exports = {
       ex: i >= 75 ? "otc" : "tse",
       cap: 100,
     }));
-    let chunkCall = 0;
-    const partialFetch = async () => {
-      chunkCall++;
-      if (chunkCall === 1) return new Response("upstream error", { status: 503 });
-      return new Response(JSON.stringify({
-        msgArray: [
-          { c: "1175", z: "105.00", y: "100.00", d: "20261231", t: "11:08:00" },
-          { c: "1176", z: "95.00", y: "100.00", d: "20261231", t: "11:08:00" },
-        ],
-      }), { status: 200 });
+    const chunk1Rows = bigUniverse.slice(0, 75).map((s, idx) => ({
+      c: s.code, z: idx % 2 === 0 ? "105.00" : "95.00", y: "100.00", d: "20261231", t: "11:08:00",
+    }));
+    const chunk2Rows = bigUniverse.slice(75).map(s => ({
+      c: s.code, z: "102.00", y: "100.00", d: "20261231", t: "11:08:00",
+    }));
+
+    // Severely incomplete scan (only 5/80 = 6.25% stocks) must be rejected with 502 no-store
+    const severelyIncompleteFetch = async url => {
+      if (String(url).includes("1100")) return new Response("upstream error", { status: 503 });
+      return new Response(JSON.stringify({ msgArray: chunk2Rows }), { status: 200 });
+    };
+    const resIncomplete = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=breadth"),
+      {
+        fetch: severelyIncompleteFetch,
+        cache: null,
+        ordinaryStocks: bigUniverse,
+        now: new Date("2026-12-31T11:08:00+08:00"),
+        misRetryDelayMs: 0,
+      },
+    );
+    t.eq("type=breadth rejects severely incomplete scan (<85% coverage) with 502 no-store",
+      [resIncomplete.status, resIncomplete.headers.get("Cache-Control")],
+      [502, "no-store"]);
+
+    // Mild partial failure (chunk 1 of 75 succeeds = 93.75% >= 85%, chunk 2 fails) succeeds gracefully
+    const mildPartialFetch = async url => {
+      if (String(url).includes("1100")) {
+        return new Response(JSON.stringify({ msgArray: chunk1Rows }), { status: 200 });
+      }
+      return new Response("upstream error", { status: 503 });
     };
     const resPartial = await handleTwQuote(
       makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=breadth"),
       {
-        fetch: partialFetch,
+        fetch: mildPartialFetch,
         cache: null,
         ordinaryStocks: bigUniverse,
         now: new Date("2026-12-31T11:08:00+08:00"),
+        misRetryDelayMs: 0,
       },
     );
     const bodyPartial = await resPartial.json();
-    t.eq("type=breadth succeeds gracefully on partial MIS chunk failure",
+    t.eq("type=breadth succeeds gracefully on minor partial MIS failure (>=85% coverage)",
       [resPartial.status, bodyPartial.breadth.total, bodyPartial.breadth.up, bodyPartial.breadth.down],
-      [200, 2, 1, 1]);
+      [200, 75, 38, 37]);
+
+    // Hung chunk aborts via per-chunk timeout while healthy 75-stock chunk (>=85%) still returns 200
+    const hungChunkFetch = (url, init) => {
+      if (String(url).includes("1175")) {
+        return new Promise((_, reject) => {
+          const keepAlive = setTimeout(() => reject(new Error("test timeout")), 5000);
+          init.signal.addEventListener("abort", () => {
+            clearTimeout(keepAlive);
+            reject(init.signal.reason || new Error("timeout"));
+          });
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ msgArray: chunk1Rows }), { status: 200 }));
+    };
+    const resHung = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=breadth"),
+      {
+        fetch: hungChunkFetch,
+        cache: null,
+        ordinaryStocks: bigUniverse,
+        now: new Date("2026-12-31T11:09:00+08:00"),
+        misChunkTimeoutMs: 30,
+        misBatchBudgetMs: 500,
+        misRetryDelayMs: -1,
+      },
+    );
+    const bodyHung = await resHung.json();
+    t.eq("type=breadth aborts hung chunk on timeout and returns 200 when remaining coverage >=85%",
+      [resHung.status, bodyHung.breadth.total],
+      [200, 75]);
+
+    // Transiently failing chunk recovers on retry and reaches 100% coverage
+    let chunk1Attempts = 0;
+    const retryRecoverFetch = async url => {
+      if (String(url).includes("1100")) {
+        chunk1Attempts++;
+        if (chunk1Attempts === 1) return new Response("throttled", { status: 503 });
+        return new Response(JSON.stringify({ msgArray: chunk1Rows }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ msgArray: chunk2Rows }), { status: 200 });
+    };
+    const resRecovered = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=breadth"),
+      {
+        fetch: retryRecoverFetch,
+        cache: null,
+        ordinaryStocks: bigUniverse,
+        now: new Date("2026-12-31T11:09:00+08:00"),
+        misRetryDelayMs: 0,
+      },
+    );
+    const bodyRecovered = await resRecovered.json();
+    t.eq("type=breadth retries transiently failed chunk and returns complete 200 snapshot",
+      [resRecovered.status, chunk1Attempts, bodyRecovered.breadth.total],
+      [200, 2, 80]);
 
     // Stock list unavailable returns 503 with no-store
     const res503 = await handleTwQuote(
@@ -332,36 +430,57 @@ module.exports = {
         fetch: async () => new Response("down", { status: 503 }),
         cache: null,
         ordinaryStocks: ordStocks,
+        misRetryDelayMs: 0,
       },
     );
     t.eq("type=breadth returns 502 no-store when all MIS chunks fail",
       [res502.status, res502.headers.get("Cache-Control")],
       [502, "no-store"]);
 
-    // Loading ordinary stocks from ASSETS.fetch("/data/stocks/index.js")
-    const assetsCtx = makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=breadth", {
+    // Loading ordinary stocks from ASSETS.fetch("/data/stocks/index.js") + 6h isolate cache TTL
+    let ordAssetFetches = 0;
+    const makeOrdAssetsCtx = () => makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=breadth", {
       env: {
         ASSETS: {
           async fetch(req) {
             if (new URL(req.url).pathname === "/data/stocks/index.js") {
-              return new Response(
-                'window.STOCK_LIST=[{"code":"2330","name":"台積電","exchange":"TWSE","cap":550000},{"code":"0050","name":"台灣50","exchange":"TWSE","cap":5000}];',
-                { status: 200 },
-              );
+              ordAssetFetches++;
+              const list = ordAssetFetches === 1
+                ? '[{"code":"2330","name":"台積電","exchange":"TWSE","cap":550000},{"code":"0050","name":"台灣50","exchange":"TWSE","cap":5000}]'
+                : '[{"code":"2330","name":"台積電","exchange":"TWSE","cap":550000},{"code":"2317","name":"鴻海","exchange":"TWSE","cap":250000}]';
+              return new Response(`window.STOCK_LIST=${list};`, { status: 200 });
             }
             return new Response("not found", { status: 404 });
           },
         },
       },
     });
-    const resAssets = await handleTwQuote(assetsCtx, {
+    const resAssets = await handleTwQuote(makeOrdAssetsCtx(), {
       fetch: breadthMisFetch,
       cache: null,
-      now: new Date("2026-12-31T11:08:00+08:00"),
+      now: new Date("2026-12-31T09:00:00+08:00"),
     });
     const bodyAssets = await resAssets.json();
     t.eq("type=breadth loads ordinary stock universe from ASSETS /data/stocks/index.js",
       [resAssets.status, bodyAssets.breadth.total, bodyAssets.breadth.twse.total],
       [200, 1, 1]);
+
+    // Within 6h TTL: reuses cached ordinary stock list without re-fetching ASSETS
+    const resAssetsCached = await handleTwQuote(makeOrdAssetsCtx(), {
+      fetch: breadthMisFetch,
+      cache: null,
+      now: new Date("2026-12-31T11:00:00+08:00"),
+    });
+    const bodyAssetsCached = await resAssetsCached.json();
+    // After 6h TTL: refreshes from ASSETS and picks up the newly added stock (2317)
+    const resAssetsRefreshed = await handleTwQuote(makeOrdAssetsCtx(), {
+      fetch: breadthMisFetch,
+      cache: null,
+      now: new Date("2026-12-31T15:05:00+08:00"),
+    });
+    const bodyAssetsRefreshed = await resAssetsRefreshed.json();
+    t.eq("cachedOrdinaryStocks reuses isolate cache within TTL and refreshes after 6h TTL",
+      [ordAssetFetches, bodyAssetsCached.breadth.total, bodyAssetsRefreshed.breadth.total],
+      [2, 1, 2]);
   },
 };

@@ -1,5 +1,5 @@
 /**
- * Frontend browser-integration tests for realtime 櫃買指數 · TPEx
+ * Frontend browser-integration tests for realtime 櫃買指數
  * on both index.html (#t-index .kpi-tpex) and tpex.html (#tpex-kpis & #tpex-chart):
  * - Immediate static EOD render (zero blank flash)
  * - Live regular overlay, live badge/timestamp, 15s polling, visibilitychange pause/resume
@@ -68,7 +68,7 @@ async function bootPage(page, dataJs, { url = `http://localhost/${page}`, before
 }
 
 module.exports = {
-  name: "index.html & tpex.html — realtime 櫃買指數 · TPEx updates & polling",
+  name: "index.html & tpex.html — realtime 櫃買指數 updates & polling",
 
   needs() {
     try { require.resolve("jsdom"); require.resolve("echarts/dist/echarts.min.js"); }
@@ -343,6 +343,80 @@ module.exports = {
           doc.querySelector("#tpex-kpis .kpi .v").textContent.trim() === last.tpexClose.toFixed(2) &&
           !doc.querySelector("#tpex-kpis .live-bdg"));
         t.eq("[tpex.html file://] zero errors", errors, []);
+      } finally { dom.window.close(); }
+    }
+
+    // ── 5. tpex.html pre-open wake & off-hours visibilitychange gating ──
+    {
+      let nowMs = Date.parse(liveDate + "T00:55:00Z"); // 08:55 TPE (pre-open weekday)
+      let hiddenFlag = false;
+      let poll15s = null;
+      let wakeMs = null;
+      let fetchCount = 0;
+      let nextTpex = {
+        symbol: "^TWOII", price: last.tpexClose, prevClose: last.tpexClose,
+        change: 0, changePct: 0, state: "closed", date: last.date, timeText: "13:30"
+      };
+      const { dom, doc, window, errors } = await bootPage("tpex.html", dataJs, {
+        beforeParse(win) {
+          win.Date.now = () => nowMs;
+          Object.defineProperty(win.document, "hidden", { configurable: true, get: () => hiddenFlag });
+          const origSetTimeout = win.setTimeout.bind(win);
+          const origClearTimeout = win.clearTimeout.bind(win);
+          let nextId = 950000;
+          const tracked = new Map();
+          win.setTimeout = (fn, ms, ...args) => {
+            if (ms === 15000) { const id = ++nextId; poll15s = fn; tracked.set(id, "15s"); return id; }
+            if (ms > 60000) { const id = ++nextId; wakeMs = ms; tracked.set(id, "wake"); return id; }
+            return origSetTimeout(fn, ms, ...args);
+          };
+          win.clearTimeout = id => {
+            const kind = tracked.get(id);
+            if (kind === "15s") poll15s = null;
+            else if (kind === "wake") wakeMs = null;
+            if (kind) { tracked.delete(id); return; }
+            return origClearTimeout(id);
+          };
+          win.fetch = async url => {
+            const u = new URL(String(url), "http://localhost");
+            if (u.pathname === "/api/tw-quote" && u.searchParams.get("type") === "index") {
+              fetchCount++;
+              return { ok: true, status: 200, json: async () => ({ fetchedAt: liveDate + "T01:00:00Z", taiex: null, tpex: nextTpex }) };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+          };
+        }
+      });
+      try {
+        t.ok("[tpex.html] pre-open tab schedules 09:00 wake timer without 15s polling",
+          poll15s === null && typeof wakeMs === "number" && wakeMs > 60000);
+
+        // Off-hours (15:00 TPE) visibilitychange does NOT fire fetch
+        nowMs = Date.parse(liveDate + "T07:00:00Z");
+        const countOff = fetchCount;
+        hiddenFlag = true;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        hiddenFlag = false;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        await sleep(50);
+        t.eq("[tpex.html] off-hours visibilitychange does not fire fetch", fetchCount, countOff);
+
+        // After 09:00 TPE -> visibilitychange re-checks and starts 15s polling
+        nowMs = Date.parse(liveDate + "T01:05:00Z");
+        nextTpex = {
+          symbol: "^TWOII", price: 272.5, prevClose: last.tpexClose,
+          change: +(272.5 - last.tpexClose).toFixed(2), changePct: 1.5,
+          state: "regular", date: liveDate, timeText: "09:05"
+        };
+        hiddenFlag = true;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        hiddenFlag = false;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        await sleep(50);
+        t.ok("[tpex.html] visibilitychange after 09:00 wakes pre-open tab and starts 15s polling",
+          fetchCount === countOff + 1 && typeof poll15s === "function" &&
+          doc.querySelector("#tpex-kpis .live-bdg")?.textContent.trim() === "盤中即時 09:05");
+        t.eq("[tpex.html pre-open/off-hours] zero errors", errors, []);
       } finally { dom.window.close(); }
     }
   }

@@ -388,5 +388,73 @@ module.exports = {
         t.eq("file:// guard: zero errors", errors, []);
       } finally { dom.window.close(); }
     }
+
+    // ── 6. Pre-open tab wake & off-hours visibilitychange gating ──
+    {
+      let nowMs = Date.parse(liveDate + "T00:55:00Z"); // 08:55 TPE
+      let hiddenFlag = false;
+      let poll60s = null;
+      let wakeTimers = 0;
+      let breadthFetchCount = 0;
+      let nextResp = makeLivePayload({ date: staticDate, state: "closed", timeText: "13:30" });
+      const { dom, doc, window, errors } = await boot(dataJs, {
+        pulseJs,
+        beforeParse(win) {
+          win.Date.now = () => nowMs;
+          Object.defineProperty(win.document, "hidden", { configurable: true, get: () => hiddenFlag });
+          const origSetTimeout = win.setTimeout.bind(win);
+          const origClearTimeout = win.clearTimeout.bind(win);
+          let nextId = 860000;
+          const tracked = new Map();
+          win.setTimeout = (fn, ms, ...args) => {
+            if (ms === 60000) { const id = ++nextId; poll60s = fn; tracked.set(id, "60s"); return id; }
+            if (ms === 15000 || ms === 30000) return ++nextId;
+            if (ms > 60000) { const id = ++nextId; wakeTimers++; tracked.set(id, "wake"); return id; }
+            return origSetTimeout(fn, ms, ...args);
+          };
+          win.clearTimeout = id => {
+            const kind = tracked.get(id);
+            if (kind === "60s") poll60s = null;
+            if (kind) { tracked.delete(id); return; }
+            return origClearTimeout(id);
+          };
+          win.fetch = async url => {
+            const u = new URL(String(url), "http://localhost");
+            if (u.pathname === "/api/tw-quote" && u.searchParams.get("type") === "breadth") {
+              breadthFetchCount++;
+              return { ok: true, status: 200, json: async () => nextResp };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+          };
+        }
+      });
+      try {
+        t.ok("pre-open tab schedules wake timer without starting 60s breadth poll",
+          poll60s === null && wakeTimers > 0);
+
+        // Off-hours (15:00 TPE) visibilitychange does NOT fire breadth fetch
+        nowMs = Date.parse(liveDate + "T07:00:00Z");
+        const beforeOff = breadthFetchCount;
+        hiddenFlag = true;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        hiddenFlag = false;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        await sleep(50);
+        t.eq("off-hours visibilitychange does not fire breadth fetch", breadthFetchCount, beforeOff);
+
+        // After 09:00 TPE -> visibilitychange re-checks and starts 60s polling
+        nowMs = Date.parse(liveDate + "T01:05:00Z");
+        nextResp = makeLivePayload({ date: liveDate, state: "regular", timeText: "09:05" });
+        hiddenFlag = true;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        hiddenFlag = false;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        await sleep(50);
+        t.ok("visibilitychange after 09:00 wakes pre-open breadth tab and starts 60s polling",
+          breadthFetchCount === beforeOff + 1 && typeof poll60s === "function" &&
+          doc.getElementById("breadth-note").querySelector(".live-bdg")?.textContent.trim() === "盤中即時 09:05");
+        t.eq("pre-open/off-hours breadth: zero errors", errors, []);
+      } finally { dom.window.close(); }
+    }
   }
 };

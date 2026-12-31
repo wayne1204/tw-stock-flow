@@ -49,7 +49,26 @@
   let range = DEFAULT_RANGE.D, period = '1', kPeriod = 'D';
   let syncZoomProgrammatic = false;
   let liveQuote = null, liveQuoteCode = '', liveSeq = 0, liveTimer = null;
+  let liveInFlight = false, liveLastFailed = false, livePollFn = null, liveScheduleFn = null;
   const clearLiveTimer = () => { if(liveTimer){ clearTimeout(liveTimer); liveTimer = null; } };
+  // Taipei is UTC+8 year-round (no DST).
+  function twClock(nowMs = Date.now()){
+    const d = new Date(nowMs + 8 * 3600000);
+    const day = d.getUTCDay();
+    const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+    const msInDay = ((d.getUTCHours() * 60 + d.getUTCMinutes()) * 60 + d.getUTCSeconds()) * 1000 + d.getUTCMilliseconds();
+    return { day, mins, msInDay, date: d.toISOString().slice(0, 10) };
+  }
+  function isTwMarketHours(nowMs = Date.now()){
+    const { day, mins } = twClock(nowMs);
+    return day >= 1 && day <= 5 && mins >= 9 * 60 && mins <= 13 * 60 + 35;
+  }
+  function msUntilTwOpen(nowMs = Date.now()){
+    const { day, mins, msInDay } = twClock(nowMs);
+    if(day < 1 || day > 5 || mins >= 9 * 60) return null;
+    return Math.max(1000, (9 * 60 * 60 + 2) * 1000 - msInDay);
+  }
+  const todayTpe = (nowMs = Date.now()) => twClock(nowMs).date;
   const activeLiveQuote = () => {
     if(!S || !isLatest() || !liveQuote || liveQuoteCode !== S.stock.code || !has(liveQuote.price)) return null;
     const pinnedDate = stockDateFromLocation();
@@ -153,33 +172,70 @@
     clearLiveTimer();
     liveSeq++;
     const seq = liveSeq;
+    liveInFlight = false;
+    liveLastFailed = false;
     if(liveQuoteCode !== stock.code) liveQuote = null;
     liveQuoteCode = stock.code;
-    if(location.protocol === 'file:' || typeof fetch !== 'function') return;
+    if(location.protocol === 'file:' || typeof fetch !== 'function'){
+      livePollFn = null;
+      liveScheduleFn = null;
+      return;
+    }
     const ex = stock.exchange === 'TPEx' ? 'TPEx' : 'TWSE';
     const url = `/api/tw-quote?code=${encodeURIComponent(stock.code)}&exchange=${encodeURIComponent(ex)}`;
-    const poll = () => {
+    const needsOpenCheck = () => !liveQuote ||
+      (liveQuote.state === 'closed' && (!liveQuote.date || liveQuote.date < todayTpe()));
+    const schedule = () => {
+      clearLiveTimer();
       if(seq !== liveSeq || document.hidden) return;
+      if(liveQuote && liveQuote.state === 'regular'){
+        liveTimer = setTimeout(poll, 15000);
+        return;
+      }
+      if(needsOpenCheck() && liveLastFailed && isTwMarketHours()){
+        liveTimer = setTimeout(poll, 30000);
+        return;
+      }
+      const untilOpen = msUntilTwOpen();
+      if(untilOpen !== null) liveTimer = setTimeout(poll, untilOpen);
+    };
+    const poll = () => {
+      if(seq !== liveSeq || liveInFlight || document.hidden) return;
+      liveInFlight = true;
+      let retryableErr = false;
       fetch(url, { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
+        .then(r => {
+          if(r.ok) return r.json();
+          if(r.status >= 500 || r.status === 429) retryableErr = true;
+          return null;
+        })
         .then(data => {
           if(seq !== liveSeq || !S || S.stock.code !== stock.code) return;
           if(data && data.quote && has(data.quote.price)){
             liveQuote = data.quote;
             if(!applyLiveBar(liveQuote) && isLatest()) renderKpis();
-            if(liveQuote.state === 'regular' && !document.hidden){
-              clearLiveTimer();
-              liveTimer = setTimeout(poll, 15000);
-            }
           }
         })
-        .catch(() => {});
+        .catch(() => { retryableErr = true; })
+        .finally(() => {
+          if(seq !== liveSeq) return;
+          liveInFlight = false;
+          liveLastFailed = retryableErr;
+          schedule();
+        });
     };
+    livePollFn = poll;
+    liveScheduleFn = schedule;
     poll();
   }
   document.addEventListener('visibilitychange', () => {
-    if(document.hidden) clearLiveTimer();
-    else if(S && liveQuote && liveQuote.state === 'regular') startLiveQuote(S.stock);
+    if(document.hidden){ clearLiveTimer(); return; }
+    if(!S || !livePollFn) return;
+    const isReg = !!(liveQuote && liveQuote.state === 'regular');
+    const shouldCheckOpen = isTwMarketHours() &&
+      (!liveQuote || (liveQuote.state === 'closed' && (!liveQuote.date || liveQuote.date < todayTpe())));
+    if(isReg || shouldCheckOpen) livePollFn();
+    else if(liveScheduleFn) liveScheduleFn();
   });
   // Which 法人 series the flow panel draws. Independent toggles; at least one
   // stays on.

@@ -1892,4 +1892,142 @@ async function liveKbarFlow(t) {
       winPin.close();
     }
   }
+
+  // 3. Transient error resilience, initial-failure retry, pre-open wake & off-hours visibilitychange
+  {
+    const errors = [];
+    const vc = new VirtualConsole();
+    vc.on("jsdomError", e => errors.push(e.message));
+    vc.on("error", (...a) => errors.push(a.join(" ")));
+
+    const fx = fixture(80);
+    const staticLast = fx.stock.daily[fx.stock.daily.length - 1];
+    const liveDate = nextBizDay(staticLast.date);
+    let nowMs = Date.parse(liveDate + "T02:00:00Z"); // 10:00 Asia/Taipei (weekday)
+    let hiddenFlag = false;
+    let poll15s = null;
+    let retry30s = null;
+    let wakeTimerMs = null;
+    let fetchCount = 0;
+    let mode = "fail502";
+
+    const dom = new JSDOM(buildHtml(fx), {
+      runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+      url: "http://localhost/stock.html",
+      beforeParse(win) {
+        win.Date.now = () => nowMs;
+        Object.defineProperty(win.document, "hidden", { configurable: true, get: () => hiddenFlag });
+        const origSetTimeout = win.setTimeout.bind(win);
+        const origClearTimeout = win.clearTimeout.bind(win);
+        let nextId = 950000;
+        const tracked = new Map();
+        win.setTimeout = (fn, ms, ...args) => {
+          if (ms === 15000) { const id = ++nextId; poll15s = fn; tracked.set(id, "15s"); return id; }
+          if (ms === 30000) { const id = ++nextId; retry30s = fn; tracked.set(id, "30s"); return id; }
+          if (ms > 60000) { const id = ++nextId; wakeTimerMs = ms; tracked.set(id, "wake"); return id; }
+          return origSetTimeout(fn, ms, ...args);
+        };
+        win.clearTimeout = id => {
+          const kind = tracked.get(id);
+          if (kind === "15s") poll15s = null;
+          else if (kind === "30s") retry30s = null;
+          else if (kind === "wake") wakeTimerMs = null;
+          if (kind) { tracked.delete(id); return; }
+          return origClearTimeout(id);
+        };
+        win.fetch = async url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname !== "/api/tw-quote") return { ok: false, status: 404, json: async () => ({}) };
+          fetchCount++;
+          if (mode === "fail502") return { ok: false, status: 502, json: async () => ({ error: "upstream" }) };
+          if (mode === "neterr") throw new Error("network down");
+          if (mode === "closedOld") {
+            return {
+              ok: true, status: 200,
+              json: async () => ({
+                code: "9999", exchange: "TWSE",
+                quote: { symbol: "9999.TW", price: staticLast.close, prevClose: staticLast.close,
+                  change: 0, changePct: 0, state: "closed", date: staticLast.date, timeText: "13:30" }
+              })
+            };
+          }
+          const px = mode === "reg2" ? staticLast.close + 18 : staticLast.close + 10;
+          return {
+            ok: true, status: 200,
+            json: async () => ({
+              code: "9999", exchange: "TWSE",
+              quote: { symbol: "9999.TW", price: px, prevClose: staticLast.close,
+                change: px - staticLast.close, changePct: 2.0,
+                open: staticLast.close + 2, high: px + 2, low: staticLast.close,
+                volumeLots: 3000, state: "regular", date: liveDate, timeText: mode === "reg2" ? "10:02" : "10:00" }
+            })
+          };
+        };
+      }
+    });
+    const { window } = dom, doc = window.document;
+    try {
+      await sleep(300);
+      // Initial 502 during market hours schedules 30s retry
+      t.ok("[live stock] initial 502 during market hours schedules 30s retry",
+        typeof retry30s === "function" && poll15s === null);
+
+      // Recovery on retry -> renders live quote and transitions to 15s polling
+      mode = "reg1";
+      retry30s();
+      await sleep(60);
+      t.ok("[live stock] 30s retry recovers live quote and starts 15s polling",
+        typeof poll15s === "function" && retry30s === null &&
+        doc.querySelector("#kpis .live-bdg")?.textContent.trim() === "盤中即時 10:00");
+
+      // Transient network error during active polling does NOT kill 15s timer
+      mode = "neterr";
+      poll15s();
+      await sleep(60);
+      t.ok("[live stock] transient fetch error keeps 15s polling alive",
+        typeof poll15s === "function" &&
+        doc.querySelector("#kpis .live-bdg")?.textContent.trim() === "盤中即時 10:00");
+
+      // Next poll succeeds and updates price
+      mode = "reg2";
+      poll15s();
+      await sleep(60);
+      t.ok("[live stock] polling updates quote after recovering from transient error",
+        doc.querySelector("#kpis .live-bdg")?.textContent.trim() === "盤中即時 10:02");
+
+      // Pre-open tab (08:55 Taipei) gets yesterday's closed quote -> schedules wake timer;
+      // visibilitychange after 09:00 starts live polling
+      nowMs = Date.parse(liveDate + "T00:55:00Z"); // 08:55 TPE
+      mode = "closedOld";
+      poll15s();
+      await sleep(60);
+      t.ok("[live stock] pre-open closed quote stops 15s timer and schedules 09:00 wake timer",
+        poll15s === null && typeof wakeTimerMs === "number" && wakeTimerMs > 60000);
+
+      // Off-hours visibilitychange (15:00 Taipei) does NOT poll
+      nowMs = Date.parse(liveDate + "T07:00:00Z"); // 15:00 TPE
+      const countBeforeOffHours = fetchCount;
+      hiddenFlag = true;
+      doc.dispatchEvent(new window.Event("visibilitychange"));
+      hiddenFlag = false;
+      doc.dispatchEvent(new window.Event("visibilitychange"));
+      await sleep(50);
+      t.eq("[live stock] off-hours visibilitychange does not fire fetch", fetchCount, countBeforeOffHours);
+
+      // Back to 09:05 Taipei -> visibilitychange detects pre-open closed quote and resumes live polling
+      nowMs = Date.parse(liveDate + "T01:05:00Z"); // 09:05 TPE
+      mode = "reg1";
+      hiddenFlag = true;
+      doc.dispatchEvent(new window.Event("visibilitychange"));
+      hiddenFlag = false;
+      doc.dispatchEvent(new window.Event("visibilitychange"));
+      await sleep(60);
+      t.ok("[live stock] visibilitychange after 09:00 wakes pre-open tab and starts 15s polling",
+        fetchCount === countBeforeOffHours + 1 && typeof poll15s === "function" &&
+        doc.querySelector("#kpis .live-bdg")?.textContent.trim() === "盤中即時 10:00");
+      t.eq("[live stock] error/pre-open/visibility flow zero errors", errors, []);
+    } finally {
+      window.close();
+    }
+  }
 }

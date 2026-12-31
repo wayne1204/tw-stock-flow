@@ -8,8 +8,10 @@
  */
 "use strict";
 
+const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const ORIGIN = "https://atlas.example";
 
@@ -698,6 +700,168 @@ module.exports = {
       const rBad = await fn.onRequest({ request: new Request(`${ORIGIN}/api/us-market?symbol=BAD&interval=1d`) });
       t.eq("functions/api/us-market.js forwards onRequest to handleUsMarket",
         [rPost.status, rBad.status], [405, 400]);
+    }
+
+    // ── Frontend web/js/us-market.js polling lifecycle, cache-hit reset & recovery ─
+    let jsdomMod = null;
+    try { jsdomMod = require("jsdom"); } catch { jsdomMod = null; }
+    if (jsdomMod) {
+      const { JSDOM, VirtualConsole } = jsdomMod;
+      const WEB = path.join(__dirname, "..", "..", "web");
+      const commonJs = fs.readFileSync(path.join(WEB, "js", "common.js"), "utf8");
+      const usMarketJs = fs.readFileSync(path.join(WEB, "js", "us-market.js"), "utf8");
+      const shellHtml = `<!doctype html><html><head><title>US</title></head><body>
+        <section id="us-market" hidden>
+          <span id="us-meta"></span>
+          <button id="btn-us-refresh" type="button">refresh</button>
+          <div id="t-us"></div>
+          <div id="us-chart-panel" hidden>
+            <div id="us-chart-title"></div>
+            <div id="us-chart-quote"></div>
+            <div id="seg-us-tf">
+              <button type="button" data-v="1d" aria-pressed="true">1D</button>
+              <button type="button" data-v="1h" aria-pressed="false">1H</button>
+            </div>
+            <button id="btn-us-close" type="button">close</button>
+            <div id="us-chart-status" hidden></div>
+            <div id="us-chart"></div>
+          </div>
+        </section>
+        <script>${commonJs}</script>
+        <script>${usMarketJs}</script>
+      </body></html>`;
+
+      const mkQuotes = (st, esPrice = 6042.5) => ({
+        fetchedAt: "2026-12-26T12:00:00.000Z",
+        quotes: [
+          { symbol: "ES=F", name: "標普 500 期指", short: "S&P 500", kind: "future", currency: "USD",
+            price: esPrice, previousClose: 6018.25, change: +(esPrice - 6018.25).toFixed(2),
+            changePct: 0.4, time: 1798232400, state: st },
+          { symbol: "NQ=F", name: "那斯達克 100 期指", short: "Nasdaq 100", kind: "future", currency: "USD",
+            price: 21580, previousClose: 21411.75, change: 168.25, changePct: 0.78, time: 1798232400, state: st },
+          { symbol: "SOXX", name: "費半 ETF", short: "SOXX", kind: "etf", currency: "USD",
+            price: 228.4, previousClose: 231, change: -2.6, changePct: -1.12, time: 1798232400, state: st },
+          { symbol: "TSM", name: "台積電 ADR", short: "TSM ADR", kind: "adr", currency: "USD",
+            price: 198.6, previousClose: 194.2, change: 4.4, changePct: 2.26, time: 1798232400, state: st }
+        ]
+      });
+      const mkBars = (sym, tf, p) => ({
+        symbol: sym, interval: tf, fetchedAt: "2026-12-26T12:00:05.000Z",
+        quote: mkQuotes("futures", p).quotes[0],
+        bars: [{ t: 1797950000, o: p, h: p + 1, l: p - 1, c: p, v: 100 }]
+      });
+
+      const vc = new VirtualConsole();
+      const errors = [];
+      vc.on("jsdomError", e => errors.push(e.message));
+      vc.on("error", (...a) => errors.push(a.join(" ")));
+
+      let hiddenFlag = false;
+      let activeIntervalFn = null;
+      let activeIntervalMs = 0;
+      let mode = "fail502";
+      let quoteFetches = 0;
+      let chart1hFetches = 0;
+      let pendingChart = null;
+      const dom = new JSDOM(shellHtml, {
+        runScripts: "dangerously",
+        pretendToBeVisual: true,
+        virtualConsole: vc,
+        url: "http://localhost/index.html",
+        beforeParse(win) {
+          Object.defineProperty(win.document, "hidden", { configurable: true, get: () => hiddenFlag });
+          const origSetInterval = win.setInterval.bind(win);
+          const origClearInterval = win.clearInterval.bind(win);
+          let nextId = 810000;
+          win.setInterval = (fn, ms, ...args) => {
+            if (ms === 15000 || ms === 30000 || ms === 300000) {
+              activeIntervalFn = fn;
+              activeIntervalMs = ms;
+              return ++nextId;
+            }
+            return origSetInterval(fn, ms, ...args);
+          };
+          win.clearInterval = id => {
+            if (id > 810000) { activeIntervalFn = null; activeIntervalMs = 0; return; }
+            return origClearInterval(id);
+          };
+          win.fetch = url => {
+            const u = new URL(String(url), "http://localhost");
+            if (u.pathname !== "/api/us-market") return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+            const sym = u.searchParams.get("symbol");
+            const tf = u.searchParams.get("interval");
+            if (!sym) {
+              quoteFetches++;
+              if (mode === "fail502") return Promise.resolve({ ok: false, status: 502, json: async () => ({ error: "upstream" }) });
+              if (mode === "closed") return Promise.resolve({ ok: true, status: 200, json: async () => mkQuotes("closed", 6040) });
+              return Promise.resolve({ ok: true, status: 200, json: async () => mkQuotes("futures", 6060) });
+            }
+            if (tf === "1h") chart1hFetches++;
+            if (mode === "hangChart") {
+              return new Promise(resolve => { pendingChart = resolve; });
+            }
+            return Promise.resolve({ ok: true, status: 200, json: async () => mkBars(sym, tf, 6060) });
+          };
+        }
+      });
+      const { window } = dom, doc = window.document;
+      try {
+        await sleep(50);
+        t.eq("[frontend] initial 502 hides section and schedules 30s retry interval",
+          [doc.getElementById("us-market").hidden, activeIntervalMs], [true, 30000]);
+
+        // Retry recovers with all 4 symbols closed -> reveals section and throttles to 5m (300000ms)
+        mode = "closed";
+        activeIntervalFn();
+        await sleep(50);
+        t.eq("[frontend] all-closed quotes reveal section and switch to 5m CLOSED_REFRESH_MS",
+          [doc.getElementById("us-market").hidden, activeIntervalMs], [false, 300000]);
+
+        // visibilitychange(hidden) clears interval; visibilitychange(visible) re-checks and upgrades to 15s when open
+        hiddenFlag = true;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        t.eq("[frontend] visibilitychange(hidden) clears polling interval", activeIntervalMs, 0);
+
+        const qBeforeVis = quoteFetches;
+        mode = "open";
+        hiddenFlag = false;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        await sleep(50);
+        t.eq("[frontend] visibilitychange(visible) re-checks quotes and upgrades to 15s REFRESH_MS",
+          [quoteFetches, activeIntervalMs], [qBeforeVis + 1, 15000]);
+
+        // Prime cache for ES=F:1h, then start a hung NQ=F:1h fetch, then switch back to cached ES=F:1h
+        // Verify cache-hit branch resets chartInFlight so subsequent 15s tick still polls 1h chart
+        doc.querySelector("#t-us button[data-symbol='ES=F']").click();
+        await sleep(30);
+        doc.querySelector("#seg-us-tf button[data-v='1h']").click();
+        await sleep(30);
+
+        mode = "hangChart";
+        doc.querySelector("#t-us button[data-symbol='NQ=F']").click();
+        await sleep(20);
+        // Switch back to ES=F (cache hit!) while NQ=F:1h is still in flight
+        doc.querySelector("#t-us button[data-symbol='ES=F']").click();
+        await sleep(20);
+
+        const cBeforeTick = chart1hFetches;
+        activeIntervalFn();
+        await sleep(20);
+        t.eq("[frontend] cache-hit return resets chartInFlight so next 1h poll fires",
+          chart1hFetches, cBeforeTick + 1);
+
+        // Another tick while that 1h poll is still in flight must NOT pile up a duplicate 1h fetch
+        activeIntervalFn();
+        await sleep(20);
+        t.eq("[frontend] chartInFlight guard blocks overlapping 1h poll while previous is pending",
+          chart1hFetches, cBeforeTick + 1);
+
+        if (pendingChart) pendingChart({ ok: true, status: 200, json: async () => mkBars("ES=F", "1h", 6065) });
+        await sleep(30);
+        t.eq("[frontend] us-market polling lifecycle zero errors", errors, []);
+      } finally {
+        window.close();
+      }
     }
   },
 };

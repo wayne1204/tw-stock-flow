@@ -84,9 +84,9 @@ module.exports = {
         t.eq("修正波段 is only reachable from 距收盤歷史高點",
           [...doc.querySelectorAll('a[href="drawdown.html"]')].map(a => a.closest(".kpi")?.querySelector(".k")?.textContent),
           ["距收盤歷史高點"]);
-        t.eq("櫃買指數 is only reachable from 櫃買指數 · TPEx",
+        t.eq("櫃買指數 is only reachable from 櫃買指數",
           [...doc.querySelectorAll('a[href="tpex.html"]')].map(a => a.closest(".kpi")?.querySelector(".k")?.textContent),
-          D.some(r => r.tpexClose !== null && r.tpexClose !== undefined) ? ["櫃買指數 · TPEx"] : []);
+          D.some(r => r.tpexClose !== null && r.tpexClose !== undefined) ? ["櫃買指數"] : []);
 
         const hasTpex = D.some(r => r.tpexClose !== null && r.tpexClose !== undefined);
         const groups = ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length);
@@ -542,7 +542,97 @@ module.exports = {
         await sleep(30);
         t.eq("US refresh: one fetched later does", price(), "6,102.00");
         t.ok("US chart: a future's header says it is delayed too", /延遲約 10 分鐘/.test(doc.getElementById("us-chart-title").textContent));
+        // 1h chart in-flight guard: a tick while a 1h chart fetch is pending does not pile up another 1h fetch
+        pendingFetches[5]({ ok: true, status: 200, json: async () => mkQuotes(6102) });
+        await sleep(30);
+        const beforeInFlight = pendingFetches.length;
+        tick();
+        const afterFirstTick = pendingFetches.length;
+        tick();
+        t.eq("US refresh: 1h chart in-flight guard prevents overlapping 1h chart fetches",
+          [afterFirstTick - beforeInFlight, pendingFetches.length - afterFirstTick], [2, 0]);
+        pendingFetches[afterFirstTick - 2]({ ok: true, status: 200, json: async () => mkQuotes(6103) });
+        pendingFetches[afterFirstTick - 1](chart1h("2026-12-22T14:50:20Z", 6103));
+        await sleep(30);
         t.eq("US boot race: zero errors", errors, []);
+      } finally { dom.window.close(); }
+    }
+
+    // ── US all-closed throttling (5m), visibilitychange re-check & initial-failure recovery ─
+    {
+      const mkAll = (st, esPrice) => ({
+        fetchedAt: "2026-12-26T12:00:00.000Z",
+        quotes: [
+          { symbol: "ES=F", name: "標普 500 期指", short: "S&P 500", kind: "future", currency: "USD",
+            price: esPrice, previousClose: 6018.25, change: +(esPrice - 6018.25).toFixed(2),
+            changePct: 0.4, time: 1798232400, state: st },
+          { symbol: "NQ=F", name: "那斯達克 100 期指", short: "Nasdaq 100", kind: "future", currency: "USD",
+            price: 21580, previousClose: 21411.75, change: 168.25, changePct: 0.78, time: 1798232400, state: st },
+          { symbol: "SOXX", name: "費半 ETF", short: "SOXX", kind: "etf", currency: "USD",
+            price: 228.4, previousClose: 231, change: -2.6, changePct: -1.12, time: 1798232400, state: st },
+          { symbol: "TSM", name: "台積電 ADR", short: "TSM ADR", kind: "adr", currency: "USD",
+            price: 198.6, previousClose: 194.2, change: 4.4, changePct: 2.26, time: 1798232400, state: st }
+        ]
+      });
+      const registeredMs = [];
+      let activeIntervalFn = null;
+      let activeIntervalMs = 0;
+      let hiddenFlag = false;
+      let mode = "fail502";
+      let usFetchCount = 0;
+      const { dom, doc, window, errors } = await boot(asJs(META, D), "", "", win => {
+        Object.defineProperty(win.document, "hidden", { configurable: true, get: () => hiddenFlag });
+        const origSetInterval = win.setInterval.bind(win);
+        const origClearInterval = win.clearInterval.bind(win);
+        let nextId = 710000;
+        win.setInterval = (fn, ms, ...args) => {
+          if (ms === 15000 || ms === 30000 || ms === 300000) {
+            registeredMs.push(ms);
+            activeIntervalFn = fn;
+            activeIntervalMs = ms;
+            return ++nextId;
+          }
+          return origSetInterval(fn, ms, ...args);
+        };
+        win.clearInterval = id => {
+          if (id > 710000) { activeIntervalFn = null; activeIntervalMs = 0; return; }
+          return origClearInterval(id);
+        };
+        win.fetch = async url => {
+          const u = new URL(String(url), "http://localhost");
+          if (u.pathname !== "/api/us-market") return { ok: false, status: 404, json: async () => ({}) };
+          usFetchCount++;
+          if (mode === "fail502") return { ok: false, status: 502, json: async () => ({ error: "upstream" }) };
+          if (mode === "closed") return { ok: true, status: 200, json: async () => mkAll("closed", 6040) };
+          return { ok: true, status: 200, json: async () => mkAll("futures", 6055) };
+        };
+      }, 150);
+      try {
+        t.eq("US initial 502: section hides and schedules 30s retry interval (not 15s)",
+          [doc.getElementById("us-market").hidden, activeIntervalMs], [true, 30000]);
+
+        // Retry succeeds with all 4 symbols closed -> reveals section and switches to 5m (300000ms) interval
+        mode = "closed";
+        activeIntervalFn();
+        await sleep(50);
+        t.eq("US all-closed: reveals cards and throttles polling to 5m (300000ms) instead of 15s",
+          [doc.getElementById("us-market").hidden, activeIntervalMs, registeredMs.includes(15000)],
+          [false, 300000, false]);
+
+        // visibilitychange: hidden clears timer; visible re-checks immediately and upgrades to 15s when open
+        hiddenFlag = true;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        t.eq("US visibilitychange(hidden) clears active polling interval", activeIntervalMs, 0);
+
+        const beforeVis = usFetchCount;
+        mode = "open";
+        hiddenFlag = false;
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+        await sleep(50);
+        t.eq("US visibilitychange(visible) re-checks quotes and switches to 15s interval once market opens",
+          [usFetchCount, activeIntervalMs, doc.querySelector("#t-us button.us-card[data-symbol='ES=F'] .v").textContent.trim()],
+          [beforeVis + 1, 15000, "6,055.00"]);
+        t.eq("US throttling/recovery: zero errors", errors, []);
       } finally { dom.window.close(); }
     }
 
@@ -743,7 +833,7 @@ module.exports = {
         t.eq("R2-R4: KPI group counts are [4, 4, 3, 2] with TPEx moved into quote bar",
           ["t-index", "t-flow", "t-margin", "t-fut"].map(id => doc.querySelectorAll(`#${id} .kpi`).length),
           [4, 4, 3, 2]);
-        const tpTile = tileText(doc, "櫃買指數 · TPEx");
+        const tpTile = tileText(doc, "櫃買指數");
         t.ok("R4: TPEx tile sits in top quote bar with close, turnover and tpex.html link",
           tpTile && tpTile.v.includes("264.20") && tpTile.n.includes("成交 981 億") &&
           !!doc.querySelector('#t-index a[href="tpex.html"]'),

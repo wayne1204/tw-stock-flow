@@ -738,5 +738,110 @@ module.exports = {
         t.eq("[#movers live] zero errors", errors, []);
       } finally { dom.window.close(); }
     }
+
+    // ── 9. Pre-open wake & off-hours visibilitychange gating on market.html ─
+    {
+      const vc = new VirtualConsole();
+      const errors = [];
+      vc.on("jsdomError", e => errors.push(e.message));
+      vc.on("error", (...a) => errors.push(a.join(" ")));
+      let nowMs = Date.parse("2026-12-30T00:55:00Z"); // 08:55 TPE (Wednesday pre-open)
+      let hiddenFlag = false;
+      let poll60sCount = 0;
+      let wakeTimers = 0;
+      let heatFetches = 0;
+      let moversFetches = 0;
+      let isOpen = false;
+      const liveScreener = {
+        date: "2026-12-29",
+        cols: ["code", "name", "otc", "sector", "close", "chgPct", "volume", "avgVol20", "cap"],
+        rows: [
+          ["2000", "股甲", 0, "半導體業", 105, 5.0, 20000, 10000, 3000],
+          ["2001", "股乙", 1, "半導體業", 118, 3.0, 15000, 10000, 1000]
+        ]
+      };
+      const dom = new JSDOM(buildHtml(taiexJs, pulseJs, "", `window.SCREENER=${JSON.stringify(liveScreener)};`), {
+        runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+        url: "http://localhost/market.html#movers",
+        beforeParse(win) {
+          win.Date.now = () => nowMs;
+          Object.defineProperty(win.document, "hidden", { configurable: true, get: () => hiddenFlag });
+          const origSetTimeout = win.setTimeout.bind(win);
+          const origClearTimeout = win.clearTimeout.bind(win);
+          let nextId = 970000;
+          win.setTimeout = (fn, ms, ...args) => {
+            if (ms === 60000) { poll60sCount++; return ++nextId; }
+            if (ms > 60000) { wakeTimers++; return ++nextId; }
+            return origSetTimeout(fn, ms, ...args);
+          };
+          win.clearTimeout = id => (id > 970000 ? undefined : origClearTimeout(id));
+          win.fetch = async url => {
+            const u = String(url);
+            if (u.includes("type=heatmap")) {
+              heatFetches++;
+              return {
+                ok: true, status: 200,
+                json: async () => ({
+                  fetchedAt: "2026-12-30T01:05:00Z",
+                  date: isOpen ? "2026-12-30" : "2026-12-29",
+                  timeText: isOpen ? "09:05" : "13:30",
+                  state: isOpen ? "regular" : "closed",
+                  count: 2,
+                  quotes: { "2000": [108, 2.8, 3.0, 15000], "2001": [122, 3.4, 4.0, 12000] }
+                })
+              };
+            }
+            if (u.includes("type=movers")) {
+              moversFetches++;
+              return {
+                ok: true, status: 200,
+                json: async () => ({
+                  fetchedAt: "2026-12-30T01:05:00Z",
+                  date: isOpen ? "2026-12-30" : "2026-12-29",
+                  timeText: isOpen ? "09:05" : "13:30",
+                  state: isOpen ? "regular" : "closed",
+                  scanned: 1800,
+                  movers: {
+                    gainers: [{ code: "2001", name: "股乙", otc: 1, close: 122, chgPct: 3.4, volume: 12000, turnoverYi: 14.6, turnoverRate: 2.0, ampPct: 4.0 }],
+                    losers: [], amplitude: [], turnoverRate: []
+                  }
+                })
+              };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+          };
+        }
+      });
+      try {
+        await sleep(200);
+        const doc = dom.window.document;
+        t.ok("[market.html pre-open] schedules wake timers without starting 60s polls",
+          poll60sCount === 0 && wakeTimers >= 2);
+
+        // Off-hours (15:00 TPE) visibilitychange does NOT fire fetches
+        nowMs = Date.parse("2026-12-30T07:00:00Z");
+        const hOff = heatFetches, mOff = moversFetches;
+        hiddenFlag = true;
+        doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+        hiddenFlag = false;
+        doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+        await sleep(60);
+        t.eq("[market.html off-hours] visibilitychange does not fire heatmap/movers fetches",
+          [heatFetches, moversFetches], [hOff, mOff]);
+
+        // After 09:00 TPE -> visibilitychange re-checks both and starts 60s polling
+        nowMs = Date.parse("2026-12-30T01:05:00Z");
+        isOpen = true;
+        hiddenFlag = true;
+        doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+        hiddenFlag = false;
+        doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+        await sleep(80);
+        t.ok("[market.html after 09:00] visibilitychange wakes pre-open tab and starts 60s polling",
+          heatFetches === hOff + 1 && moversFetches === mOff + 1 && poll60sCount >= 2 &&
+          doc.getElementById("movers-count").textContent.includes("盤中即時 09:05"));
+        t.eq("[market.html pre-open/off-hours] zero errors", errors, []);
+      } finally { dom.window.close(); }
+    }
   }
 };
