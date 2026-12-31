@@ -88,7 +88,7 @@
   const liveFor = (q, staticDate) => {
     if(at !== newest || !q || !has(q.price)) return null;
     if(q.state === 'regular') return q;
-    if(q.date && staticDate && q.date > staticDate) return q;
+    if(q.date && (!staticDate || q.date > staticDate)) return q;
     return null;
   };
   const liveBadge = q => q
@@ -115,13 +115,14 @@
     const tpChgPct = tpChg !== null && ptp ? tpChg / ptp * 100 : null;
     const liveTpex = liveFor(liveQuotes && liveQuotes.tpex, tp && tp.r.date);
     const dispTp = liveTpex ? liveTpex.price : (tp ? tp.v : null);
-    const dispTpChg = liveTpex ? liveTpex.change : tpChg;
-    const dispTpChgPct = liveTpex ? liveTpex.changePct : tpChgPct;
+    const dispTpChg = liveTpex ? (has(liveTpex.change) ? liveTpex.change : null) : tpChg;
+    const dispTpChgPct = liveTpex ? (has(liveTpex.changePct) ? liveTpex.changePct : null) : tpChgPct;
     const tpTurn = lastOf('tpexTurnoverYi');
-    const tpTile = tp ? (() => {
-      const tpTurnLag = tpTurn && tpTurn.r.date !== tp.r.date ? ` (${fd(tpTurn.r.date).slice(5)})` : '';
-      const tpVal = nf(dispTp, 2) + (dispTpChg !== null
-        ? `<span class="sub-chg ${cls(dispTpChg)}">${sgn(dispTpChg, 2)} (${sgn(dispTpChgPct, 2)}%)</span>` : '');
+    const tpTile = (tp || liveTpex) ? (() => {
+      const tpRefDate = (liveTpex && liveTpex.date) || (tp && tp.r.date);
+      const tpTurnLag = tpTurn && tpRefDate && tpTurn.r.date !== tpRefDate ? ` (${fd(tpTurn.r.date).slice(5)})` : '';
+      const tpVal = nf(dispTp, 2) + (has(dispTpChg)
+        ? `<span class="sub-chg ${cls(dispTpChg)}">${sgn(dispTpChg, 2)}${has(dispTpChgPct) ? ` (${sgn(dispTpChgPct, 2)}%)` : ''}</span>` : '');
       const tpSub = (tpTurn ? `成交 ${yi(tpTurn.v, 0)}${tpTurnLag} · ` : '') +
         `<a href="tpex.html">詳細 →</a>` + (liveTpex ? '' : lag(tp));
       return tile('櫃買指數 · TPEx' + liveBadge(liveTpex), tpVal, tpSub, '', 'kpi-tpex');
@@ -262,9 +263,25 @@
 
   // ── Full-market return distribution (optional, from data/market-pulse.js) ──
   let breadthChart = null;
-  function drawBreadthChart(){
+  let liveBreadth = null;
+  const liveBreadthFor = (live, staticDate) => {
+    if(!live || !live.breadth || !Array.isArray(live.breadth.bins) || !live.breadth.bins.length) return null;
+    if(!(Number(live.breadth.total) > 0)) return null;
+    if(live.state === 'regular') return live;
+    if(live.date && (!staticDate || live.date > staticDate)) return live;
+    return null;
+  };
+  function currentBreadth(){
     const pulse = window.MARKET_PULSE;
-    const b = pulse && pulse.breadth;
+    const staticDate = pulse && pulse.date || null;
+    const live = liveBreadthFor(liveBreadth, staticDate);
+    if(live) return { breadth: live.breadth, date: live.date || staticDate, live };
+    if(pulse && pulse.breadth) return { breadth: pulse.breadth, date: staticDate, live: null };
+    return null;
+  }
+  function drawBreadthChart(){
+    const cur = currentBreadth();
+    const b = cur && cur.breadth;
     const el = document.getElementById('breadth-chart');
     if(!b || !Array.isArray(b.bins) || !el || !window.echarts) return;
     if(!breadthChart) breadthChart = window.echarts.init(el, null, { renderer: 'canvas' });
@@ -326,15 +343,20 @@
 
   function renderBreadthSection(){
     const wrap = document.getElementById('breadth-wrap');
-    const pulse = window.MARKET_PULSE;
-    const b = pulse && pulse.breadth;
+    const cur = currentBreadth();
+    const b = cur && cur.breadth;
     if(!wrap || !b){
       if(wrap) wrap.hidden = true;
       return;
     }
     wrap.hidden = false;
     const noteEl = document.getElementById('breadth-note');
-    if(noteEl) noteEl.textContent = pulse.date ? `資料日 ${fd(pulse.date)} · 普通股（不含 ETF）` : '';
+    if(noteEl){
+      const baseNote = cur.date
+        ? `資料日 ${fd(cur.date)} · 普通股（不含 ETF）`
+        : (cur.live ? '普通股（不含 ETF）' : '');
+      noteEl.innerHTML = esc(baseNote) + liveBadge(cur.live);
+    }
     document.getElementById('breadth-kpis').innerHTML = [
       tile('統計家數', has(b.total) ? nf(b.total, 0) + ' 檔' : '—',
         `平盤 ${has(b.flat) ? nf(b.flat, 0) : '—'} 檔`),
@@ -564,6 +586,38 @@
             liveQuotes = { taiex: data.taiex || null, tpex: data.tpex || null };
             if(at === newest) renderTiles();
             syncLiveChart();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight = false; schedule(); });
+    };
+    document.addEventListener('visibilitychange', () => {
+      if(document.hidden) clearTimer();
+      else poll();
+    });
+    poll();
+  })();
+
+  // 1-minute live full-market breadth polling during Taiwan market hours.
+  (function initLiveBreadth(){
+    if(location.protocol === 'file:' || typeof fetch !== 'function') return;
+    let timer = null;
+    let inFlight = false;
+    const clearTimer = () => { if(timer){ clearTimeout(timer); timer = null; } };
+    const schedule = () => {
+      clearTimer();
+      if(!liveBreadth || liveBreadth.state !== 'regular' || document.hidden) return;
+      timer = setTimeout(poll, 60000);
+    };
+    const poll = () => {
+      if(inFlight || document.hidden) return;
+      inFlight = true;
+      fetch('/api/tw-quote?type=breadth', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if(data && data.breadth && Array.isArray(data.breadth.bins) && data.breadth.bins.length && Number(data.breadth.total) > 0){
+            liveBreadth = data;
+            renderBreadthSection();
           }
         })
         .catch(() => {})

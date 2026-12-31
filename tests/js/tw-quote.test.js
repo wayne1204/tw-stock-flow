@@ -39,7 +39,7 @@ module.exports = {
   async run(t) {
     const mod = await import(pathToFileURL(path.resolve(__dirname, "../../server/tw-quote.mjs")).href);
     const { CODE_RE, yahooSymbolFor, parseTwQuotePayload, isTwMarketHours,
-      parseMisItem, parseTopStocksFromIndexJs, parseOrdinaryStocksFromIndexJs, handleTwQuote } = mod;
+      parseMisItem, parseMisIndexItem, parseTopStocksFromIndexJs, parseOrdinaryStocksFromIndexJs, handleTwQuote } = mod;
 
     // 1. Symbol mapping & code validation
     t.ok("CODE_RE accepts 2330, 0050, 2881A",
@@ -261,9 +261,78 @@ module.exports = {
     t.eq("type=index returns 200", idxRes.status, 200);
     t.eq("type=index sets 10s Cache-Control", idxRes.headers.get("Cache-Control"), "public, max-age=10");
     const idxBody = await idxRes.json();
-    t.eq("type=index returns taiex & tpex prices", [idxBody.taiex.price, idxBody.tpex.price], [23456.78, 265.4]);
+    t.eq("type=index falls back to Yahoo when MIS is unavailable and returns taiex & tpex prices",
+      [idxBody.taiex.price, idxBody.tpex.price], [23456.78, 265.4]);
+    const yahooUrls = fetchedUrls.filter(u => u.includes("finance.yahoo.com"));
     t.ok("handleTwQuote fetches Yahoo 1d/5d bars for accurate previousClose",
-      fetchedUrls.length >= 2 && fetchedUrls.every(u => u.includes("interval=1d&range=5d")));
+      yahooUrls.length >= 2 && yahooUrls.every(u => u.includes("interval=1d&range=5d")));
+
+    // TWSE MIS primary path for type=index (realtime TAIEX t00 + TPEx o00)
+    const misIdxItem = parseMisIndexItem({
+      c: "o00", z: "303.39", y: "299.96", o: "299.12", h: "304.45", l: "297.03",
+      d: "20261231", t: "11:10:00", tlong: "1798686600000",
+    }, { symbol: "^TWOII", now: new Date("2026-12-31T11:10:05+08:00") });
+    t.eq("parseMisIndexItem parses TPEx o00 price, change, changePct, OHLC, state, date, timeText",
+      [misIdxItem.symbol, misIdxItem.price, misIdxItem.prevClose, misIdxItem.change, misIdxItem.changePct,
+        misIdxItem.open, misIdxItem.high, misIdxItem.low, misIdxItem.volumeLots,
+        misIdxItem.state, misIdxItem.date, misIdxItem.timeText],
+      ["^TWOII", 303.39, 299.96, 3.43, 1.14, 299.12, 304.45, 297.03, null, "regular", "2026-12-31", "11:10"]);
+
+    const misHoliday = parseMisIndexItem({
+      c: "o00", z: "299.96", y: "298.00", d: "20261230", t: "13:30:00",
+    }, { symbol: "^TWOII", now: new Date("2026-12-31T10:30:00+08:00") });
+    t.eq("parseMisIndexItem marks stale prior-day date as closed even during weekday market hours (holiday guard)",
+      misHoliday.state, "closed");
+
+    const misPreOpen = parseMisIndexItem({
+      c: "o00", z: "-", y: "299.96", d: "20261231", t: "08:50:00",
+    }, { symbol: "^TWOII", now: new Date("2026-12-31T08:50:00+08:00") });
+    t.eq("parseMisIndexItem returns null when z is '-' (pre-open)", misPreOpen, null);
+
+    let misIndexCalls = 0;
+    const misIndexFetch = async url => {
+      const u = String(url);
+      if (u.includes("mis.twse.com.tw")) {
+        misIndexCalls++;
+        return new Response(JSON.stringify({
+          msgArray: [
+            { c: "t00", z: "38899.08", y: "39075.91", o: "38903.94", h: "38985.56", l: "38490.02", d: "20261231", t: "11:10:00", tlong: "1798686600000" },
+            { c: "o00", z: "303.39", y: "299.96", o: "299.12", h: "304.45", l: "297.03", d: "20261231", t: "11:10:00", tlong: "1798686600000" },
+          ],
+        }), { status: 200 });
+      }
+      throw new Error("should not hit Yahoo when MIS returns both indices");
+    };
+    const misIdxRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=index"),
+      { fetch: misIndexFetch, cache: null, now: new Date("2026-12-31T11:10:05+08:00") },
+    );
+    const misIdxBody = await misIdxRes.json();
+    t.eq("type=index uses TWSE MIS t00 & o00 in a single request without hitting Yahoo",
+      [misIdxRes.status, misIndexCalls, misIdxBody.taiex.price, misIdxBody.taiex.state, misIdxBody.tpex.price, misIdxBody.tpex.changePct, misIdxBody.tpex.state],
+      [200, 1, 38899.08, "regular", 303.39, 1.14, "regular"]);
+
+    // Partial MIS (t00 missing, o00 present) falls back to Yahoo only for taiex
+    const partialMisIdxFetch = async url => {
+      const u = String(url);
+      if (u.includes("mis.twse.com.tw")) {
+        return new Response(JSON.stringify({
+          msgArray: [
+            { c: "t00", z: "-", y: "39075.91", d: "20261231", t: "08:55:00" },
+            { c: "o00", z: "303.39", y: "299.96", d: "20261231", t: "11:10:00" },
+          ],
+        }), { status: 200 });
+      }
+      return mockFetch(url);
+    };
+    const partialIdxRes = await handleTwQuote(
+      makeCtx("https://tw-stock-flow.pages.dev/api/tw-quote?type=index"),
+      { fetch: partialMisIdxFetch, cache: null, now: new Date("2026-12-31T11:10:05+08:00") },
+    );
+    const partialIdxBody = await partialIdxRes.json();
+    t.eq("type=index falls back to Yahoo per-index when only one MIS index is missing",
+      [partialIdxRes.status, partialIdxBody.taiex.price, partialIdxBody.tpex.price],
+      [200, 23456.78, 303.39]);
 
     // Second request hits cache without calling upstream
     const callsBefore = fetchedUrls.length;
