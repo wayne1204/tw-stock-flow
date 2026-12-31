@@ -9,6 +9,7 @@
  *   /api/tw-quote?type=index                  Live TAIEX (^TWII) and TPEx (^TWOII) prices
  *   /api/tw-quote?type=heatmap                1-min cached batch snapshot (top 300 by cap via TWSE MIS)
  *   /api/tw-quote?type=movers                 1-min cached full-market strong movers (all ordinary stocks via TWSE MIS)
+ *   /api/tw-quote?type=breadth                1-min cached full-market return distribution (all ordinary stocks via TWSE MIS)
  *   /api/tw-quote?code=2330&exchange=TWSE     Live stock price (.TW for TWSE, .TWO for TPEx)
  *
  * No simulated data: upstream failures return an explicit error so the client
@@ -22,6 +23,25 @@ export const INDEX_SYMBOLS = Object.freeze({
   taiex: "^TWII",
   tpex: "^TWOII",
 });
+
+const MIS_INDEX_ITEMS = Object.freeze([
+  Object.freeze({ code: "t00", ex: "tse" }),
+  Object.freeze({ code: "o00", ex: "otc" }),
+]);
+
+export const BREADTH_BINS = Object.freeze([
+  "跌停", "<-6%", "-6~-3%", "-3~0%", "0%",
+  "0~3%", "3~6%", ">6%", "漲停",
+]);
+
+const PRICE_TICKS = [
+  [10, 0.01],
+  [50, 0.05],
+  [100, 0.1],
+  [500, 0.5],
+  [1000, 1],
+  [Infinity, 5],
+];
 
 const CACHE_TTL_SEC = 10;
 const HEATMAP_CACHE_TTL_SEC = 60;
@@ -134,24 +154,146 @@ function parseNonNegInt(v) {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
+function tickOf(px) {
+  for (const [top, tick] of PRICE_TICKS) {
+    if (px < top) return tick;
+  }
+  return 5;
+}
+
+export function limitUpPrice(ref) {
+  if (!isNum(ref) || ref <= 0) return null;
+  const p = ref * 1.1;
+  const t = tickOf(p);
+  return round(Math.floor(p / t + 1e-6) * t, 2);
+}
+
+export function limitDownPrice(ref) {
+  if (!isNum(ref) || ref <= 0) return null;
+  const p = ref * 0.9;
+  const t = tickOf(p);
+  return round(Math.ceil(p / t - 1e-6) * t, 2);
+}
+
+export function classifyBreadthBin(close, prevClose, chgPctRaw, { limitUp = false, limitDown = false } = {}) {
+  if (limitDown) return "跌停";
+  if (limitUp) return "漲停";
+  if (close === prevClose) return "0%";
+  if (chgPctRaw < -6.0) return "<-6%";
+  if (chgPctRaw < -3.0) return "-6~-3%";
+  if (chgPctRaw < 0.0) return "-3~0%";
+  if (chgPctRaw <= 3.0) return "0~3%";
+  if (chgPctRaw <= 6.0) return "3~6%";
+  return ">6%";
+}
+
+export function detectLimitMove(item) {
+  const { price, prevClose, high, low } = item || {};
+  if (!isNum(price) || price <= 0 || !isNum(prevClose) || prevClose <= 0) {
+    return { limitUp: false, limitDown: false };
+  }
+  const ref = round(prevClose, 2);
+  if (!isNum(ref) || ref <= 0) return { limitUp: false, limitDown: false };
+
+  const explicitUp = isNum(item.limitUpPrice) && item.limitUpPrice > ref ? item.limitUpPrice : null;
+  const explicitDn = isNum(item.limitDownPrice) && item.limitDownPrice < ref ? item.limitDownPrice : null;
+
+  const upTarget = explicitUp ?? limitUpPrice(ref);
+  const dnTarget = explicitDn ?? limitDownPrice(ref);
+
+  const atUp = isNum(upTarget) && upTarget > ref && Math.abs(price - upTarget) <= 1e-4;
+  const atDn = isNum(dnTarget) && dnTarget < ref && Math.abs(price - dnTarget) <= 1e-4;
+
+  const limitUp = atUp && (!isNum(high) || (explicitUp !== null ? high <= upTarget + 1e-4 : Math.abs(price - high) <= 1e-4));
+  const limitDown = atDn && (!isNum(low) || (explicitDn !== null ? low >= dnTarget - 1e-4 : Math.abs(price - low) <= 1e-4));
+
+  return { limitUp, limitDown };
+}
+
+function medianPct(values) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const med = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return round(med, 2);
+}
+
+function summarizeBreadth(entries) {
+  if (!entries.length) {
+    return { total: 0, up: 0, down: 0, flat: 0, limitUp: 0, limitDown: 0, medianPct: null };
+  }
+  let up = 0;
+  let down = 0;
+  let flat = 0;
+  let limitUp = 0;
+  let limitDown = 0;
+  const chgs = [];
+  for (const e of entries) {
+    if (e.dir > 0) up++;
+    else if (e.dir < 0) down++;
+    else flat++;
+    if (e.limitUp) limitUp++;
+    if (e.limitDown) limitDown++;
+    chgs.push(e.chgPctRaw);
+  }
+  return {
+    total: entries.length,
+    up,
+    down,
+    flat,
+    limitUp,
+    limitDown,
+    medianPct: medianPct(chgs),
+  };
+}
+
+export function buildLiveBreadth(rows) {
+  const entries = [];
+  const counts = new Map(BREADTH_BINS.map(lbl => [lbl, 0]));
+  for (const r of rows) {
+    if (!r || !isNum(r.price) || r.price <= 0 || !isNum(r.prevClose) || r.prevClose <= 0) continue;
+    const chgPctRaw = isNum(r.chgPctRaw) ? r.chgPctRaw : ((r.price - r.prevClose) / r.prevClose) * 100;
+    const dir = r.price > r.prevClose ? 1 : r.price < r.prevClose ? -1 : 0;
+    const { limitUp, limitDown } = typeof r.limitUp === "boolean" && typeof r.limitDown === "boolean"
+      ? { limitUp: r.limitUp, limitDown: r.limitDown }
+      : detectLimitMove(r);
+    const lbl = classifyBreadthBin(r.price, r.prevClose, chgPctRaw, { limitUp, limitDown });
+    counts.set(lbl, (counts.get(lbl) || 0) + 1);
+    entries.push({ otc: r.otc ? 1 : 0, dir, limitUp, limitDown, chgPctRaw });
+  }
+  const twse = entries.filter(e => !e.otc);
+  const tpex = entries.filter(e => e.otc);
+  return {
+    ...summarizeBreadth(entries),
+    bins: BREADTH_BINS.map(label => ({ label, count: counts.get(label) || 0 })),
+    twse: summarizeBreadth(twse),
+    tpex: summarizeBreadth(tpex),
+  };
+}
+
 /**
- * Parse one TWSE MIS msgArray item into { code, price, chgPct, ampPct, volLots, date, timeText }.
+ * Parse one TWSE MIS msgArray item into { code, price, prevClose, chgPct, chgPctRaw, ampPct, volLots, high, low, limitUpPrice, limitDownPrice, date, timeText }.
  */
 export function parseMisItem(item) {
   if (!item || typeof item !== "object") return null;
   const code = String(item.c || "").trim().toUpperCase();
   if (!CODE_RE.test(code)) return null;
   const firstBid = typeof item.b === "string" ? item.b.split("_")[0] : null;
+  const firstAsk = typeof item.a === "string" ? item.a.split("_")[0] : null;
   const price = parsePosNum(item.z)
     ?? parsePosNum(item.trade?.z)
     ?? parsePosNum(item.pz)
     ?? parsePosNum(firstBid)
+    ?? parsePosNum(firstAsk)
     ?? parsePosNum(item.o);
   const prevClose = parsePosNum(item.y);
   if (!isNum(price)) return null;
-  const chgPct = isNum(prevClose) ? round(((price - prevClose) / prevClose) * 100, 2) : null;
+  const chgPctRaw = isNum(prevClose) ? ((price - prevClose) / prevClose) * 100 : null;
+  const chgPct = isNum(chgPctRaw) ? round(chgPctRaw, 2) : null;
   const high = parsePosNum(item.h);
   const low = parsePosNum(item.l);
+  const limUp = parsePosNum(item.u);
+  const limDn = parsePosNum(item.w);
   const ampPct = isNum(high) && isNum(low) && isNum(prevClose) && high >= low
     ? round(((high - low) / prevClose) * 100, 2)
     : null;
@@ -160,7 +302,83 @@ export function parseMisItem(item) {
   const date = /^\d{8}$/.test(rawD) ? `${rawD.slice(0, 4)}-${rawD.slice(4, 6)}-${rawD.slice(6, 8)}` : null;
   const rawT = String(item.t || "").trim();
   const timeText = /^\d{2}:\d{2}/.test(rawT) ? rawT.slice(0, 5) : null;
-  return { code, price: round(price, 2), prevClose: round(prevClose, 2), chgPct, ampPct, volLots, date, timeText };
+  return {
+    code,
+    price: round(price, 2),
+    prevClose: round(prevClose, 2),
+    chgPct,
+    chgPctRaw,
+    ampPct,
+    volLots,
+    high: round(high, 2),
+    low: round(low, 2),
+    limitUpPrice: round(limUp, 2),
+    limitDownPrice: round(limDn, 2),
+    date,
+    timeText,
+  };
+}
+
+function isTwMarketLive(quoteDate, now = new Date()) {
+  if (!isTwMarketHours(now)) return false;
+  if (quoteDate) {
+    const today = formatTaipei(Math.floor(now.getTime() / 1000)).date;
+    if (today && quoteDate !== today) return false;
+  }
+  return true;
+}
+
+/**
+ * Parse one TWSE MIS index item (tse_t00.tw for TAIEX, otc_o00.tw for TPEx)
+ * into the same quote shape returned by parseTwQuotePayload.
+ */
+export function parseMisIndexItem(item, { symbol = "", now = new Date() } = {}) {
+  if (!item || typeof item !== "object") return null;
+  const price = parsePosNum(item.z) ?? parsePosNum(item.trade?.z) ?? parsePosNum(item.pz);
+  if (!isNum(price)) return null;
+  const prevClose = parsePosNum(item.y);
+  const roundedPrice = round(price, 2);
+  const roundedPrev = round(prevClose, 2);
+  const change = isNum(roundedPrev) ? round(roundedPrice - roundedPrev, 2) : null;
+  const changePct = isNum(change) && isNum(roundedPrev) && roundedPrev !== 0
+    ? round((change / roundedPrev) * 100, 2)
+    : null;
+  const rawOpen = parsePosNum(item.o);
+  const open = round(rawOpen, 2);
+  const rawHigh = parsePosNum(item.h);
+  const high = isNum(rawHigh)
+    ? round(Math.max(rawHigh, roundedPrice, ...(isNum(open) ? [open] : [])), 2)
+    : null;
+  const rawLow = parsePosNum(item.l);
+  const low = isNum(rawLow)
+    ? round(Math.min(rawLow, roundedPrice, ...(isNum(open) ? [open] : [])), 2)
+    : null;
+
+  const tlong = Number(item.tlong);
+  const time = Number.isFinite(tlong) && tlong > 0 ? Math.floor(tlong / 1000) : null;
+  const fallbackDt = formatTaipei(time);
+  const rawD = String(item.d || "").trim();
+  const date = /^\d{8}$/.test(rawD)
+    ? `${rawD.slice(0, 4)}-${rawD.slice(4, 6)}-${rawD.slice(6, 8)}`
+    : fallbackDt.date;
+  const rawT = String(item.t || "").trim();
+  const timeText = /^\d{2}:\d{2}/.test(rawT) ? rawT.slice(0, 5) : fallbackDt.timeText;
+
+  return {
+    symbol: symbol || String(item.c || "").trim(),
+    price: roundedPrice,
+    prevClose: roundedPrev,
+    change,
+    changePct,
+    open,
+    high,
+    low,
+    volumeLots: null,
+    state: isTwMarketLive(date, now) ? "regular" : "closed",
+    time,
+    date,
+    timeText,
+  };
 }
 
 export function parseOrdinaryStocksFromIndexJs(text) {
@@ -448,14 +666,15 @@ export async function handleTwQuote(context, deps = {}) {
   const rawCode = (url.searchParams.get("code") || "").trim();
   const rawExchange = (url.searchParams.get("exchange") || "").trim();
 
-  if (type !== "index" && type !== "heatmap" && type !== "movers" && !rawCode) {
-    return fail(400, "Specify type=index, type=heatmap, type=movers, or code=<code>");
+  const isKnownType = type === "index" || type === "heatmap" || type === "movers" || type === "breadth";
+  if (!isKnownType && !rawCode) {
+    return fail(400, "Specify type=index, type=heatmap, type=movers, type=breadth, or code=<code>");
   }
 
   let cacheKey = null;
   if (cache) {
     const norm = new URL(url.origin + url.pathname);
-    if (type === "index" || type === "heatmap" || type === "movers") {
+    if (isKnownType) {
       norm.searchParams.set("type", type);
     } else {
       norm.searchParams.set("code", rawCode.toUpperCase());
@@ -472,7 +691,54 @@ export async function handleTwQuote(context, deps = {}) {
   const headers = { "Cache-Control": `public, max-age=${CACHE_TTL_SEC}` };
   let resp = null;
 
-  if (type === "movers") {
+  if (type === "breadth") {
+    const ordinaryStocks = Array.isArray(deps.ordinaryStocks)
+      ? deps.ordinaryStocks
+      : await loadOrdinaryStocks(context);
+    if (!ordinaryStocks.length) {
+      return fail(503, "Stock list unavailable for live breadth");
+    }
+    const metaByCode = new Map(ordinaryStocks.map(s => [s.code, s]));
+    const results = await fetchMisChunksBatched(ordinaryStocks, fetchImpl);
+    const seen = new Set();
+    const liveRows = [];
+    let date = null;
+    let timeText = null;
+    for (const r of results) {
+      if (r.status !== "fulfilled") continue;
+      for (const raw of r.value) {
+        const parsed = parseMisItem(raw);
+        if (!parsed || seen.has(parsed.code)) continue;
+        const info = metaByCode.get(parsed.code);
+        if (!info || !isNum(parsed.prevClose) || parsed.prevClose <= 0) continue;
+        seen.add(parsed.code);
+        liveRows.push({
+          ...parsed,
+          otc: info.otc ? 1 : 0,
+        });
+        if (parsed.date) {
+          if (!date || parsed.date > date) {
+            date = parsed.date;
+            timeText = parsed.timeText || null;
+          } else if (parsed.date === date && parsed.timeText && (!timeText || parsed.timeText > timeText)) {
+            timeText = parsed.timeText;
+          }
+        } else if (!date && parsed.timeText && (!timeText || parsed.timeText > timeText)) {
+          timeText = parsed.timeText;
+        }
+      }
+    }
+    if (!liveRows.length) {
+      return fail(502, "Failed to fetch live full-market breadth");
+    }
+    const breadth = buildLiveBreadth(liveRows);
+    const state = isTwMarketLive(date, deps.now || new Date()) ? "regular" : "closed";
+    resp = json(
+      { fetchedAt, date, timeText, state, scanned: breadth.total, breadth },
+      200,
+      { "Cache-Control": `public, max-age=${HEATMAP_CACHE_TTL_SEC}` },
+    );
+  } else if (type === "movers") {
     const ordinaryStocks = Array.isArray(deps.ordinaryStocks)
       ? deps.ordinaryStocks
       : await loadOrdinaryStocks(context);
@@ -556,12 +822,34 @@ export async function handleTwQuote(context, deps = {}) {
       { "Cache-Control": `public, max-age=${HEATMAP_CACHE_TTL_SEC}` },
     );
   } else if (type === "index") {
-    const [taiexRes, tpexRes] = await Promise.allSettled([
-      fetchYahooQuote(INDEX_SYMBOLS.taiex, fetchImpl),
-      fetchYahooQuote(INDEX_SYMBOLS.tpex, fetchImpl),
-    ]);
-    const taiex = taiexRes.status === "fulfilled" ? taiexRes.value : null;
-    const tpex = tpexRes.status === "fulfilled" ? tpexRes.value : null;
+    const now = deps.now || new Date();
+    let taiex = null;
+    let tpex = null;
+    try {
+      const misItems = await fetchMisChunk(MIS_INDEX_ITEMS, fetchImpl);
+      for (const raw of misItems) {
+        const c = String(raw?.c || "").trim().toLowerCase();
+        if (c === "t00" && !taiex) {
+          taiex = parseMisIndexItem(raw, { symbol: INDEX_SYMBOLS.taiex, now });
+        } else if (c === "o00" && !tpex) {
+          tpex = parseMisIndexItem(raw, { symbol: INDEX_SYMBOLS.tpex, now });
+        }
+      }
+    } catch { /* fall back to Yahoo per index below */ }
+
+    const fallbacks = [];
+    if (!taiex) {
+      fallbacks.push(
+        fetchYahooQuote(INDEX_SYMBOLS.taiex, fetchImpl).then(q => { taiex = q; }).catch(() => {}),
+      );
+    }
+    if (!tpex) {
+      fallbacks.push(
+        fetchYahooQuote(INDEX_SYMBOLS.tpex, fetchImpl).then(q => { tpex = q; }).catch(() => {}),
+      );
+    }
+    if (fallbacks.length) await Promise.all(fallbacks);
+
     if (!taiex && !tpex) {
       return fail(502, "Failed to fetch live Taiwan index quotes");
     }

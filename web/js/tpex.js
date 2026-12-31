@@ -24,10 +24,20 @@
   let tpexMonths = isNarrow() ? 3 : 6;
   let chart = null;
   let chartsReadyFlag = false;
+  let liveTpexQuote = null;
 
   const gap = v => (has(v) ? v : "-");
-  const kpiTile = (k, v, n, c = "") =>
-    `<div class="kpi"><div class="k">${esc(k)}</div>` +
+  const liveTpexFor = (q, staticDate) => {
+    if (!q || !has(q.price)) return null;
+    if (q.state === "regular") return q;
+    if (q.date && (!staticDate || q.date > staticDate)) return q;
+    return null;
+  };
+  const liveBadge = q => q
+    ? `<span class="live-bdg${q.state === "regular" ? "" : " closed"}">${q.state === "regular" ? "盤中即時" : "今日"}${q.timeText ? " " + esc(q.timeText) : ""}</span>`
+    : "";
+  const kpiTile = (k, v, n, c = "", badgeHtml = "") =>
+    `<div class="kpi"><div class="k">${esc(k)}${badgeHtml}</div>` +
     `<div class="v num ${c}">${v}</div><div class="n num">${n || ""}</div></div>`;
 
   function lastOf(field) {
@@ -66,6 +76,11 @@
     const pc = prevOf(c, "tpexClose");
     const chg = c && pc !== null ? c.v - pc : null;
     const chgPct = chg !== null && pc ? chg / pc * 100 : null;
+    const live = liveTpexFor(liveTpexQuote, c && c.r.date);
+    const dispClose = live ? live.price : (c ? c.v : null);
+    const dispChg = live ? (has(live.change) ? live.change : null) : chg;
+    const dispChgPct = live ? (has(live.changePct) ? live.changePct : null) : chgPct;
+    const dispDate = (live && live.date) || (c && c.r.date) || null;
     const turn = lastOf("tpexTurnoverYi");
     const mgn = lastOf("tpexMarginBalanceYi");
     const pmgn = prevOf(mgn, "tpexMarginBalanceYi");
@@ -75,11 +90,14 @@
     const tr = lastOf("tpexTrustNetYi");
     const dl = lastOf("tpexDealerNetYi");
 
+    const tpSub = has(dispChg)
+      ? `<span class="${cls(dispChg)}">${sgn(dispChg, 2)}${has(dispChgPct) ? `（${sgn(dispChgPct, 2)}%）` : ""}</span>` +
+        (dispDate ? ` · ${fd(dispDate)}` : "")
+      : (dispDate ? fd(dispDate) : "尚無櫃買資料");
+
     document.getElementById("tpex-kpis").innerHTML = [
-      kpiTile("櫃買指數（TPEx）", c ? nf(c.v, 2) : "—",
-        chg === null ? (c ? fd(c.r.date) : "尚無櫃買資料")
-          : `<span class="${cls(chg)}">${sgn(chg, 2)}（${sgn(chgPct, 2)}%）</span> · ${fd(c.r.date)}`,
-        chg === null ? "" : cls(chg)),
+      kpiTile("櫃買指數（TPEx）", has(dispClose) ? nf(dispClose, 2) : "—",
+        tpSub, has(dispChg) ? cls(dispChg) : "", liveBadge(live)),
       kpiTile("櫃買成交金額", turn ? yi(turn.v, 1) : "—", turn ? fd(turn.r.date) : ""),
       kpiTile("櫃買融資餘額", mgn ? yi(mgn.v, 1) : "—",
         mChg === null ? (mgn ? fd(mgn.r.date) : "")
@@ -100,10 +118,39 @@
     ].join("");
   }
 
+  function chartSlice(months) {
+    const base = rangeFrom(months).slice();
+    const c = lastOf("tpexClose");
+    const live = liveTpexFor(liveTpexQuote, c && c.r.date);
+    if (!live || !live.date) return base;
+    const liveOpen = has(live.open) ? live.open : live.price;
+    const liveHigh = has(live.high) ? live.high : Math.max(liveOpen, live.price);
+    const liveLow = has(live.low) ? live.low : Math.min(liveOpen, live.price);
+    const last = base[base.length - 1];
+    if (last && last.date === live.date) {
+      base[base.length - 1] = {
+        ...last,
+        tpexClose: live.price,
+        tpexOpen: liveOpen,
+        tpexHigh: Math.max(liveHigh, liveOpen, live.price),
+        tpexLow: Math.min(liveLow, liveOpen, live.price)
+      };
+    } else if (!last || live.date > last.date) {
+      base.push({
+        date: live.date,
+        tpexClose: live.price,
+        tpexOpen: liveOpen,
+        tpexHigh: Math.max(liveHigh, liveOpen, live.price),
+        tpexLow: Math.min(liveLow, liveOpen, live.price)
+      });
+    }
+    return base;
+  }
+
   function renderChart() {
     const el = document.getElementById("tpex-chart");
     const emptyEl = document.getElementById("tpex-chart-empty");
-    const slice = rangeFrom(tpexMonths);
+    const slice = chartSlice(tpexMonths);
     if (!slice.some(r => has(r.tpexClose))) {
       el.hidden = true;
       emptyEl.textContent = "此區間尚無櫃買指數資料";
@@ -250,4 +297,37 @@
     renderKpis();
     renderChart();
   });
+
+  // Live polling for TPEx index during Taiwan market hours.
+  (function initLiveTpexQuote() {
+    if (location.protocol === "file:" || typeof fetch !== "function") return;
+    let timer = null;
+    let inFlight = false;
+    const clearTimer = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const schedule = () => {
+      clearTimer();
+      if (!liveTpexQuote || liveTpexQuote.state !== "regular" || document.hidden) return;
+      timer = setTimeout(poll, 15000);
+    };
+    const poll = () => {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
+      fetch("/api/tw-quote?type=index", { cache: "no-store" })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data && data.tpex && has(data.tpex.price)) {
+            liveTpexQuote = data.tpex;
+            renderKpis();
+            renderChart();
+          }
+        })
+        .catch(() => {})
+        .finally(() => { inFlight = false; schedule(); });
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) clearTimer();
+      else poll();
+    });
+    poll();
+  })();
 })();
